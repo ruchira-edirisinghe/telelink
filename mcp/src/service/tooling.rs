@@ -390,6 +390,7 @@ impl Service {
         let who = Who {
             watching: s.is_some_and(|s| s.watches.iter().any(|w| w.chat == t.peer.id)),
             handed: l.handed.get(&t.peer.id).is_some_and(|(by, _)| by == session),
+            asked: false,
             desk: s.and_then(|s| s.desk.as_deref()),
             file: false,
         };

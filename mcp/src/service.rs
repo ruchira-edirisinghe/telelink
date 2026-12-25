@@ -1,5 +1,6 @@
 //! Carries out what assistants ask for. The window tells it what the user decided, TDLib what happened.
 
+mod asking;
 mod incoming;
 mod sending;
 mod tooling;
@@ -58,6 +59,8 @@ pub enum Note {
     Waiting,
     Ring,
     Tell(String),
+    /// Start the user's assistant program with this text. It has to connect as this session.
+    Start { session: String, text: String },
 }
 
 pub struct Setup {
@@ -102,6 +105,8 @@ pub(crate) struct Saved {
     pub on: bool,
     pub account: u8,
     pub while_locked: bool,
+    /// Never start a program for "/tgmcp".
+    pub no_helper: bool,
     /// Chats assistants never see.
     pub hidden: Vec<i64>,
     pub config: Config,
@@ -141,6 +146,8 @@ pub(crate) struct Live {
     pub takers: Vec<String>,
     /// Chat, session, and until when.
     pub handed: HashMap<i64, (String, i64)>,
+    /// Chats somebody may send one message to, because the user asked for it.
+    pub asked: HashMap<i64, asking::Ask>,
     pub waits: Vec<sending::Wait>,
     pub recent: VecDeque<Sent>,
     /// Chats a message of ours is on its way to, and how many.
@@ -167,6 +174,7 @@ pub struct Service {
     live: Mutex<Live>,
     bell: Condvar,
     locked: AtomicBool,
+    helper: AtomicBool,
     updates: Mutex<mpsc::Sender<Value>>,
 }
 
@@ -206,7 +214,7 @@ impl Service {
         let sessions = saved.desks.iter().map(|(d, w)| (desk_session(d), Session { label: format!("desk {d}"), desk: Some(d.clone()), watches: w.clone(), ..Default::default() }));
         let live = Live { sessions: sessions.collect(), saved, ..Default::default() };
         let (to, from) = mpsc::channel();
-        let me = Arc::new(Self { setup, telegram: Mutex::default(), live: Mutex::new(live), bell: Condvar::new(), locked: AtomicBool::new(false), updates: Mutex::new(to) });
+        let me = Arc::new(Self { setup, telegram: Mutex::default(), live: Mutex::new(live), bell: Condvar::new(), locked: AtomicBool::new(false), helper: AtomicBool::new(false), updates: Mutex::new(to) });
         let weak = Arc::downgrade(&me);
         std::thread::Builder::new()
             .name("telelink-assistants".into())
@@ -480,6 +488,7 @@ impl Service {
         let mut l = self.live();
         l.sessions.retain(|_, s| s.link.is_some() || s.desk.is_some() || now - s.left < 10 * 60_000);
         l.handed.retain(|_, (_, until)| *until > now);
+        l.asked.retain(|_, a| a.until > now);
         let before = l.saved.pauses.len();
         l.saved.pauses.retain(|p| p.until > now);
         if l.saved.pauses.len() != before {

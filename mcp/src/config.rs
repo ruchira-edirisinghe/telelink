@@ -433,6 +433,8 @@ pub struct Who<'a> {
     pub file: bool,
     /// The user typed /reply in this chat and so handed it to this session.
     pub handed: bool,
+    /// The user asked it for one message here with /tgmcp.
+    pub asked: bool,
     pub desk: Option<&'a str>,
 }
 
@@ -455,6 +457,8 @@ fn for_text(c: &Config, p: &Peer, who: Who) -> (Say, String) {
     }
     let (say, why) = if who.handed {
         (Say::Send, "the user handed this chat over with /reply")
+    } else if who.asked {
+        (Say::Send, "the user asked for it with /tgmcp")
     } else if c.listed(List::RequireApproval, p) {
         (Say::Ask, "this chat is on the list \"Ask me first\"")
     } else if c.listed(List::AutoSend, p) {

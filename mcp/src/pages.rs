@@ -328,6 +328,15 @@ impl Service {
             }));
             out.push(section("", "", now));
         }
+        if on {
+            let helper = self.has_helper();
+            let (note, start) = (concat!("Write /tgmcp in any chat and what you want, for example \"/tgmcp say I'll be ten minutes late\". It is not sent to the chat: an assistant reads the chat and sends one answer for you. From your phone it reaches this ", pc!(), " through your Saved Messages, while TeleLink is open here."), !self.live().saved.no_helper);
+            out.push(section("The /tgmcp button", note, vec![if helper {
+                toggle("ai-helper", "Start Claude Code for it", "When no connected assistant listens", "robot", start)
+            } else {
+                link("ai-connect", "Connect an assistant for it", "It has to be connected and take chats you hand over", "robot")
+            }]));
+        }
         let mut who: Vec<Row> = LISTS.iter().rev().map(|l| list(l.1, l.2, l.3, l.4, c.rules.get(l.0))).collect();
         let block = c.default_policy == Policy::Block;
         who.push(row("ai-policy", "All other chats", if block { "Never write there" } else { "Ask me first" }, "chat-circle", RowKind::Choice {
@@ -407,6 +416,7 @@ impl Service {
             "ai-account" => (s.account, act) = (number(v(0))?, Act::Switched),
             "ai-hidden" => s.hidden = picked(),
             "ai-locked" => s.while_locked = on,
+            "ai-helper" => s.no_helper = !on,
             "ai-policy" => c.default_policy = if v(0) == "block" { Policy::Block } else { Policy::Approve },
             "ai-list" => {
                 let before = chats_mut(c, rest).ok_or("This list is gone.")?.clone();

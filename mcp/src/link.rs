@@ -25,7 +25,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn random() -> String {
+pub(crate) fn random() -> String {
     let mut raw = [0; 32];
     getrandom::fill(&mut raw).expect("the system gives random numbers");
     hex(&raw)
@@ -239,7 +239,11 @@ pub(crate) struct Client {
 
 impl Client {
     pub(crate) fn new(file: PathBuf, desk: Option<String>, label: String) -> Self {
-        Self { file, session: random(), desk, label: Mutex::new(label), line: Mutex::default(), count: AtomicUsize::new(1) }
+        Self::with(file, desk, label, random())
+    }
+
+    fn with(file: PathBuf, desk: Option<String>, label: String, session: String) -> Self {
+        Self { file, session, desk, label: Mutex::new(label), line: Mutex::default(), count: AtomicUsize::new(1) }
     }
 
     /// The open connection, or a new one. A new one also brings the instructions.
@@ -294,9 +298,9 @@ impl Client {
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 /// Speaks MCP on the standard input and output until the input ends.
-pub fn proxy(file: PathBuf, desk: Option<String>) {
+pub fn proxy(file: PathBuf, desk: Option<String>, session: Option<String>) {
     let folder = std::env::current_dir().ok().and_then(|d| Some(d.file_name()?.to_string_lossy().into_owned())).unwrap_or_default();
-    let c = Arc::new(Client::new(file, desk, folder.clone()));
+    let c = Arc::new(Client::with(file, desk, folder.clone(), session.unwrap_or_else(random)));
     let out = Arc::new(Mutex::new(std::io::stdout()));
     for text in std::io::stdin().lock().lines() {
         let Ok(text) = text else { return };
