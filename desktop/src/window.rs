@@ -1638,7 +1638,7 @@ impl Render for TeleLink {
         let p = self.p;
         let login = self.engine.as_ref().map(|e| e.login());
         let locked = self.locked();
-        let ready = self.engine.clone().filter(|_| login == Some(Login::Ready) && self.choices.welcomed && !locked);
+        let ready = self.engine.clone().filter(|_| login == Some(Login::Ready) && self.choices.welcomed && self.choices.agreed && !locked);
         // Dots instead of the typed password.
         let secret = matches!(login, Some(Login::Password { .. }));
         self.answer.update(cx, |a, cx| a.set_masked(secret, window, cx));
@@ -1654,7 +1654,7 @@ impl Render for TeleLink {
                 let chat = self.conversation(e, window, cx);
                 div().flex_1().min_h_0().flex().gap(px(12.)).px(px(12.)).pb(px(12.)).child(side).child(chat).into_any_element()
             }
-            None if !self.choices.welcomed => self.welcome(window, cx),
+            None if !self.choices.welcomed || !self.choices.agreed => self.welcome(window, cx),
             None if self.needs_guide() => self.api_guide(cx),
             None => self.login(cx),
         };

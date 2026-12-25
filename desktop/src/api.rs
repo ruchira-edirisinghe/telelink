@@ -42,7 +42,7 @@ impl TeleLink {
                 Err(e) => self.api_wrong = Some(format!("The details could not be kept on this PC: {e}")),
                 Ok(()) => {
                     self.empty_form(window, cx);
-                    (self.api, self.guide) = (Some(key.clone()), None);
+                    (self.api, self.guide) = (Some(key.clone()), Some(self.steps.len() + 2));
                     match &self.engine {
                         // The database belongs to the running engine, so it takes them over itself.
                         Some(e) => e.change_api(key),
@@ -121,17 +121,25 @@ impl TeleLink {
     pub fn api_guide(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.p;
         let form = self.steps.len() + 1;
-        let now = self.guide.unwrap_or(INTRO).min(form);
+        let now = self.guide.unwrap_or(INTRO).min(form + 1);
+        // The details are saved.
+        let ready = now > form;
         let page = div().flex().flex_col().items_center().gap(px(14.));
         let page = if now == INTRO {
-            page.child(self.alive("art_private", 210.))
+            page.child(self.alive("art_private", 190.))
                 .child(self.words("Your own key to Telegram", "Telegram lets an app log in only with API details. TeleLink has none of its own, so you create yours on Telegram's website. It is free, takes three steps, and you do it only once."))
                 .child(self.aside("shield-check", "Your details are kept encrypted on this PC and go to Telegram only."))
                 .child(self.aside("info", "You need a Telegram account already. Telegram watches accounts in independent apps more closely, so never use yours for spam."))
-                .child(self.pill("show-steps", "Show me how").w(px(280.)).on_click(cx.listener(|this, _, window, cx| this.guide_to(1, window, cx))))
-                .child(self.quiet_to("have-api", "I already have my API details", form, cx))
+                .child(self.papers("continuing"))
+        } else if ready {
+            page.child(self.alive("art_ready", 270.))
+                .child(self.words("You're all set", "TeleLink now has a key of its own to Telegram. From here on you only log in, like in any other Telegram app."))
+                .child(self.pill("to-login", "Log in to Telegram").w(px(280.)).on_click(cx.listener(|this, _, _, cx| {
+                    this.guide = None;
+                    cx.notify();
+                })))
         } else if let Some(s) = self.steps.get(now - 1).cloned() {
-            page.when(now == 1, |d| d.child(self.alive("art_code", 170.)))
+            page.child(self.alive(["art_site", "art_create", "art_values"][(now - 1).min(2)], 170.))
                 .child(div().px(px(14.)).py(px(5.)).rounded_full().bg(alpha(p.accent, 0.15)).text_color(p.accent).text_size(self.t(13.)).font_weight(FontWeight::SEMIBOLD).child(format!("Step {now} of {}", self.steps.len())))
                 .child(self.words(s.title, s.text))
                 .when(!s.values.is_empty(), |d| d.child(self.values(&s.values, cx)))
@@ -158,7 +166,7 @@ impl TeleLink {
                 .child(self.entry("App api_id", &self.api_id))
                 .child(self.entry("App api_hash", &self.api_hash))
                 .children(self.api_wrong.clone().map(|t| div().id("api-wrong").max_w(px(400.)).text_center().text_color(p.danger).child(t)))
-                .child(self.pill("save-api", "Save and go to the login").w(px(400.)).on_click(cx.listener(|this, _, window, cx| this.save_api(window, cx))))
+                .child(self.pill("save-api", "Save my details").w(px(400.)).on_click(cx.listener(|this, _, window, cx| this.save_api(window, cx))))
                 .child(self.quiet_to("where", "Where do I find them?", 1, cx))
                 .when(self.api.is_some(), |d| {
                     d.child(
@@ -174,18 +182,20 @@ impl TeleLink {
                 })
         };
         let step = now > INTRO && now < form;
+        let next = ["art_site", "art_create", "art_values", "art_ready"][now.min(3)];
         div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
             .items_center()
-            .child(div().w_full().h(px(44.)).px(px(16.)).flex().justify_end().child(self.quiet("skip-api", "Skip for now").on_click(cx.listener(|this, _, window, cx| {
+            .child(self.soon(next))
+            .child(div().w_full().h(px(44.)).px(px(16.)).flex().justify_end().when(!ready, |d| d.child(self.quiet("skip-api", "Skip for now").on_click(cx.listener(|this, _, window, cx| {
                 // Without details only the sample chats can be shown. The settings lead back here.
                 this.guide = None;
                 this.start(true, window, cx);
                 this.tell("These are sample chats. Settings, Leave sample chats brings you back.", cx);
-            }))))
+            })))))
             .child(
                 div()
                     .id("guide")
@@ -195,9 +205,12 @@ impl TeleLink {
                     .overflow_y_scroll()
                     .child(div().min_h_full().flex().flex_col().items_center().justify_center().py(px(8.)).child(arrive(self.motion, ("guide", now), 0., page.relative()))),
             )
-            .child(div().p(px(14.)).flex().gap(px(7.)).children((0..=form).map(|i| div().h(px(8.)).w(px(if i == now { 26. } else { 8. })).rounded_full().bg(if i == now { p.accent } else { alpha(p.muted, 0.35) }))))
+            .child(div().p(px(14.)).flex().gap(px(7.)).when(ready, |d| d.invisible()).children((0..=form).map(|i| div().h(px(8.)).w(px(if i == now { 26. } else { 8. })).rounded_full().bg(if i == now { p.accent } else { alpha(p.muted, 0.35) }))))
             .child(
-                div().pb(px(26.)).h(px(70.)).flex().gap(px(10.)).when(now > INTRO, |d| d.child(self.quiet_to("guide-back", "Back", now - 1, cx))).when(step, |d| {
+                div().pb(px(26.)).h(px(70.)).flex().gap(px(10.)).when(now == INTRO, |d| {
+                    d.child(self.pill("show-steps", "Show me how").w(px(220.)).on_click(cx.listener(|this, _, window, cx| this.guide_to(1, window, cx))))
+                        .child(self.quiet_to("have-api", "I already have my API details", form, cx))
+                }).when(now > INTRO && !ready, |d| d.child(self.quiet_to("guide-back", "Back", now - 1, cx))).when(step, |d| {
                     d.child(self.pill("step-done", "I have done this").w(px(220.)).on_click(cx.listener(move |this, _, window, cx| this.guide_to(now + 1, window, cx))))
                         .when(now + 1 < form, |d| d.child(self.quiet_to("all-done", "Already completed? Enter details", form, cx)))
                 }),

@@ -59,14 +59,16 @@ import uniffi.telelink_core.checkApi
 fun ApiGuide(store: Store) {
     val steps = remember { apiSteps() }
     val form = steps.size + 1
-    val now = (store.guide ?: 0).coerceIn(0, form)
+    val now = (store.guide ?: 0).coerceIn(0, form + 1)
     val go = store::openGuide
-    BackHandler(now > 0) { if (now == form && store.api != null) store.closeGuide() else go(now - 1) }
+    // The details are saved.
+    val ready = now > form
+    BackHandler(now > 0) { if (ready || now == form && store.api != null) store.closeGuide() else go(now - 1) }
     Box(Modifier.fillMaxSize()) {
         Water(lively = true)
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp), Arrangement.End, Alignment.CenterVertically) {
-                Quiet("Skip for now") { store.skipGuide() }
+                if (!ready) Quiet("Skip for now") { store.skipGuide() }
             }
             AnimatedContent(
                 now, Modifier.weight(1f),
@@ -85,13 +87,19 @@ fun ApiGuide(store: Store) {
                             Words("Your own key to Telegram", "Telegram lets an app log in only with API details. TeleLink has none of its own, so you create yours on Telegram's website. It is free, takes three steps, and you do it only once.")
                             Aside(R.drawable.ic_shield_check, "Your details are kept encrypted on this phone and go to Telegram only.")
                             Aside(R.drawable.ic_info, "You need a Telegram account already. Telegram watches accounts in independent apps more closely, so never use yours for spam.")
+                            Papers("continuing")
                         }
                         form -> ApiForm(store)
+                        form + 1 -> {
+                            Art(R.drawable.art_ready, 290.dp)
+                            Words("You're all set", "TeleLink now has a key of its own to Telegram. From here on you only log in, like in any other Telegram app.")
+                        }
                         else -> Step(page, steps)
                     }
                 }
             }
-            Row(Modifier.padding(12.dp), Arrangement.spacedBy(7.dp)) {
+            if (ready) Pill("Log in to Telegram", Modifier.fillMaxWidth().padding(24.dp, 12.dp, 24.dp, 22.dp)) { store.closeGuide() }
+            else Row(Modifier.padding(12.dp), Arrangement.spacedBy(7.dp)) {
                 repeat(form + 1) { Box(Modifier.height(8.dp).width(if (it == now) 26.dp else 8.dp).clip(CircleShape).background(if (it == now) look.accent else look.muted.copy(alpha = .35f))) }
             }
             if (now < form) Column(Modifier.fillMaxWidth().padding(24.dp, 2.dp, 24.dp, 10.dp), Arrangement.spacedBy(2.dp), Alignment.CenterHorizontally) {
@@ -106,7 +114,7 @@ fun ApiGuide(store: Store) {
 private fun Step(page: Int, steps: List<ApiStep>) {
     val context = LocalContext.current
     val step = steps[page - 1]
-    if (page == 1) Art(R.drawable.art_code, 170.dp)
+    Art(listOf(R.drawable.art_site, R.drawable.art_create, R.drawable.art_values)[(page - 1).coerceAtMost(2)], 165.dp)
     Txt("Step $page of ${steps.size}", Modifier.clip(CircleShape).background(look.accent.copy(alpha = .15f)).padding(14.dp, 5.dp), 14, FontWeight.SemiBold, look.accent)
     Words(step.title, step.text)
     if (step.values.isNotEmpty()) Column(Modifier.fillMaxWidth().clip(Card).background(look.card).padding(vertical = 6.dp)) {
@@ -144,7 +152,7 @@ private fun ApiForm(store: Store) {
     Entry("App api_id", "A number", id, KeyboardType.Number) { id = it; wrong = null }
     Entry("App api_hash", "32 letters and numbers", hash, KeyboardType.Password) { hash = it; wrong = null }
     wrong?.let { Txt(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, 15, color = look.danger, align = TextAlign.Center) }
-    Pill("Save and go to the login", Modifier.fillMaxWidth()) {
+    Pill("Save my details", Modifier.fillMaxWidth()) {
         when (val c = checkApi(id, hash)) {
             is ApiCheck.Bad -> wrong = c.text
             is ApiCheck.Good -> if (!store.keepApi(c.key)) wrong = "The details could not be kept on this phone."
