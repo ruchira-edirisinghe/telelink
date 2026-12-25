@@ -1,0 +1,8 @@
+name: Idea
+description: Something TeleLink could do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes: { label: What would you like, description: What would it help you with? }
+    validations: { required: true }
