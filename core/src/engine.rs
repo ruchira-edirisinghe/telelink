@@ -101,7 +101,11 @@ struct Inner {
     stop: AtomicBool,
     started: Instant,
     next_id: AtomicI64,
+    /// Hears everything TDLib tells, before the app does.
+    tap: Mutex<Option<UpdateTap>>,
 }
+
+pub type UpdateTap = Arc<dyn Fn(&Value) + Send + Sync>;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     // A panic elsewhere must not take the whole app down with it.
@@ -954,6 +958,11 @@ impl Engine {
         self.inner.emit(Change::Chats);
     }
 
+    /// Hands every update over as it comes, on the engine's own thread, so `to` has to be quick.
+    pub fn watch_updates(&self, to: Option<UpdateTap>) {
+        *lock(&self.inner.tap) = to;
+    }
+
     pub fn with(config: Config, listener: Arc<dyn Listener>, transport: Option<Box<dyn Transport>>) -> Arc<Self> {
         let client = transport.as_ref().map_or(0, |t| t.new_client());
         let mut state = if config.demo { demo::state(config.account) } else { State::default() };
@@ -989,6 +998,7 @@ impl Engine {
             stop: AtomicBool::new(false),
             started: Instant::now(),
             next_id: AtomicI64::new(1 << 40),
+            tap: Mutex::default(),
         });
         if inner.transport.is_some() {
             // A new client stays silent until it gets its first request.
@@ -1448,6 +1458,10 @@ impl Inner {
                 then(self, v);
             }
             return;
+        }
+        let tap = lock(&self.tap).clone();
+        if let Some(tap) = tap {
+            tap(v);
         }
         let change = match kind(v) {
             "updateAuthorizationState" => return self.on_login(&v["authorization_state"]),
