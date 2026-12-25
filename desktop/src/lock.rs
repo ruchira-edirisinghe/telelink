@@ -103,8 +103,9 @@ mod hello {
 }
 
 impl TeleLink {
+    /// Nothing, unless the user turned the lock on in the settings.
     fn lock_rule(&self) -> Option<Duration> {
-        self.pref("lock").parse().ok().map(Duration::from_secs)
+        self.on("app-lock").then(|| Duration::from_secs(self.pref("lock-after").parse().unwrap_or(60)))
     }
 
     /// A start is like coming back after a long time.
@@ -147,29 +148,36 @@ impl TeleLink {
         .detach();
     }
 
-    /// The setting was changed. Without the system's check nobody could unlock again, so then it stays off.
-    pub fn lock_chosen(&mut self, cx: &mut Context<Self>) {
-        let rule = self.lock_rule();
-        let new = rule.is_some() && self.lock.rule.is_none();
-        self.lock.rule = rule;
-        if !new {
+    pub fn lock_chosen(&mut self) {
+        self.lock.rule = self.lock_rule();
+    }
+
+    /// Turns the lock on once the system knows the user. Otherwise nobody could unlock it again.
+    pub fn lock_wanted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.lock.asking {
             return;
         }
-        let ready = cx.background_executor().spawn(async { hello::ready() });
-        cx.spawn(async move |this, cx| {
-            if !ready.await {
-                let _ = this.update(cx, |this, cx| {
-                    if let Some(e) = &this.engine {
-                        e.set_pref("lock".into(), "off".into());
+        self.lock.asking = true;
+        let handle = crate::alert::number(window);
+        let seen = cx.background_executor().spawn(async move { hello::ask(handle) });
+        cx.spawn_in(window, async move |this, cx| {
+            let seen = seen.await;
+            let _ = this.update(cx, |this, cx| {
+                this.lock.asking = false;
+                match (seen, &this.engine) {
+                    (Seen::User, Some(e)) => e.set_pref("app-lock".into(), "1".into()),
+                    (Seen::Missing, _) => {
+                        let how = if cfg!(windows) { "Set up a PIN, fingerprint or face in Windows first: Settings, Accounts, Sign-in options." } else if cfg!(target_os = "macos") {
+                            "Set a password for this Mac first: System Settings, Users & Groups."
+                        } else {
+                            "The app lock only works on Windows and macOS so far."
+                        };
+                        this.tell(how, cx);
                     }
-                    let how = if cfg!(windows) { "Set up a PIN, fingerprint or face in Windows first: Settings, Accounts, Sign-in options." } else if cfg!(target_os = "macos") {
-                        "Set a password for this Mac first: System Settings, Users & Groups."
-                    } else {
-                        "The app lock only works on Windows and macOS so far."
-                    };
-                    this.tell(how, cx);
-                });
-            }
+                    _ => {}
+                }
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -223,7 +231,7 @@ impl TeleLink {
             .when(!self.lock.note.is_empty(), |d| {
                 d.child(self.pill("lock-log-out", "Log out").w(px(220.)).on_click(cx.listener(|this, _, _, cx| {
                     if let Some(e) = &this.engine {
-                        e.set_pref("lock".into(), "off".into());
+                        e.set_pref("app-lock".into(), "0".into());
                     }
                     this.every_engine().for_each(|e| e.log_out());
                     cx.notify();
