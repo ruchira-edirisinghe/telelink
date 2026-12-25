@@ -73,7 +73,8 @@ fn calm(dark: bool, c: u32, base: u32) -> u32 {
     if dark { mix(c, base, 0.72) } else { c }
 }
 
-/// The looks people know from Telegram's apps. Each is light or dark by itself, as it is there.
+/// The looks people know from Telegram's apps. Each is light or dark by itself, as it is there, and has a partner for
+/// the other half of the day.
 fn telegram() -> [(&'static str, &'static str, Seed); 5] {
     let seed = |dark, accent, mine: [u32; 2], base, theirs, wall: [u32; 4]| Seed {
         dark, accent, mine: mine[0], mine_to: mine[1], base, sea: calm(dark, wall[0], base), sand: calm(dark, wall[2], base), theirs, wall: wall.to_vec(),
@@ -207,11 +208,21 @@ pub fn theme(id: &str, dark: bool, themes: &[Value]) -> Theme {
         let (s, paper) = sent(v, dark);
         return theme_of(id, name, true, &s, paper);
     }
-    if let Some((id, name, s)) = telegram().iter().find(|t| t.0 == id) {
-        return theme_of(id, name, true, s, None);
+    let all = telegram();
+    if let Some(mut found) = all.iter().find(|t| t.0 == id) {
+        if found.2.dark != dark {
+            let partner = if dark { "tg-tinted" } else { "tg-day" };
+            found = all.iter().find(|t| t.0 == partner).unwrap_or(found);
+        }
+        return theme_of(found.0, found.1, true, &found.2, None);
     }
     let all = OWN.iter().find(|t| t.0 == id).unwrap_or(&OWN[0]);
     theme_of(all.0, all.1, false, &own(all, dark), None)
+}
+
+/// Whether a theme is only light or only dark.
+pub fn fixed(id: &str) -> Option<bool> {
+    telegram().iter().find(|t| t.0 == id).map(|t| t.2.dark)
 }
 
 pub fn themes(dark: bool, from: &[Value]) -> Vec<Theme> {
@@ -258,9 +269,14 @@ mod tests {
     }
 
     #[test]
-    fn telegram_looks_stay_light_or_dark() {
-        assert!(theme("tg-night", false, &[]).colors.dark);
-        assert!(!theme("tg-day", true, &[]).colors.dark);
+    fn telegram_looks_have_a_partner() {
+        assert_eq!(theme("tg-night", true, &[]).id, "tg-night");
+        assert_eq!(theme("tg-night", false, &[]).id, "tg-day");
+        assert_eq!(theme("tg-arctic", true, &[]).id, "tg-tinted");
+        for dark in [false, true] {
+            assert!(telegram().iter().all(|t| theme(t.0, dark, &[]).colors.dark == dark));
+        }
+        assert_eq!((fixed("tg-day"), fixed("tg-night"), fixed("lagoon")), (Some(false), Some(true), None));
         assert_eq!(theme("gone", true, &[]).id, "lagoon");
         let ids: Vec<_> = themes(false, &[]).into_iter().map(|t| t.id).collect();
         assert_eq!(ids.len(), ids.iter().collect::<std::collections::HashSet<_>>().len());
