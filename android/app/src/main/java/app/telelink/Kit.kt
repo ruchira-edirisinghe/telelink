@@ -66,12 +66,12 @@ import kotlin.math.sin
 /** How many panels are open. The bars floating over the first screen make room for them. */
 object Panels { var open by androidx.compose.runtime.mutableIntStateOf(0) }
 
-/** A panel from the bottom edge. A tap beside it or Back closes it. */
+/** A panel from the bottom edge, with everything behind it darkened. A tap beside it or Back closes it. */
 @Composable
 fun Sheet(on: Boolean, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     if (on) androidx.compose.runtime.DisposableEffect(Unit) { Panels.open++; onDispose { Panels.open-- } }
     AnimatedVisibility(on, enter = fadeIn(), exit = fadeOut()) {
-        Box(Modifier.fillMaxSize().background(Color(0x73000000)).clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Close", onClick = close))
+        Box(Modifier.fillMaxSize().background(Color(0xA6000000)).clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Close", onClick = close))
     }
     AnimatedVisibility(on, enter = slideInVertically(spring(.82f, Spring.StiffnessMediumLow)) { it }, exit = slideOutVertically(tween(210)) { it }) { Together {
         Box(Modifier.fillMaxSize().statusBarsPadding().imePadding(), Alignment.BottomCenter) {
