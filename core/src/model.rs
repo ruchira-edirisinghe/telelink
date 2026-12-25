@@ -1,0 +1,763 @@
+use std::collections::{BTreeMap, HashMap};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ChatKind {
+    Person,
+    Group,
+    Channel,
+    Bot,
+    Saved,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Filter {
+    All,
+    Unread,
+    Groups,
+    Channels,
+    Archived,
+    Folder { id: i32 },
+    /// Chats with one of the user's own tags, archived ones too.
+    Tag { id: i32 },
+    /// The unread chats behind the catch-up message.
+    CatchUp,
+}
+
+/// A word the user puts on chats to find them again. Kept on this device only; nobody else sees it.
+#[derive(Clone, Debug, PartialEq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+pub struct Tag {
+    pub id: i32,
+    pub name: String,
+    /// One of the eight colours the apps have for tags.
+    pub color: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Folder {
+    pub id: i32,
+    pub name: String,
+}
+
+/// An end-to-end encrypted chat. It lives only on the two devices that made it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Secret {
+    /// Waiting until the other person is online.
+    Pending,
+    Ready,
+    Closed,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct ChatRow {
+    pub id: i64,
+    pub title: String,
+    pub preview: String,
+    /// Seconds since 1970, or 0 when the chat is empty.
+    pub time: i64,
+    pub unread: u32,
+    pub kind: ChatKind,
+    pub pinned: bool,
+    pub muted: bool,
+    pub online: bool,
+    pub avatar: Option<String>,
+    /// The other person, or 0 for groups and channels.
+    pub user_id: i64,
+    pub archived: bool,
+    /// False in channels the user only reads.
+    pub can_send: bool,
+    /// "typing", "recording a voice message" and so on.
+    pub activity: Option<String>,
+    /// Set for end-to-end encrypted chats.
+    pub secret: Option<Secret>,
+    /// Saving and forwarding are not allowed here.
+    pub protected: bool,
+    /// Seconds until new messages delete themselves, or 0.
+    pub timer: i32,
+    /// In the order the user keeps them.
+    pub tags: Vec<Tag>,
+    /// A person who is not in the contacts.
+    pub unsaved: bool,
+    /// Looks like spam. Never true for contacts.
+    pub spam: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Delivery {
+    Received,
+    Sending,
+    Sent,
+    Read,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Body {
+    Text,
+    Photo,
+    Video,
+    Gif,
+    Voice,
+    VideoNote,
+    Sticker,
+    File,
+    Audio,
+    Location,
+    Contact,
+    Poll,
+    Call,
+    /// Something that happened in the chat, such as a new member.
+    Notice,
+    Other,
+}
+
+/// The file, place or person a message carries. Fields that do not apply stay empty.
+#[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
+pub struct Media {
+    pub file: i64,
+    /// Set once the file is on this device.
+    pub path: Option<String>,
+    pub thumb_file: i64,
+    pub thumb: Option<String>,
+    pub size: i64,
+    /// Bytes moved so far while it downloads or uploads.
+    pub moved: i64,
+    pub active: bool,
+    pub width: u32,
+    pub height: u32,
+    /// File name, song title, place name or contact name.
+    pub name: String,
+    /// Song artist, address or phone number.
+    pub detail: String,
+    pub mime: String,
+    pub waveform: Vec<u8>,
+    pub latitude: f64,
+    pub longitude: f64,
+    pub user_id: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Reply {
+    pub message_id: i64,
+    pub sender: String,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Reaction {
+    pub emoji: String,
+    pub count: u32,
+    pub mine: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct LinkCard {
+    pub url: String,
+    pub site: String,
+    pub title: String,
+    pub text: String,
+    /// The article can be read inside the app.
+    pub article: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct PollOption {
+    pub text: String,
+    pub percent: u32,
+    pub chosen: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Poll {
+    pub question: String,
+    pub options: Vec<PollOption>,
+    pub voters: u32,
+    pub closed: bool,
+    pub multiple: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Person {
+    pub user_id: i64,
+    pub name: String,
+    pub online: bool,
+    pub avatar: Option<String>,
+}
+
+/// The tabs of a chat's shared media.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Shared {
+    PhotosAndVideos,
+    Files,
+    Voice,
+    Music,
+    Links,
+    Gifs,
+}
+
+/// Everything a chat can send.
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum Outgoing {
+    Text { text: String },
+    Photo { path: String, caption: String, width: u32, height: u32 },
+    Video { path: String, caption: String, seconds: u32, width: u32, height: u32 },
+    VideoNote { path: String, seconds: u32, length: u32 },
+    Voice { path: String, seconds: u32, waveform: Vec<u8> },
+    Audio { path: String, title: String, artist: String, seconds: u32 },
+    File { path: String, caption: String },
+    Sticker { file: i64, width: u32, height: u32, emoji: String },
+    Location { latitude: f64, longitude: f64 },
+    Contact { phone: String, first_name: String, last_name: String, user_id: i64 },
+    Poll { question: String, options: Vec<String>, multiple: bool, anonymous: bool },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
+pub struct SendOptions {
+    /// The message being answered, or 0.
+    pub reply_to: i64,
+    pub silent: bool,
+    /// When to send it, in seconds since 1970, or 0 for now.
+    pub at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Sticker {
+    pub file: i64,
+    pub path: Option<String>,
+    pub thumb_file: i64,
+    pub thumb: Option<String>,
+    pub width: u32,
+    pub height: u32,
+    pub emoji: String,
+    /// "webp", "tgs" or "webm".
+    pub format: String,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct StickerSet {
+    pub id: i64,
+    pub title: String,
+    /// Empty until the set is opened.
+    pub stickers: Vec<Sticker>,
+}
+
+/// The account's own stickers, as in every other Telegram app it uses.
+#[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
+pub struct StickerShelf {
+    pub recent: Vec<Sticker>,
+    pub favourites: Vec<Sticker>,
+    pub sets: Vec<StickerSet>,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Ad {
+    pub message_id: i64,
+    pub title: String,
+    pub text: String,
+    pub button: String,
+    pub url: String,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct CallServer {
+    pub id: i64,
+    pub ipv4: String,
+    pub ipv6: String,
+    pub port: i32,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub turn: bool,
+    pub stun: bool,
+    pub tcp: bool,
+    pub peer_tag: Option<Vec<u8>>,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum CallStage {
+    /// Waiting for the other phone; `ringing` once it has the call.
+    Waiting { ringing: bool },
+    Incoming,
+    Securing,
+    Ready {
+        servers: Vec<CallServer>,
+        key: Vec<u8>,
+        versions: Vec<String>,
+        p2p: bool,
+        parameters: String,
+    },
+    Ended { reason: String },
+}
+
+/// The one-to-one call going on now.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct LiveCall {
+    pub id: i32,
+    pub user_id: i64,
+    pub name: String,
+    pub avatar: Option<String>,
+    pub outgoing: bool,
+    pub video: bool,
+    pub stage: CallStage,
+    /// Both sides see the same four emoji when nobody is listening in.
+    pub emoji: Vec<String>,
+}
+
+/// What the call engine can speak, passed on to the other side.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct CallProtocol {
+    pub min_layer: i32,
+    pub max_layer: i32,
+    pub p2p: bool,
+    pub reflector: bool,
+    pub versions: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct MessageRow {
+    pub id: i64,
+    pub chat_id: i64,
+    pub sender: String,
+    pub text: String,
+    pub time: i64,
+    pub outgoing: bool,
+    pub delivery: Delivery,
+    pub body: Body,
+    pub seconds: u32,
+    pub media: Option<Media>,
+    pub reply: Option<Reply>,
+    pub reactions: Vec<Reaction>,
+    /// Who wrote it first, when it was forwarded.
+    pub forwarded: Option<String>,
+    pub edited: bool,
+    pub link: Option<LinkCard>,
+    pub poll: Option<Poll>,
+    /// Disappears after it was opened. It must not be shown before that, saved or passed on.
+    pub once: bool,
+    /// Rows of buttons a bot put under it.
+    pub buttons: Vec<Vec<Button>>,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct CallRow {
+    pub id: i64,
+    pub chat_id: i64,
+    pub name: String,
+    pub time: i64,
+    pub seconds: u32,
+    pub video: bool,
+    pub missed: bool,
+    pub outgoing: bool,
+    pub avatar: Option<String>,
+}
+
+/// A message a search found.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Hit {
+    pub chat_id: i64,
+    pub message_id: i64,
+    /// The chat's title.
+    pub chat: String,
+    pub avatar: Option<String>,
+    pub sender: String,
+    pub text: String,
+    pub time: i64,
+    pub outgoing: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
+pub struct Findings {
+    pub chats: Vec<ChatRow>,
+    /// Contacts there is no chat with yet.
+    pub people: Vec<Person>,
+    pub messages: Vec<Hit>,
+    /// Public chats the user is not in.
+    pub public: Vec<ChatRow>,
+    /// False while something may still turn up.
+    pub done: bool,
+}
+
+/// Something a bot understands.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Command {
+    pub command: String,
+    pub description: String,
+    /// The bot's name.
+    pub bot: String,
+    pub bot_id: i64,
+    /// What to send.
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum ButtonAct {
+    /// Tells the bot; the text is not sent as a message.
+    Call { data: String },
+    Open { url: String },
+    /// Sends the button's own text.
+    Say,
+    /// Games, payments and mini apps.
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Button {
+    pub text: String,
+    pub act: ButtonAct,
+}
+
+/// What the catch-up card shows.
+#[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
+pub struct CatchUp {
+    pub messages: u32,
+    pub names: Vec<String>,
+    pub first_chat: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum Login {
+    Starting,
+    Phone,
+    Code { sent_to: String },
+    Password { hint: String },
+    Email,
+    EmailCode { sent_to: String },
+    /// Show the link as a QR code for a logged-in phone to scan.
+    Qr { link: String },
+    /// The code has to be typed into Telegram's email or website step first.
+    Unsupported { reason: String },
+    Ready,
+    LoggedOut,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Link {
+    Offline,
+    Connecting,
+    Updating,
+    Ready,
+}
+
+impl Link {
+    /// "Updating" already has a working connection, so it counts as connected.
+    pub fn is_up(self) -> bool {
+        matches!(self, Link::Updating | Link::Ready)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum Change {
+    Login,
+    Link,
+    Chats,
+    Messages { chat_id: i64 },
+    Calls,
+    Problem { text: String },
+    Stickers,
+    Folders,
+    Settings,
+    Shared,
+    /// The list of wallpapers, or one of their pictures, arrived.
+    Wallpapers,
+    /// A chat the user asked for is ready to open.
+    Opened { chat_id: i64 },
+    /// The call going on now changed or ended.
+    Call,
+    /// The commands of a chat's bots arrived or changed.
+    Commands { chat_id: i64 },
+    /// A bot's button wants this page opened.
+    Web { url: String },
+    /// Connection data for the call engine.
+    CallSignal { call_id: i32, data: Vec<u8> },
+    Notify { chat_id: i64, message_id: i64, title: String, sender: String, text: String, silent: bool },
+    /// The chat was read, here or on another device.
+    Unnotify { chat_id: i64 },
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ChatRec {
+    pub title: String,
+    pub kind: Option<ChatKind>,
+    pub user_id: i64,
+    pub preview: String,
+    pub draft: Option<String>,
+    pub time: i64,
+    pub unread: u32,
+    pub order: i64,
+    pub pinned: bool,
+    pub muted: bool,
+    pub photo_file: i64,
+    pub avatar: Option<String>,
+    pub read_outbox: i64,
+    pub archive_order: i64,
+    pub folders: HashMap<i32, i64>,
+    pub supergroup: i64,
+    pub secret: i32,
+    pub protected: bool,
+    pub timer: i32,
+    pub activity: Option<String>,
+    /// Set while Telegram offers to report or block the other person.
+    pub stranger: Option<crate::spam::Stranger>,
+    /// Telegram's own spam mark.
+    pub marked: bool,
+    /// The most sales talk seen in one of their messages.
+    pub pitch: u8,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FileRec {
+    pub path: Option<String>,
+    pub size: i64,
+    pub moved: i64,
+    pub active: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct UserRec {
+    pub name: String,
+    pub bot: bool,
+    pub online: bool,
+    pub contact: bool,
+    pub username: String,
+    /// Verified by Telegram, or Telegram's own support.
+    pub trusted: bool,
+    /// Telegram warns about this account.
+    pub scam: bool,
+}
+
+/// Which unread chats the catch-up message counts.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CatchRules {
+    pub people: bool,
+    pub groups: bool,
+    pub channels: bool,
+    pub bots: bool,
+    pub muted: bool,
+    /// Single chats go before the kinds, and leaving out goes before including.
+    pub always: Vec<i64>,
+    pub never: Vec<i64>,
+}
+
+impl CatchRules {
+    pub fn take(&self, r: &ChatRow) -> bool {
+        if self.never.contains(&r.id) {
+            return false;
+        }
+        if self.always.contains(&r.id) {
+            return true;
+        }
+        let kind = match r.kind {
+            ChatKind::Person | ChatKind::Saved => self.people,
+            ChatKind::Group => self.groups,
+            ChatKind::Channel => self.channels,
+            ChatKind::Bot => self.bots,
+        };
+        kind && (self.muted || !r.muted)
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct State {
+    pub login: Option<Login>,
+    pub link: Option<Link>,
+    pub me: i64,
+    pub chats: HashMap<i64, ChatRec>,
+    pub users: HashMap<i64, UserRec>,
+    pub messages: HashMap<i64, BTreeMap<i64, MessageRow>>,
+    pub calls: Vec<CallRow>,
+    pub files: HashMap<i64, FileRec>,
+    pub folders: Vec<Folder>,
+    pub stickers: StickerShelf,
+    pub walls: Vec<crate::Wallpaper>,
+    /// Wallpapers set for one chat in another Telegram app.
+    pub chat_walls: HashMap<i64, crate::Wallpaper>,
+    pub ads: HashMap<i64, Ad>,
+    pub call: Option<LiveCall>,
+    /// Supergroups and channels where the user may post.
+    pub posting: HashMap<i64, bool>,
+    pub secrets: HashMap<i32, Secret>,
+    pub tags: Vec<Tag>,
+    pub tagged: BTreeMap<i64, Vec<i32>>,
+    /// Chats where the user decided about spam themselves.
+    pub spam: BTreeMap<i64, bool>,
+    /// The country this account is used in, two letters.
+    pub home: String,
+    pub open: Option<i64>,
+    /// Chats showing an older part, with newer messages not loaded in between.
+    pub apart: std::collections::HashSet<i64>,
+    /// Bot, command and description for each chat.
+    pub commands: HashMap<i64, Vec<(i64, String, String)>>,
+    pub contacts: Vec<i64>,
+    /// The shared media page open now.
+    pub shared: BTreeMap<i64, MessageRow>,
+    pub shared_of: Option<(i64, Shared)>,
+}
+
+impl State {
+    pub fn kind(&self, c: &ChatRec) -> ChatKind {
+        match c.kind.unwrap_or(ChatKind::Person) {
+            ChatKind::Person if c.user_id != 0 && c.user_id == self.me => ChatKind::Saved,
+            ChatKind::Person if self.users.get(&c.user_id).is_some_and(|u| u.bot) => ChatKind::Bot,
+            k => k,
+        }
+    }
+
+    fn secret(&self, c: &ChatRec) -> Option<Secret> {
+        (c.secret != 0).then(|| self.secrets.get(&c.secret).copied().unwrap_or(Secret::Pending))
+    }
+
+    /// Forgets the older part of a chat. Returns false if there was none.
+    pub fn rejoin(&mut self, chat: i64) -> bool {
+        let was = self.apart.remove(&chat);
+        if was {
+            self.messages.remove(&chat);
+        }
+        was
+    }
+
+    pub fn title(&self, c: &ChatRec) -> String {
+        if self.kind(c) == ChatKind::Saved { "Saved messages".into() } else { c.title.clone() }
+    }
+
+    fn unsaved(&self, c: &ChatRec) -> bool {
+        self.kind(c) == ChatKind::Person && self.users.get(&c.user_id).is_some_and(|u| !u.contact && !u.trusted)
+    }
+
+    /// Saving someone always clears it; after that the user's own word counts, then Telegram's, then the guess.
+    fn spam(&self, id: i64, c: &ChatRec) -> bool {
+        let user = self.users.get(&c.user_id);
+        if user.is_some_and(|u| u.contact || u.trusted) || self.kind(c) == ChatKind::Saved {
+            return false;
+        }
+        if let Some(said) = self.spam.get(&id) {
+            return *said;
+        }
+        if c.marked || user.is_some_and(|u| u.scam) {
+            return true;
+        }
+        // Nobody answers spam, so a chat the user wrote in is not spam.
+        let answered = c.preview.starts_with("You: ") || self.messages.get(&id).is_some_and(|m| m.values().any(|m| m.outgoing));
+        self.unsaved(c) && !answered && c.stranger.as_ref().is_some_and(|s| crate::spam::likely(s, c.pitch, &self.home, crate::demo::now()))
+    }
+
+    pub fn row(&self, id: i64) -> Option<ChatRow> {
+        let c = self.chats.get(&id)?;
+        let kind = self.kind(c);
+        Some(ChatRow {
+            id,
+            title: self.title(c),
+            preview: match &c.draft {
+                Some(d) => format!("Draft: {d}"),
+                None => c.preview.clone(),
+            },
+            time: c.time,
+            unread: c.unread,
+            kind,
+            pinned: c.pinned,
+            muted: c.muted,
+            online: self.users.get(&c.user_id).is_some_and(|u| u.online),
+            avatar: c.avatar.clone(),
+            user_id: c.user_id,
+            archived: c.archive_order != 0,
+            can_send: match self.secret(c) {
+                Some(s) => s == Secret::Ready,
+                None => kind != ChatKind::Channel || self.posting.get(&c.supergroup).copied().unwrap_or(false),
+            },
+            activity: c.activity.clone(),
+            secret: self.secret(c),
+            protected: c.protected || c.secret != 0,
+            timer: c.timer,
+            tags: self.tagged.get(&id).map_or(vec![], |on| self.tags.iter().filter(|t| on.contains(&t.id)).cloned().collect()),
+            unsaved: self.unsaved(c),
+            spam: self.spam(id, c),
+        })
+    }
+
+    fn sticker(&self, mut s: Sticker) -> Sticker {
+        s.path = self.files.get(&s.file).and_then(|f| f.path.clone());
+        s.thumb = self.files.get(&s.thumb_file).and_then(|f| f.path.clone());
+        s
+    }
+
+    pub fn shelf(&self) -> StickerShelf {
+        let fill = |l: &[Sticker]| l.iter().cloned().map(|s| self.sticker(s)).collect::<Vec<_>>();
+        StickerShelf {
+            recent: fill(&self.stickers.recent),
+            favourites: fill(&self.stickers.favourites),
+            sets: self
+                .stickers
+                .sets
+                .iter()
+                .map(|s| StickerSet { id: s.id, title: s.title.clone(), stickers: fill(&s.stickers) })
+                .collect(),
+        }
+    }
+
+    pub fn list(&self, filter: Filter) -> Vec<ChatRow> {
+        // Order 0 means the chat is not in the main list (archived, left or deleted).
+        let place = |c: &ChatRec| match filter {
+            Filter::Archived => c.archive_order,
+            Filter::Folder { id } => c.folders.get(&id).copied().unwrap_or(0),
+            Filter::Tag { .. } => c.order.max(c.archive_order),
+            _ => c.order,
+        };
+        let mut ids: Vec<_> = self.chats.iter().filter(|(_, c)| place(c) != 0).collect();
+        ids.sort_by_key(|(id, c)| std::cmp::Reverse((place(c), **id)));
+        ids.into_iter()
+            .filter(|(i, c)| match filter {
+                Filter::All | Filter::Archived | Filter::Folder { .. } => true,
+                Filter::Tag { id } => self.tagged.get(*i).is_some_and(|on| on.contains(&id)),
+                // Which of them count is up to the user's rules; `catching` applies those.
+                Filter::Unread | Filter::CatchUp => c.unread > 0,
+                Filter::Groups => self.kind(c) == ChatKind::Group,
+                Filter::Channels => self.kind(c) == ChatKind::Channel,
+            })
+            .filter_map(|(id, _)| self.row(*id))
+            .collect()
+    }
+
+    pub fn catching(&self, rules: &CatchRules) -> Vec<ChatRow> {
+        self.list(Filter::CatchUp).into_iter().filter(|r| rules.take(r)).collect()
+    }
+
+    pub fn catch_up(&self, rules: &CatchRules) -> CatchUp {
+        let rows = self.catching(rules);
+        CatchUp {
+            messages: rows.iter().map(|r| r.unread).sum(),
+            names: rows.iter().map(|r| r.title.clone()).collect(),
+            first_chat: rows.first().map(|r| r.id),
+        }
+    }
+
+    pub fn history(&self, chat_id: i64) -> Vec<MessageRow> {
+        let read = self.chats.get(&chat_id).map_or(0, |c| c.read_outbox);
+        self.messages
+            .get(&chat_id)
+            .into_iter()
+            .flat_map(|m| m.values().cloned())
+            .map(|m| self.filled(m, read))
+            .collect()
+    }
+
+    pub fn shared(&self) -> Vec<MessageRow> {
+        self.shared.values().rev().cloned().map(|m| self.filled(m, 0)).collect()
+    }
+
+    /// Adds what is only known now: whether it was read and where its files are.
+    fn filled(&self, mut m: MessageRow, read: i64) -> MessageRow {
+        {
+                if m.delivery == Delivery::Sent && m.id <= read {
+                    m.delivery = Delivery::Read;
+                }
+                if let Some(media) = &mut m.media {
+                    if let Some(f) = self.files.get(&media.file) {
+                        media.path = f.path.clone();
+                        (media.moved, media.active) = (f.moved, f.active);
+                        media.size = media.size.max(f.size);
+                    }
+                    if let Some(f) = self.files.get(&media.thumb_file) {
+                        media.thumb = f.path.clone();
+                    }
+                }
+        }
+        m
+    }
+}

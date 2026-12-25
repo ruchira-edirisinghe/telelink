@@ -1,0 +1,21 @@
+//! Shared core of the phone and desktop apps: chat state, the link to TDLib and the reconnect logic.
+//! The interface is small on purpose: call a method, wait for `Listener::changed`, read a fresh snapshot.
+
+mod demo;
+mod engine;
+mod model;
+mod outgoing;
+mod parse;
+mod settings;
+mod spam;
+pub mod supervisor;
+mod wallpaper;
+mod tdjson;
+
+pub use engine::{Answer, Config, Engine, Found, Listener, Pixels};
+pub use model::*;
+pub use settings::{Field, Page, Pick, Row, RowKind, Section};
+pub use tdjson::Transport;
+pub use wallpaper::{HEIGHT as WALLPAPER_HEIGHT, WIDTH as WALLPAPER_WIDTH, Wallpaper, wallpaper_pixels};
+
+uniffi::setup_scaffolding!();
