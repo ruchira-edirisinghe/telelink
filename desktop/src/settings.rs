@@ -124,7 +124,7 @@ impl TeleLink {
                 self.setting(key, &r.icon, &r.title, &r.detail, false, true)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         match to.strip_prefix("open:") {
-                            Some(url) => cx.open_url(url),
+                            Some(url) => files::open_link(url, cx),
                             None => this.go(to.clone()),
                         }
                         cx.notify();

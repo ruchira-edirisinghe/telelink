@@ -492,7 +492,7 @@ impl TeleLink {
             }
             Change::Opened { chat_id } => self.open_chat(chat_id, window, cx),
             Change::Commands { chat_id } if self.open == Some(chat_id) => self.commands = e.commands(chat_id),
-            Change::Web { url } => cx.open_url(&url),
+            Change::Web { url } => (self.sheet, self.at) = (Some(Sheet::Leaving(url)), None),
             Change::Call => self.call_changed(window, cx),
             Change::CallSignal { call_id, data } => self.call_signal(call_id, data),
             Change::Notify { chat_id, title, sender, text, silent, .. }

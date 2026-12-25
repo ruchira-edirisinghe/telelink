@@ -26,6 +26,8 @@ pub enum Sheet {
     Block(i64, String),
     Call(i64, String),
     Link(String),
+    /// A bot's button leads out of the app.
+    Leaving(String),
     Attach,
     Poll,
     Contact,
@@ -526,7 +528,21 @@ impl TeleLink {
                         cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
                         this.tell("Copied", cx);
                     }),
-                    self.deed("open-link", "globe", "Open it", false, cx, move |_, _, cx| cx.open_url(&open)),
+                    self.deed("open-link", "globe", "Open it", false, cx, move |_, _, cx| crate::files::open_link(&open, cx)),
+                ]
+            }
+            Sheet::Leaving(url) => {
+                let (copy, open) = (url.clone(), url.clone());
+                vec![
+                    self.title("Open this link?"),
+                    self.small(url.clone()),
+                    self.small("The button did not say where it leads. Open it only if you know the address."),
+                    self.deed("leave", "globe", "Open it", false, cx, move |_, _, cx| crate::files::open_link(&open, cx)),
+                    self.deed("copy-address", "copy", "Copy the address", false, cx, move |this, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+                        this.tell("Copied", cx);
+                    }),
+                    self.deed("stay", "x", "Cancel", false, cx, |_, _, _| {}),
                 ]
             }
             Sheet::Attach => {

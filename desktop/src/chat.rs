@@ -193,7 +193,7 @@ impl TeleLink {
             .when(!url.is_empty(), |d| {
                 d.child(self.pill("ad", if ad.button.is_empty() { "Open".into() } else { ad.button }).mt(px(6.)).on_click(cx.listener(move |this, _, _, cx| {
                     this.with_chat(|e, id| e.open_ad(id));
-                    cx.open_url(&url);
+                    files::open_link(&url, cx);
                 })))
             })
             .into_any_element()
@@ -468,7 +468,7 @@ impl TeleLink {
                         .when(!l.site.is_empty(), |d| d.child(div().text_size(self.t(13.)).font_weight(FontWeight::SEMIBOLD).text_color(quiet).child(l.site.clone())))
                         .when(!l.title.is_empty(), |d| d.child(div().font_weight(FontWeight::SEMIBOLD).child(l.title.clone())))
                         .when(!l.text.is_empty(), |d| d.child(div().text_size(self.t(14.)).max_h(px(80.)).overflow_hidden().child(l.text.clone())))
-                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                        .on_click(move |_, _, cx| files::open_link(&url, cx)),
                 ),
             );
         }
@@ -604,7 +604,7 @@ impl TeleLink {
                     if urls[i].starts_with('/') {
                         let _ = here.update(cx, |this, cx| this.say(urls[i].clone(), window, cx));
                     } else {
-                        cx.open_url(&urls[i]);
+                        files::open_link(&urls[i], cx);
                     }
                 }
             })
@@ -821,16 +821,14 @@ impl TeleLink {
             .into_any_element()
     }
 
-    /// Programs that arrive in a chat are only shown in their folder, never started from here.
+    /// Documents, pictures, sound and films open. Everything else could be a program, so it is only shown in its folder.
     fn open_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        const RUNS: [&str; 21] =
-            ["exe", "msi", "bat", "cmd", "com", "scr", "ps1", "vbs", "vbe", "js", "jse", "wsf", "hta", "lnk", "reg", "jar", "msix", "appx", "url", "pif", "cpl"];
-        let end = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        if RUNS.contains(&end.as_str()) {
-            cx.reveal_path(&path);
-            self.tell("This file can run a program, so it is only shown in its folder. Start it there if you trust the sender.", cx);
-        } else {
+        files::mark_foreign(&path);
+        if files::is_plain(&path) {
             cx.open_with_system(&path);
+        } else {
+            cx.reveal_path(&path);
+            self.tell("This kind of file could run a program, so it is only shown in its folder. Open it there if you trust the sender.", cx);
         }
     }
 
@@ -848,7 +846,7 @@ impl TeleLink {
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(if at.name.is_empty() { "Location".into() } else { at.name }))
                     .child(div().text_size(self.t(13.)).text_color(quiet).child(if at.detail.is_empty() { "Open in maps".into() } else { at.detail })),
             )
-            .on_click(move |_, _, cx| cx.open_url(&url))
+            .on_click(move |_, _, cx| files::open_link(&url, cx))
             .into_any_element()
     }
 
@@ -1324,7 +1322,9 @@ impl TeleLink {
                             })))
                             .child(button("reveal", "folder", "Show in its folder").on_click(move |_, _, cx| {
                                 cx.stop_propagation();
-                                cx.reveal_path(&PathBuf::from(shown.clone().unwrap_or_default()));
+                                let path = PathBuf::from(shown.clone().unwrap_or_default());
+                                files::mark_foreign(&path);
+                                cx.reveal_path(&path);
                             }))
                         })
                         .child(button("close", "x", "Close")),
@@ -1352,6 +1352,8 @@ impl TeleLink {
         let to = cx.prompt_for_new_path(&folder, Some(&name));
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(to))) = to.await {
+                // The mark goes along with the copy.
+                files::mark_foreign(&from);
                 let done = std::fs::copy(&from, &to);
                 let _ = this.update(cx, |this, cx| match done {
                     Ok(_) => this.tell("Saved", cx),
@@ -1496,7 +1498,7 @@ impl TeleLink {
                             self.tap(("shared-link", m.id as u64), title.clone())
                                 .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(title.replace('\n', " ")))
                                 .child(div().text_size(self.t(13.)).text_color(p.muted).truncate().child(url))
-                                .on_click(move |_, _, cx| cx.open_url(&open))
+                                .on_click(move |_, _, cx| files::open_link(&open, cx))
                                 .into_any_element()
                         }
                         _ => self.file(&m, p.text, p.muted, cx),
