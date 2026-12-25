@@ -1,4 +1,5 @@
 mod bots;
+mod media;
 mod search;
 mod setup;
 
@@ -121,7 +122,7 @@ const CALM: Duration = Duration::from_millis(100);
 /// These only say that something should be read again, so ten of them mean no more than one.
 fn can_wait(c: &Change) -> bool {
     use Change::*;
-    matches!(c, Link | Chats | Messages { .. } | Calls | Stickers | Folders | Settings | Shared | Wallpapers)
+    matches!(c, Link | Chats | Messages { .. } | Calls | Stickers | Folders | Settings | Shared | Wallpapers | Pictures)
 }
 
 pub type UpdateTap = Arc<dyn Fn(&Value) + Send + Sync>;
@@ -933,13 +934,6 @@ impl Engine {
         self.inner.emit(Change::Settings);
     }
 
-    pub fn set_photo(&self, path: String) {
-        self.inner.ask("send", json!({
-            "@type": "setProfilePhoto", "is_public": false,
-            "photo": {"@type": "inputChatPhotoStatic", "photo": {"@type": "inputFileLocal", "path": path}}
-        }));
-    }
-
     pub fn live_call(&self) -> Option<LiveCall> {
         lock(&self.inner.state).call.clone()
     }
@@ -1626,6 +1620,13 @@ impl Inner {
                 }
                 return;
             }
+            "updateSavedAnimations" => {
+                let loaded = !lock(&self.state).gifs.saved.is_empty();
+                if loaded {
+                    self.load_gifs();
+                }
+                return;
+            }
             "updateDefaultReactionType" => {
                 lock(&self.cache).insert("reaction".into(), v["reaction_type"].clone());
                 Some(Change::Settings)
@@ -1848,6 +1849,7 @@ impl Inner {
             _ if same => None,
             0 => new.path.map(|_| Change::Stickers),
             WALLPAPER => new.path.map(|_| Change::Wallpapers),
+            PICTURE => new.path.map(|_| Change::Pictures),
             chat_id => {
                 let shared = s.shared_of.is_some_and(|(open, _)| open == chat_id);
                 // A listener may read the state at once, so it must be free by then.
@@ -2254,6 +2256,8 @@ fn secret_pixels(hash: &[u8]) -> Vec<u32> {
 
 /// Marks files that belong to wallpapers and not to a chat.
 const WALLPAPER: i64 = i64::MIN;
+/// And the pictures of a person or group.
+const PICTURE: i64 = i64::MIN + 1;
 
 fn located(s: &State, w: &Wallpaper) -> Wallpaper {
     let path = |id: i64| s.files.get(&id).and_then(|f| f.path.clone());

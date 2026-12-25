@@ -70,6 +70,9 @@ pub fn add(s: &mut State, chat_id: i64, id: i64, what: &Outgoing, reply_to: i64,
         Outgoing::Sticker { file, width, height, emoji } => {
             (m.body, m.media) = (Body::Sticker, Some(Media { file, width, height, name: emoji, ..Default::default() }));
         }
+        Outgoing::Gif { file, width, height, seconds } => {
+            (m.body, m.seconds, m.media) = (Body::Gif, seconds, Some(Media { file, width, height, ..Default::default() }));
+        }
         Outgoing::Location { latitude, longitude } => {
             (m.body, m.media) = (Body::Location, Some(Media { latitude, longitude, ..Default::default() }));
         }
@@ -105,13 +108,32 @@ fn line(m: &MessageRow) -> String {
 #[derive(Default)]
 pub struct Server {
     kept: HashMap<String, Value>,
+    /// The user's own profile pictures, the newest first.
+    pictures: Vec<(i64, String)>,
 }
 
 impl Server {
+    pub fn picture(&self) -> Option<String> {
+        self.pictures.first().map(|p| p.1.clone())
+    }
+
+    fn own_picture(&mut self, r: &Value) {
+        let id = parse::int(&r["photo"]["chat_photo_id"]) + parse::int(&r["profile_photo_id"]);
+        let old = self.pictures.iter().position(|p| p.0 == id).map(|at| self.pictures.remove(at));
+        if let Some(path) = r["photo"]["photo"]["path"].as_str() {
+            self.pictures.insert(0, (now() * 1000 + self.pictures.len() as i64, path.into()));
+        } else if let (Some(p), "setProfilePhoto") = (old, parse::kind(r)) {
+            self.pictures.insert(0, p);
+        }
+    }
+
     pub fn answer(&mut self, r: &Value) -> Value {
         let what = parse::kind(r);
         if what == "reportChat" {
             return crate::report::sample(r);
+        }
+        if matches!(what, "setProfilePhoto" | "deleteProfilePhoto") {
+            self.own_picture(r);
         }
         // Values that differ per setting or scope are kept under both names.
         let part = [&r["setting"], &r["scope"]].iter().map(|v| parse::kind(v)).collect::<String>();
@@ -149,6 +171,9 @@ impl Server {
                     "usernames": {"editable_username": or("username".into(), json!("sample"))}})
             }
             "getUserFullInfo" => json!({"bio": {"text": or("bio".into(), json!(""))}, "birthdate": or("birthday".into(), Value::Null)}),
+            "getUserProfilePhotos" if r["user_id"] == 5 => json!({"photos": self.pictures.iter().map(|(id, path)| json!({"id": id, "added_date": id / 1000, "sizes": [{
+                "width": 640, "photo": {"@type": "file", "id": -id, "size": 1, "local": {"path": path, "is_downloading_completed": true, "downloaded_size": 1}}
+            }]})).collect::<Vec<_>>()}),
             "getActiveSessions" => {
                 let mut all = vec![json!({"id": "1", "is_current": true, "device_model": "This device",
                     "application_name": "TeleLink", "application_version": "0.2", "location": "Colombo, Sri Lanka"})];

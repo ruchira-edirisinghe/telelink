@@ -205,6 +205,7 @@ pub enum Outgoing {
     Audio { path: String, title: String, artist: String, seconds: u32 },
     File { path: String, caption: String },
     Sticker { file: i64, width: u32, height: u32, emoji: String },
+    Gif { file: i64, width: u32, height: u32, seconds: u32 },
     Location { latitude: f64, longitude: f64 },
     Contact { phone: String, first_name: String, last_name: String, user_id: i64 },
     Poll { question: String, options: Vec<String>, multiple: bool, anonymous: bool },
@@ -246,6 +247,40 @@ pub struct StickerShelf {
     pub recent: Vec<Sticker>,
     pub favourites: Vec<Sticker>,
     pub sets: Vec<StickerSet>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
+pub struct Gif {
+    pub file: i64,
+    pub path: Option<String>,
+    /// A still picture of it, or 0 if there is none.
+    pub thumb_file: i64,
+    pub thumb: Option<String>,
+    /// A tiny JPEG to show until then.
+    pub mini: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    pub seconds: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
+pub struct GifShelf {
+    pub saved: Vec<Gif>,
+    pub found: Vec<Gif>,
+    /// What `found` was looked for with.
+    pub words: String,
+    pub looking: bool,
+}
+
+/// One of the pictures of a person or group.
+#[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
+pub struct Picture {
+    pub id: i64,
+    pub date: i64,
+    pub file: i64,
+    pub path: Option<String>,
+    pub thumb_file: i64,
+    pub thumb: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -465,6 +500,8 @@ pub enum Change {
     Shared,
     /// The list of wallpapers, or one of their pictures, arrived.
     Wallpapers,
+    /// Profile pictures of the person or group they were asked for.
+    Pictures,
     /// A chat the user asked for is ready to open.
     Opened { chat_id: i64 },
     /// The call going on now changed or ended.
@@ -575,6 +612,9 @@ pub(crate) struct State {
     pub files: HashMap<i64, FileRec>,
     pub folders: Vec<Folder>,
     pub stickers: StickerShelf,
+    pub gifs: GifShelf,
+    /// The chat whose profile pictures these are.
+    pub pictures: (i64, Vec<Picture>),
     pub walls: Vec<crate::Wallpaper>,
     /// Wallpapers set for one chat in another Telegram app.
     pub chat_walls: HashMap<i64, crate::Wallpaper>,
@@ -690,6 +730,12 @@ impl State {
         s.path = self.files.get(&s.file).and_then(|f| f.path.clone());
         s.thumb = self.files.get(&s.thumb_file).and_then(|f| f.path.clone());
         s
+    }
+
+    pub fn gif_shelf(&self) -> GifShelf {
+        let path = |f: i64| self.files.get(&f).and_then(|f| f.path.clone());
+        let fill = |l: &[Gif]| l.iter().cloned().map(|g| Gif { path: path(g.file), thumb: path(g.thumb_file), ..g }).collect::<Vec<_>>();
+        GifShelf { saved: fill(&self.gifs.saved), found: fill(&self.gifs.found), words: self.gifs.words.clone(), looking: self.gifs.looking }
     }
 
     pub fn shelf(&self) -> StickerShelf {
