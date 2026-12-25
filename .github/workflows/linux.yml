@@ -1,0 +1,60 @@
+name: Linux
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Nothing here needs to write to the repository, and no secret is used.
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+
+jobs:
+  tests:
+    name: Linux tests
+    # An older system on purpose: what is built here also runs on newer ones.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: bash tools/linux-needs.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --locked -p telelink-desktop --features driver
+      - name: Pictures of the sample chats
+        run: cargo build --locked -p telelink-desktop --features driver && bash tools/linux-look.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: look-linux, path: look/, if-no-files-found: ignore }
+
+  app:
+    name: Linux app
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: bash tools/linux-needs.sh
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tdlib
+        with:
+          path: tdlib
+          key: tdlib-ubuntu-22.04-${{ hashFiles('tools/linux-tdlib.sh') }}
+      - run: bash tools/linux-tdlib.sh
+        if: steps.tdlib.outputs.cache-hit != 'true'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: TDLib starts
+        run: TDJSON="$PWD/tdlib/linux/libtdjson.so" cargo test --locked -p telelink-core --test real_tdlib -- --ignored --nocapture
+      - run: bash tools/linux-app.sh
+      - run: bash tools/linux-try.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: app-linux, path: "dist/*.*" }
