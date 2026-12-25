@@ -11,7 +11,7 @@ pub use engine::protocol;
 use futures::channel::mpsc::UnboundedSender;
 use image::RgbaImage;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use telelink_core::CallServer;
 use tokio::sync::mpsc;
 
