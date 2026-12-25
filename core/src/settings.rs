@@ -101,9 +101,10 @@ pub fn default(name: &str) -> &'static str {
         "wallpaper" => "theme",
         "font" => "onest",
         "icon" => "neon",
-        "lock" => "off",
-        "photos" => "always",
-        "videos" | "files" => "never",
+        "lock-after" => "60",
+        "get-photos-people" | "get-photos-groups" | "get-photos-channels" | "get-mobile" => "1",
+        "get-size" => "20",
+        "get-always" | "get-never" => "",
         "translate" => "en",
         // People, groups and bots ask for attention; channels and muted chats only if the user wants that.
         "catch-up" | "catch-people" | "catch-groups" | "catch-bots" => "1",
@@ -117,8 +118,27 @@ pub fn pref(p: &Prefs, name: &str) -> String {
     p.get(name).cloned().unwrap_or_else(|| default(name).into())
 }
 
-fn chat_ids(list: &str) -> Vec<i64> {
+pub fn chat_ids(list: &str) -> Vec<i64> {
     list.split(',').filter_map(|n| n.trim().parse().ok()).collect()
+}
+
+/// Which rules a chat follows.
+pub fn scope_of(kind: ChatKind) -> &'static str {
+    match kind {
+        ChatKind::Group => "groups",
+        ChatKind::Channel => "channels",
+        _ => "people",
+    }
+}
+
+/// Whether media of one kind may download by itself here. A single chat's own choice goes first.
+pub fn downloads(p: &Prefs, chat: ChatKind, id: i64, what: &str, size: i64, mobile: bool) -> bool {
+    let listed = |name: &str| chat_ids(&pref(p, name)).contains(&id);
+    if listed("get-never") || (mobile && pref(p, "get-mobile") != "1") {
+        return false;
+    }
+    let small = size <= pref(p, "get-size").parse::<i64>().unwrap_or(20) * 1_000_000;
+    small && (listed("get-always") || pref(p, &format!("get-{what}-{}", scope_of(chat))) == "1")
 }
 
 pub fn catch_rules(p: &Prefs) -> CatchRules {
@@ -464,6 +484,49 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
         }
         "data" => {
             let v = get("storage");
+            let kinds = file_kinds(get(SLOW));
+            let known: i64 = kinds.iter().map(|k| k.1).sum();
+            let mut chart: Vec<_> = kinds;
+            if chart.is_empty() {
+                chart.push(("Media and files", int(&v["files_size"])));
+            }
+            chart.push(("Messages", int(&v["database_size"])));
+            let mut space = section("", "Cleared files stay in Telegram's cloud. You can open them again any time.", vec![
+                action("clear-cache", "Free up space", bytes(known.max(int(&v["files_size"]))), "trash", "Delete the downloaded files from this device? They stay in Telegram's cloud.", false),
+            ]);
+            space.chart = chart.into_iter().filter(|k| k.1 > 0).map(|(label, value)| Slice { label: label.into(), value, shown: bytes(value) }).collect();
+            let kept = |kind: &str| ["photos", "videos", "files"].iter().filter(|w| p(&format!("get-{w}-{kind}")) == "1").count();
+            let what = match SCOPE_NAMES.iter().map(|(k, ..)| kept(k)).sum::<usize>() { 0 => "Off", 9 => "On for everything", _ => "On for some" };
+            ("Data and storage", vec![
+                space,
+                section("", "", vec![
+                    link("downloads", "Automatic downloads", what, "download-simple"),
+                    link("network", "Network", "Data used, proxy", "wifi-high"),
+                ]),
+            ])
+        }
+        "downloads" => {
+            let mut out: Vec<_> = SCOPE_NAMES.iter().map(|(id, title, _)| section(title, "", [("photos", "Photos", "image"), ("videos", "Videos and GIFs", "video-camera"), ("files", "Files and music", "file")].iter().map(|(what, name, icon)| {
+                let id = format!("get-{what}-{id}");
+                Row { icon: (*icon).into(), ..toggle(&format!("pref/{id}"), name, "", on(&id)) }
+            }).collect())).collect();
+            let chats = |id: &str, title: &str, icon: &str| {
+                let all = chat_ids(&p(id));
+                // Chats of the user's other accounts stay in the list, but are not counted here.
+                let n = all.iter().filter(|c| s.chats.contains_key(c)).count();
+                row(&format!("chats/{id}"), title, match n { 0 => "None".into(), 1 => "1 chat".into(), n => format!("{n} chats") }, icon, RowKind::Chats { selected: all })
+            };
+            out.push(section("Single chats", "These go before the choices above. You can also set this inside a chat, on its profile.", vec![
+                chats("get-always", "Always download in", "check-circle"),
+                chats("get-never", "Never download in", "prohibit"),
+            ]));
+            out.push(section("Limits", "Everything else waits until you tap it. Voice messages and stickers always arrive.", vec![
+                toggle("pref/get-mobile", "Also on mobile data", "", on("get-mobile")),
+                choice("pref/get-size", "Largest file", "hard-drives", &[("5", "5 MB"), ("20", "20 MB"), ("100", "100 MB")], p("get-size")),
+            ]));
+            ("Automatic downloads", out)
+        }
+        "network" => {
             let (mut down, mut up) = (0, 0);
             for e in array(&get("network")["entries"]) {
                 down += int(&e["received_bytes"]);
@@ -709,6 +772,8 @@ pub fn change(id: &str, values: &[String], cache: &Cache) -> Do {
     let parts: Vec<&str> = id.split('/').collect();
     match parts.as_slice() {
         ["pref", name] => Do::Pref((*name).into(), v(0).into()),
+        ["app-lock"] => Do::Pref("app-lock".into(), v(0).into()),
+        ["chats", name @ ("get-always" | "get-never")] => Do::Pref((*name).into(), values.join(",")),
         ["catch", name] => Do::Pref(format!("catch-{name}"), values.join(",")),
         ["log-out"] => Do::LogOut,
         ["try-call"] => Do::TryCall,

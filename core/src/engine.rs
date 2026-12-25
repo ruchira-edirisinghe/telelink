@@ -791,6 +791,25 @@ impl Engine {
         s.walls.iter().map(|w| located(&s, w)).collect()
     }
 
+    /// Whether media of this chat downloads by itself: "always", "never", or "" for the rules of its kind.
+    pub fn auto_download(&self, chat_id: i64) -> String {
+        let prefs = lock(&self.inner.prefs);
+        let has = |name: &str| settings::chat_ids(&settings::pref(&prefs, name)).contains(&chat_id);
+        if has("get-never") { "never" } else if has("get-always") { "always" } else { "" }.into()
+    }
+
+    pub fn set_auto_download(&self, chat_id: i64, what: String) {
+        for (name, on) in [("get-never", what == "never"), ("get-always", what == "always")] {
+            let mut all = settings::chat_ids(&settings::pref(&lock(&self.inner.prefs), name));
+            all.retain(|c| *c != chat_id);
+            if on {
+                all.push(chat_id);
+            }
+            self.set_pref(name.into(), all.iter().map(i64::to_string).collect::<Vec<_>>().join(","));
+        }
+        self.inner.complete(chat_id);
+    }
+
     pub fn load_wallpapers(&self) {
         self.inner.load_wallpapers();
     }
@@ -1335,7 +1354,6 @@ impl Inner {
 
     /// Downloads what the open chat shows, and looks up the messages it quotes.
     fn complete(&self, chat_id: i64) {
-        let (photos, videos, others) = (self.may_download("photos"), self.may_download("videos"), self.may_download("files"));
         let (mut files, mut quotes) = (Vec::new(), Vec::new());
         {
             let s = lock(&self.state);
