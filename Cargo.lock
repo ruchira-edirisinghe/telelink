@@ -834,7 +834,7 @@ dependencies = [
 
 [[package]]
 name = "bindgen"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "uniffi",
 ]
@@ -7936,7 +7936,7 @@ dependencies = [
 
 [[package]]
 name = "telelink-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",
@@ -7950,7 +7950,7 @@ dependencies = [
 
 [[package]]
 name = "telelink-desktop"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -7988,7 +7988,7 @@ dependencies = [
 
 [[package]]
 name = "telelink-mcp"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "chrono",
  "getrandom 0.4.4",
