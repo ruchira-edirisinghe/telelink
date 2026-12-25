@@ -1,0 +1,57 @@
+# Threat model
+
+Who might want the user's data, what stops them, and where in the code that happens. Read [SECURITY.md](../SECURITY.md) first for the short version and for how to report a problem.
+
+## What is worth protecting
+
+1. **The login.** Whoever has the chat database and its key can act as the user.
+2. **Messages, contacts and calls,** on the device and on the way.
+3. **What the user adds here only:** tags, spam marks, wallpapers and settings.
+
+## Where trust ends
+
+```
+ other people's messages, files, links, bots, ads      not trusted
+                      |
+ Telegram's servers --+-- TDLib -- core -- app -- user's device
+                      |                     |
+ the other side of a call           other apps, other people at the device
+```
+
+Telegram's servers are trusted with ordinary chats, because that is how Telegram works. In secret chats and calls they are not.
+
+## Threats and answers
+
+| Threat | Answer | Where |
+| --- | --- | --- |
+| Someone reads the network | MTProto encryption by TDLib, Telegram's own library. TeleLink has no encryption protocol of its own. Web traffic without encryption is switched off on Android. | TDLib, `AndroidManifest.xml` |
+| Telegram's servers read along | Secret chats and calls are encrypted from device to device. The key picture and the call's four emoji let both people check that nobody sits in between. | `Secret.kt`, `Call.kt`, `sheet.rs`, `call.rs` |
+| Another app or a stolen disk image reads the chat database | It is encrypted with 32 random bytes. The key is wrapped by Android Keystore, or kept in Windows Credential Manager. | `Store.kt` (`DatabaseKey`), `store.rs` (`key`) |
+| The settings file gives away tags and chats | XChaCha20-Poly1305 with a separate key made from the database key. A changed file is refused. | `vault.rs` |
+| A copy of the login lands in a backup or on another phone | Cloud backup and device transfer are off for everything. | `AndroidManifest.xml`, `no_backup.xml` |
+| Someone picks up the unlocked device | App lock with the phone's own check or Windows Hello. While locked, notifications show neither name nor text, and nothing is marked as read. | `Lock.kt`, `lock.rs` |
+| Screens end up in screenshots or recent apps | Secret chats, protected chats and view-once media cannot be captured. With the app lock on, recent apps show no chats. | `MainActivity.kt`, `alert.rs` |
+| A link starts a program, opens a file or logs in to a stranger's server | Only `https`, `http` and `tg` addresses leave the app. Characters that break out of a command line or hide the real address are encoded. The address behind a bot's button is shown before it opens. | `safety.rs` |
+| A received file is a program | The desktop app opens only a fixed list of harmless types. Everything else is shown in its folder. Received files get Windows' internet mark. Android's own installer rules apply on the phone, and TeleLink has no permission to install apps. | `files.rs` |
+| A sticker, picture or pattern is made to exhaust or trick the app | Limits on unpacked size, and no access to other files from pictures. | `Media.kt`, `Wallpaper.kt`, `wall.rs`, `wallpaper.rs` |
+| Another app sends TeleLink a forged request | Only the first screen can be opened from outside. Answering a call needs a random word that only our own notification has. Services, receivers and the file provider are closed. | `Alerts.kt`, `MainActivity.kt`, `AndroidManifest.xml` |
+| The file provider hands out the database | Media folders are shared one by one. The database's folder is not among them. | `res/xml/files.xml` |
+| Something is drawn over the login to steal the code | Android 12 and later hide other apps' overlays while logging in and on the lock screen. | `MainActivity.kt` |
+| A planted library runs inside the desktop app | Libraries load only from the app's folder and from Windows, never from the current folder, the search path or another computer. TDLib is loaded by its full path. | `guard.rs`, `store.rs` |
+| Private text ends up in logs | TDLib's log is set to fatal errors only. | `tdjson.rs` |
+| A dependency has a known hole or is swapped | Fixed versions with checksums, a check against the RustSec database for every change and every week, and pinned build steps. | `Cargo.lock`, `deny.toml`, `.github/` |
+| Bad code gets into the app | `main` takes changes only through pull requests that pass the checks. Pushes with secrets are blocked. | GitHub rules |
+
+## What is left
+
+- **Malware running as the user, or a rooted phone.** It can do what the user can do, including reading the key. No app can stop that.
+- **Downloaded photos, videos and files are not encrypted.** On Android other apps cannot reach them. On a computer, programs of the same user can. Full disk encryption (BitLocker) protects them when the device is switched off.
+- **The app lock is a cover, not encryption.** It stops people, not programs.
+- **Ordinary cloud chats are readable by Telegram.** Use a secret chat when that matters.
+- **A direct call shows both sides each other's IP address.** Settings, Privacy and security, Direct calls changes that.
+- **The API ID can be read out of a built app.** That is true for every Telegram app. It identifies the app and gives no access to anybody's account.
+- **The desktop app folder** can be written to by the user when it is not under Program Files, so a program of the same user could replace the app itself.
+
+## When something changes
+
+A pull request that adds a permission, a server, a file type that opens, a way in from other apps, or a place where data is stored must update this file.
