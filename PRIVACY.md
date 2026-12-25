@@ -1,0 +1,73 @@
+# TeleLink privacy policy
+
+**Effective 25 December 2026**
+
+TeleLink is an independent app for using your Telegram account on Android and Windows, made by **Ruchira Edirisinghe**. It is not made by Telegram. This policy covers both apps.
+
+## In short
+
+- The developer runs no server and receives none of your data.
+- There are no trackers, no analytics and no ads of our own. Telegram shows sponsored messages in some channels, and its terms require every app to show them.
+- The app talks to Telegram, and during a call to the person you are calling. Nobody else.
+- Your messages are never used to train AI.
+
+## What goes to Telegram
+
+TeleLink is a window to your Telegram account, so what you do in it goes to Telegram, just as in Telegram's own app: your phone number and login, messages, photos, files, voice messages, calls, contacts you save, your online status, when you read a message, and your account settings. Telegram's [privacy policy](https://telegram.org/privacy) says what it does with this.
+
+- **Ordinary chats** are kept in Telegram's cloud. Telegram can technically read them.
+- **Secret chats** are encrypted from your device to the other person's. They are kept on these two devices only.
+- **Translations and voice messages as text** are made by Telegram when you ask for them.
+- **Your location** is read only when you choose to send it, and goes into the chat you picked.
+- **Your phone's address book** is not read. When you send a contact, you pick that one person.
+
+## Calls
+
+Calls are encrypted from device to device. If a direct connection is used, both people's devices see each other's IP address. You can limit that in **Settings, Privacy and security, Direct calls**. Otherwise the encrypted call goes through Telegram's servers.
+
+## What stays on your device
+
+- the chat database with your login, encrypted
+- your settings, tags, spam marks and lock setting, encrypted
+- photos, videos and files you received or sent, and your own wallpapers, not encrypted
+- the key for the encryption, in Android Keystore or Windows Credential Manager
+- which accounts are open, and whether you finished the welcome screens
+
+The SPAM tag is a guess made on your device. Nothing about it is sent anywhere, and nobody is reported.
+
+Android's cloud backup and the copy to a new phone are switched off for TeleLink, because a copy of the login would be a copy of your account.
+
+## Links
+
+Links and places open in your browser or maps app. A place opens on OpenStreetMap when there is no maps app, and always on Windows. From then on the privacy policy of that site applies.
+
+## Permissions on Android
+
+- **Internet and network state:** connecting to Telegram.
+- **Microphone:** calls and voice messages, only while you use them.
+- **Camera:** video calls and taking photos, only while you use them.
+- **Location:** only when you send your location.
+- **Notifications, full screen and vibration:** messages and incoming calls.
+- **Run at startup and background service:** staying connected without Google's push service. You can switch this off in **Settings, Notifications and sounds**.
+- **Hide overlays:** keeps other apps from drawing over the login and the app lock.
+
+## Keeping and deleting your data
+
+- **Downloaded files:** Settings, Data and storage, Clear downloaded files.
+- **Everything of an account on this device:** log out in the settings. Your cloud chats stay with Telegram, secret chats are gone. Your tags stay on the device, encrypted, in case you come back.
+- **Everything of TeleLink on this device:** uninstall it, or clear its storage in Android's settings. On Windows, delete the app, the TeleLink folder in AppData\Local and the TeleLink entry in Credential Manager.
+- **Your Telegram account:** only Telegram can delete it, at https://my.telegram.org.
+
+The developer holds no copy, so there is nothing to request from the developer.
+
+## Children
+
+TeleLink is not directed at children. Telegram's own age rules apply.
+
+## Changes
+
+A new version of this policy appears here with a new date. Earlier versions stay visible in the history of this file on GitHub.
+
+## Contact
+
+Ruchira Edirisinghe, ruchira.ed@proton.me
