@@ -13,6 +13,9 @@ val secrets = Properties().apply {
     if (file.exists()) file.inputStream().use { load(it) }
 }
 
+// The release key stays outside git. Without android/keystore.properties a release build is unsigned.
+val key = Properties().apply { rootProject.file("keystore.properties").takeIf { it.exists() }?.inputStream()?.use(::load) }
+
 android {
     namespace = "app.telelink"
     compileSdk = 36
@@ -27,11 +30,16 @@ android {
         buildConfigField("String", "API_HASH", "\"${secrets.getProperty("api_hash").orEmpty().trim()}\"")
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
-    buildTypes {
-        release {
-            // Until there is a real signing key, test builds share the debug one.
-            signingConfig = signingConfigs.getByName("debug")
+    signingConfigs {
+        if (key.isNotEmpty()) create("release") {
+            storeFile = file(key.getProperty("storeFile"))
+            storePassword = key.getProperty("storePassword")
+            keyAlias = key.getProperty("keyAlias")
+            keyPassword = key.getProperty("keyPassword")
         }
+    }
+    buildTypes {
+        release { signingConfig = signingConfigs.findByName("release") }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
