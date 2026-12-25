@@ -296,6 +296,14 @@ fn a_program_is_started_for_a_wish() {
     r.s.join(&session, "Program", None).unwrap();
     assert!(r.s.call(&session, "telegram_send_message", &json!({"to": BEN, "text": "hello"})).text.contains("Sent"));
     assert!(!r.s.wish_over(&session));
+    // Once it has looked into another chat, what it writes waits for a yes.
+    r.comes(BEN, ME, "/tgmcp");
+    let Some(Note::Start { session, .. }) = r.notes.lock().unwrap().last().cloned() else { panic!("no start") };
+    r.s.join(&session, "Program", None).unwrap();
+    r.s.call(&session, "telegram_read_messages", &json!({"chat": BEN}));
+    r.s.call(&session, "telegram_read_messages", &json!({"chat": ANNA}));
+    assert!(r.s.call(&session, "telegram_send_message", &json!({"to": BEN, "text": "hello"})).text.contains("waits"));
+    assert!(!r.s.wish_over(&session));
     r.set("ai-helper", &["0"]);
     r.comes(BEN, ME, "/tgmcp");
     assert!(matches!(r.notes.lock().unwrap().last(), Some(Note::Tell(_))));
