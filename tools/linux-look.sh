@@ -6,9 +6,10 @@ if [ -z "${LOOKING:-}" ]; then
     mkdir -p look
     exec env LOOKING=1 xvfb-run -a -s "-screen 0 1200x800x24" "$0"
 fi
-export TELELINK_HOME="$PWD/look/home"
-mkdir -p "$TELELINK_HOME"
-printf 'demo=yes\nwelcomed=yes\nagreed=yes\naccounts=0\nnow=0\n' > "$TELELINK_HOME/choices.txt"
+export XDG_DATA_HOME="$PWD/look/home"
+home="$XDG_DATA_HOME/TeleLink"
+mkdir -p "$home"
+printf 'demo=yes\nwelcomed=yes\nagreed=yes\naccounts=0\nnow=0\n' > "$home/choices.txt"
 # The toolkit cannot draw into a file on Linux, so the picture is taken from the screen.
 (
     sleep 12; import -window root look/chats.png
