@@ -772,10 +772,10 @@ impl TeleLink {
         self.stickers = false;
     }
 
-    /// Chats that may not be copied cannot be photographed by other programs either.
+    /// Secret chats, and chats that may not be copied, cannot be photographed by other programs either.
     pub fn guard(&self, window: &Window) {
         let once = self.viewing.as_ref().is_some_and(|m| m.once);
-        let on = !self.choices.demo && (once || self.chat().is_some_and(|c| c.protected));
+        let on = !self.choices.demo && (once || self.chat().is_some_and(|c| c.protected || c.secret.is_some()));
         crate::alert::hide_from_capture(window, on);
     }
 
