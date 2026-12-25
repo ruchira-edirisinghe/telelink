@@ -9,6 +9,7 @@ mod call;
 mod chat;
 mod files;
 mod find;
+mod guard;
 mod line;
 mod settings;
 mod sheet;
@@ -46,6 +47,7 @@ impl AssetSource for Files {
 }
 
 fn main() {
+    guard::harden();
     // The chat database belongs to one running copy. Tests start several with sample chats.
     if cfg!(not(feature = "driver")) && alert::already_open() {
         return;
