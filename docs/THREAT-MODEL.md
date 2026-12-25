@@ -13,6 +13,7 @@ Who might want the user's data, what stops them, and where in the code that happ
 
 ```
  other people's messages, files, links, bots, ads      not trusted
+ AI assistants, if the user connects one               trusted only as far as the rules go
                       |
  Telegram's servers --+-- TDLib -- core -- app -- user's device
                       |                     |
@@ -40,6 +41,10 @@ Telegram's servers are trusted with ordinary chats, because that is how Telegram
 | The file provider hands out the database | Media folders are shared one by one. The database's folder is not among them. | `res/xml/files.xml` |
 | Something is drawn over the login to steal the code | Android 12 and later hide other apps' overlays while logging in and on the lock screen. | `MainActivity.kt` |
 | A planted library runs inside the desktop app | Libraries load only from the app's folder and from Windows, never from the current folder, the search path or another computer. TDLib is loaded by its full path. | `guard.rs`, `store.rs` |
+| A message tricks a connected AI assistant into sending something | Sending needs the user's yes in the app unless they freed that chat, and files always do. The assistant cannot say yes itself, change the rules, move a name the rules use, or type the commands that hand it a chat. Other people's words are quoted line by line. At most 20 messages go out a minute. | `mcp/src/service/`, `config.rs` |
+| An assistant reads what it should not | Off by default. Secret chats, login codes and hidden chats are treated as if they did not exist, and while the app is locked every call is refused. | `mcp/src/service.rs`, `tooling.rs` |
+| An assistant sends or swaps a private file | Hidden folders, keys, passwords, browser data and the app's own folder are refused, links between files are followed first, and the file must be the same when the user says yes. | `mcp/src/files.rs`, `sending.rs` |
+| Another program or a website talks to the assistants' door | It listens on this PC only, on a random port. Both sides prove that they know a secret made at every start, which lies in the user's own folder and never crosses the connection. | `mcp/src/link.rs` |
 | Private text ends up in logs | TDLib's log is set to fatal errors only. | `tdjson.rs` |
 | A dependency has a known hole or is swapped | Fixed versions with checksums, a check against the RustSec database for every change and every week, and pinned build steps. | `Cargo.lock`, `deny.toml`, `.github/` |
 | Bad code gets into the app | `main` takes changes only through pull requests that pass the checks. Pushes with secrets are blocked. | GitHub rules |
@@ -48,6 +53,8 @@ Telegram's servers are trusted with ordinary chats, because that is how Telegram
 
 - **Malware running as the user, or a rooted phone.** It can do what the user can do, including reading the key. No app can stop that.
 - **Downloaded photos, videos and files are not encrypted.** On Android other apps cannot reach them. On a computer, programs of the same user can. Full disk encryption (BitLocker) protects them when the device is switched off.
+- **What an assistant has read is out of our hands.** It goes to the company behind it. An assistant can also be tricked into telling one chat what it read in another, if both are freed for sending.
+- **Programs of the same user can read the secret for assistants** while the feature is on, and then use the same tools under the same rules.
 - **The app lock is a cover, not encryption.** It stops people, not programs.
 - **Ordinary cloud chats are readable by Telegram.** Use a secret chat when that matters.
 - **A direct call shows both sides each other's IP address.** Settings, Privacy and security, Direct calls changes that.

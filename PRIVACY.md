@@ -8,8 +8,8 @@ TeleLink is an independent app for using your Telegram account on Android and Wi
 
 - The developer runs no server and receives none of your data.
 - There are no trackers, no analytics and no ads of our own. Telegram shows sponsored messages in some channels, and its terms require every app to show them.
-- The app talks to Telegram, and during a call to the person you are calling. Nobody else.
-- Your messages are never used to train AI.
+- The app talks to Telegram, and during a call to the person you are calling. Nobody else, unless you connect an AI assistant on Windows yourself.
+- The developer never uses your messages to train AI.
 
 ## What goes to Telegram
 
@@ -39,6 +39,17 @@ Calls are encrypted from device to device. If a direct connection is used, both 
 The SPAM tag is a guess made on your device. Nothing about it is sent anywhere. Only your own **Report** goes to Telegram.
 
 Android's cloud backup and the copy to a new phone are switched off for TeleLink, because a copy of the login would be a copy of your account.
+
+## AI assistants on Windows
+
+TeleLink for Windows can let an AI assistant on your PC, one that speaks the Model Context Protocol, use your account. **This is off until you switch it on** in **Settings, AI assistants**, and TeleLink contains no assistant itself.
+
+- What a connected assistant reads leaves TeleLink: chat names, usernames, messages, files it saves for you, and who read a message. It goes to the program you connected and, with most assistants, on to the company that runs it. That company's privacy policy applies from then on. Choose one that does not train on what you give it: Telegram's API terms forbid using its data for that.
+- Other people's messages are among what it reads. Hide chats from assistants if the people in them would not want that.
+- Secret chats, Telegram's login codes and the chats you hide are never handed over.
+- Your rules, saved names, guides, away replies and who got one are kept on your PC, encrypted.
+- Files an assistant saves for you go to the TeleLink folder in your Downloads, not encrypted.
+- Away replies and urgent alarms are made on your PC, without any assistant.
 
 ## Links
 
