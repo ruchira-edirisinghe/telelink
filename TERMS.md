@@ -11,6 +11,7 @@ TeleLink is an **independent, unofficial** app that uses the Telegram API. It is
 ## Your Telegram account
 
 - You need a Telegram account. Telegram's own [terms of service](https://telegram.org/tos) and [privacy policy](https://telegram.org/privacy) apply to everything you do with it, also through TeleLink.
+- To log in you need your own API ID and API hash from https://my.telegram.org. They are yours: Telegram's [API terms](https://core.telegram.org/api/terms) apply to them, and you must keep the hash to yourself and not use the ID of somebody else.
 - You must be old enough to use Telegram where you live.
 - Telegram decides about your account. It can limit or close an account, or change or end the access of independent apps. The maker of TeleLink has no influence on that.
 - You are responsible for what you send, and for keeping your phone, computer, login codes and passwords safe.
@@ -23,6 +24,10 @@ TeleLink is an **independent, unofficial** app that uses the Telegram API. It is
 - get around Telegram's rules or limits, for example with false views, members or accounts
 - break into accounts or devices that are not yours
 
+## Objectionable content
+
+There is no tolerance for abusive content or abusive people. You can **report** a message, a person, a group or a channel to Telegram's moderators from its menu or profile, and **block** people so that they cannot write to you or call you. Chats live on Telegram's servers, so only Telegram can remove content or accounts. The maker of TeleLink cannot see or delete them.
+
 ## Calls
 
 TeleLink cannot be relied on for emergency calls. Use your phone's own dialler for those.
@@ -31,7 +36,7 @@ TeleLink cannot be relied on for emergency calls. Use your phone's own dialler f
 
 The code is published under the [GNU General Public License, version 3 or later](LICENSE). You may use, read, change and share it under that licence. Nothing in these terms takes away a right the licence gives you. Parts made by others keep their own licences, listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 
-If you publish your own version, get your own API ID from Telegram and do not present your version as this one.
+If you publish your own version, do not build an API ID into it that is not yours, and do not present your version as this one.
 
 ## No warranty
 

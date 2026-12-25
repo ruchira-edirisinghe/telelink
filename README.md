@@ -19,6 +19,14 @@ accounts has not been tested widely yet.
 - Up to three accounts, eight colour themes, and wallpapers for each chat
 - An app lock with fingerprint, face or PIN
 
+## Your own API details
+
+Telegram lets an app log in only with an **API ID** and an **API hash**. TeleLink comes without any: you make your
+own at [my.telegram.org](https://my.telegram.org), once, for free. The app shows every step, opens the right pages
+and checks what you enter. You can skip that and look around with sample chats first.
+
+The details work like a password. They are kept encrypted on your device and go to Telegram only.
+
 ## Your data
 
 There is no server of our own, no tracking and no ads of our own. The app talks to Telegram, and nobody else.
@@ -48,14 +56,16 @@ If CMake complains about old projects, set `CMAKE_POLICY_VERSION_MINIMUM=3.5`.
 
 The apps then open with sample chats. To log in with your own build:
 
-1. Get an API ID at https://my.telegram.org, under API development tools. It belongs to the app you build, not
-   to the people who use it. They only need their phone number.
-2. Copy `secrets.properties.example` to `secrets.properties` and fill it in. Git ignores that file. Never publish it.
-3. Build [TDLib](https://github.com/tdlib/td) with the JSON interface. Put `libtdjson.so` in
+1. Build [TDLib](https://github.com/tdlib/td) with the JSON interface. Put `libtdjson.so` in
    `android/app/src/main/jniLibs/<abi>/` and `tdjson.dll` next to `telelink.exe`.
+2. Follow the steps in the app to enter your own API details. No key is ever built into the app.
 
 A signed Android release also needs `android/keystore.properties` with `storeFile`, `storePassword`, `keyAlias`
-and `keyPassword`. Git ignores that file too.
+and `keyPassword`. Git ignores that file. `./gradlew bundleRelease` makes the bundle for Google Play, and
+[docs/GOOGLE-PLAY.md](docs/GOOGLE-PLAY.md) has the answers for its forms.
+
+The Windows installer needs [Inno Setup 6](https://jrsoftware.org/isinfo.php): `py tools/installer.py` puts it
+into `dist`. It installs for one user, without administrator rights.
 
 ## Helping
 

@@ -6,7 +6,8 @@ Who might want the user's data, what stops them, and where in the code that happ
 
 1. **The login.** Whoever has the chat database and its key can act as the user.
 2. **Messages, contacts and calls,** on the device and on the way.
-3. **What the user adds here only:** tags, spam marks, wallpapers and settings.
+3. **The user's API hash,** which could be used to run another app in their name.
+4. **What the user adds here only:** tags, spam marks, wallpapers and settings.
 
 ## Where trust ends
 
@@ -27,6 +28,7 @@ Telegram's servers are trusted with ordinary chats, because that is how Telegram
 | Someone reads the network | MTProto encryption by TDLib, Telegram's own library. TeleLink has no encryption protocol of its own. Web traffic without encryption is switched off on Android. | TDLib, `AndroidManifest.xml` |
 | Telegram's servers read along | Secret chats and calls are encrypted from device to device. The key picture and the call's four emoji let both people check that nobody sits in between. | `Secret.kt`, `Call.kt`, `sheet.rs`, `call.rs` |
 | Another app or a stolen disk image reads the chat database | It is encrypted with 32 random bytes. The key is wrapped by Android Keystore, or kept in Windows Credential Manager. | `Store.kt` (`DatabaseKey`), `store.rs` (`key`) |
+| The API hash is stolen from the device or the app | Every user brings their own, so none is built into the app. It is encrypted like the settings, never written to a log, never shown again, and kept out of Android's saved screen state. | `apikey.rs`, `vault.rs`, `Api.kt`, `api.rs` |
 | The settings file gives away tags and chats | XChaCha20-Poly1305 with a separate key made from the database key. A changed file is refused. | `vault.rs` |
 | A copy of the login lands in a backup or on another phone | Cloud backup and device transfer are off for everything. | `AndroidManifest.xml`, `no_backup.xml` |
 | Someone picks up the unlocked device | App lock with the phone's own check or Windows Hello. While locked, notifications show neither name nor text, and nothing is marked as read. | `Lock.kt`, `lock.rs` |
@@ -49,7 +51,7 @@ Telegram's servers are trusted with ordinary chats, because that is how Telegram
 - **The app lock is a cover, not encryption.** It stops people, not programs.
 - **Ordinary cloud chats are readable by Telegram.** Use a secret chat when that matters.
 - **A direct call shows both sides each other's IP address.** Settings, Privacy and security, Direct calls changes that.
-- **The API ID can be read out of a built app.** That is true for every Telegram app. It identifies the app and gives no access to anybody's account.
+- **The API hash has to be typed or pasted once,** so it can stay in the clipboard until something else is copied. It gives no access to the account or its chats.
 - **The desktop app folder** can be written to by the user when it is not under Program Files, so a program of the same user could replace the app itself.
 
 ## When something changes

@@ -18,6 +18,8 @@ TeleLink is a window to your Telegram account, so what you do in it goes to Tele
 - **Ordinary chats** are kept in Telegram's cloud. Telegram can technically read them.
 - **Secret chats** are encrypted from your device to the other person's. They are kept on these two devices only.
 - **Translations and voice messages as text** are made by Telegram when you ask for them.
+- **Your API details,** the API ID and hash you made at my.telegram.org, identify the app to Telegram when it connects.
+- **Reports** about messages, people, groups or channels go to Telegram's moderators when you send one, with the reason you chose and the text you wrote.
 - **Your location** is read only when you choose to send it, and goes into the chat you picked.
 - **Your phone's address book** is not read. When you send a contact, you pick that one person.
 
@@ -28,12 +30,13 @@ Calls are encrypted from device to device. If a direct connection is used, both 
 ## What stays on your device
 
 - the chat database with your login, encrypted
+- your API ID and API hash, encrypted
 - your settings, tags, spam marks and lock setting, encrypted
 - photos, videos and files you received or sent, and your own wallpapers, not encrypted
 - the key for the encryption, in Android Keystore or Windows Credential Manager
-- which accounts are open, and whether you finished the welcome screens
+- which accounts are open, and whether you accepted the terms and finished the welcome screens
 
-The SPAM tag is a guess made on your device. Nothing about it is sent anywhere, and nobody is reported.
+The SPAM tag is a guess made on your device. Nothing about it is sent anywhere. Only your own **Report** goes to Telegram.
 
 Android's cloud backup and the copy to a new phone are switched off for TeleLink, because a copy of the login would be a copy of your account.
 
@@ -55,7 +58,7 @@ Links and places open in your browser or maps app. A place opens on OpenStreetMa
 
 - **Downloaded files:** Settings, Data and storage, Clear downloaded files.
 - **Everything of an account on this device:** log out in the settings. Your cloud chats stay with Telegram, secret chats are gone. Your tags stay on the device, encrypted, in case you come back.
-- **Everything of TeleLink on this device:** uninstall it, or clear its storage in Android's settings. On Windows, delete the app, the TeleLink folder in AppData\Local and the TeleLink entry in Credential Manager.
+- **Everything of TeleLink on this device:** uninstall it, or clear its storage in Android's settings. On Windows, uninstall it and say yes when it asks about your data. If you use it without the installer, delete the app, the TeleLink folder in AppData\Local and the TeleLink entry in Credential Manager.
 - **Your Telegram account:** only Telegram can delete it, at https://my.telegram.org.
 
 The developer holds no copy, so there is nothing to request from the developer.
