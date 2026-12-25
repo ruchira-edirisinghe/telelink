@@ -12,7 +12,7 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
@@ -49,7 +49,9 @@
         <activity-alias android:name=".IconMono" android:targetActivity=".MainActivity" android:icon="@mipmap/app_icon_mono" android:exported="true" android:enabled="false">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
         </activity-alias>
-        <service android:name=".Stay" android:exported="false" android:foregroundServiceType="remoteMessaging|microphone|camera" />
+        <service android:name=".Stay" android:exported="false" android:foregroundServiceType="specialUse|microphone|camera">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Keeps the user's own connection to Telegram open, so that messages and calls arrive while the app is closed. The app has no server that could send push messages instead. The user can switch it off in Notifications and sounds." />
+        </service>
         <receiver android:name=".Act" android:exported="false" />
         <receiver android:name=".Boot" android:exported="false">
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>
