@@ -41,6 +41,7 @@ pub fn user(v: &Value) -> UserRec {
             u if u.is_empty() => text(&v["usernames"]["active_usernames"][0]),
             u => u,
         },
+        photo_file: int(&v["profile_photo"]["small"]["id"]),
         trusted: v["verification_status"]["is_verified"] == true || v["is_support"] == true,
         scam: v["verification_status"]["is_scam"] == true || v["verification_status"]["is_fake"] == true,
     }
