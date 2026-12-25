@@ -1,0 +1,47 @@
+name: Release files
+
+# Puts the Mac and Linux apps that the checks already built and tried into a release that is still a draft, then
+# writes the checksums of all its files. Nothing is built here.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version of the draft release, for example 0.6.0
+        required: true
+
+permissions: {}
+
+jobs:
+  files:
+    name: Add the files
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Fetch what the checks built for this commit
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(gh release view "v$VERSION" --json isDraft -q .isDraft)" = true
+          mkdir files
+          for pair in linux.yml:app-linux macos.yml:app-macos-15; do
+            run="$(gh run list --workflow "${pair%%:*}" --commit "$GITHUB_SHA" --event push --status success --limit 1 --json databaseId -q '.[0].databaseId')"
+            test -n "$run"
+            gh run download "$run" --name "${pair#*:}" --dir "new-${pair#*:}"
+          done
+          mv new-*/*"$VERSION"*.{deb,AppImage,tar.gz,dmg} files/
+          ls -l files
+          test "$(ls files | wc -l)" = 4
+      - name: Add them, and the checksums of everything
+        run: |
+          gh release upload "v$VERSION" files/* --clobber
+          gh release download "v$VERSION" --dir all
+          rm -f all/SHA256SUMS.txt
+          (cd all && sha256sum * | tee ../SHA256SUMS.txt)
+          gh release upload "v$VERSION" SHA256SUMS.txt --clobber
