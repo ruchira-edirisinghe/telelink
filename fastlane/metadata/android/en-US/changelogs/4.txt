@@ -1,0 +1,4 @@
+• Log in with your own Telegram API details, explained step by step
+• New icon and new animated first screens
+• Report messages, people, groups and channels
+• About page with the privacy policy and terms of use

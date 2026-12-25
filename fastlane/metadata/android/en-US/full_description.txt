@@ -1,0 +1,26 @@
+TeleLink is a free, open source app for the Telegram account you already have. It keeps its own connection and mends it by itself, so you do not sit and wait on "Connecting".
+
+TeleLink is an independent, unofficial app that uses the Telegram API. It is not made by, checked by or connected with Telegram.
+
+WHAT YOU GET
+• Your chats, groups, channels and secret chats
+• Photos, videos, files, voice messages, stickers and polls
+• Voice and video calls between two people
+• Tags of your own to sort chats, and a catch-up card for what you missed
+• A red SPAM mark for likely spam from strangers, guessed on your phone
+• Up to three accounts, eight colour themes, and a wallpaper for each chat
+• An app lock with your fingerprint, face or PIN
+• Messages and calls also on phones without Google services
+
+YOUR DATA STAYS YOURS
+• No server of our own, no trackers, no analytics
+• Your login and settings are encrypted on your phone
+• The code is public under the GPL, so anyone can check this
+
+BEFORE YOU LOG IN
+Telegram asks every independent app for API details. You make your own at my.telegram.org, once and for free. TeleLink shows each step and opens the right pages. You can look around with sample chats first, without any account.
+
+REPORT AND BLOCK
+Hold a message to report it to Telegram's moderators, or open a profile to report or block a person, group or channel.
+
+Privacy policy, terms and source code: Settings, About TeleLink.

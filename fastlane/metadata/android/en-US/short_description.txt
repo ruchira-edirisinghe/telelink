@@ -1,0 +1,1 @@
+An independent, open source app for your Telegram account. No trackers.
