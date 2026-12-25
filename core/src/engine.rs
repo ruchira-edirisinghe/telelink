@@ -926,6 +926,20 @@ impl Engine {
         settings::pref(&lock(&self.inner.prefs), &name)
     }
 
+    /// Whether the app is dark now. `system` is what the device says, `hour` its local hour.
+    pub fn is_dark(&self, system: bool, hour: u32) -> bool {
+        settings::dark(&lock(&self.inner.prefs), system, hour)
+    }
+
+    /// Marks every chat as read, except the archived ones.
+    pub fn read_all(&self) {
+        if self.inner.config.demo {
+            lock(&self.inner.state).chats.values_mut().for_each(|c| c.unread = 0);
+            self.inner.emit(Change::Chats);
+        }
+        self.inner.ask("send", json!({"@type": "readChatList", "chat_list": {"@type": "chatListMain"}}));
+    }
+
     pub fn set_pref(&self, name: String, value: String) {
         if name == "markdown" {
             self.inner.option("always_parse_markdown", json!({"@type": "optionValueBoolean", "value": value == "1"}));
@@ -1937,7 +1951,9 @@ impl Inner {
                 }
             }
             "updateUserStatus" => {
-                s.users.get_mut(&int(&v["user_id"]))?.online = kind(&v["status"]) == "userStatusOnline";
+                let (online, seen) = parse::status(&v["status"]);
+                let u = s.users.get_mut(&int(&v["user_id"]))?;
+                (u.online, u.seen) = (online, seen);
             }
             "updateChatTitle" => s.chats.get_mut(&chat_id)?.title = text(&v["title"]),
             "updateChatPhoto" => {
@@ -2040,8 +2056,14 @@ impl Inner {
                     .collect();
                 return Some(Change::Folders);
             }
+            "updateChatOnlineMemberCount" => s.chats.get_mut(&chat_id)?.here = int(&v["online_member_count"]).max(0) as u32,
+            "updateBasicGroup" => {
+                let g = &v["basic_group"];
+                s.members.insert(-int(&g["id"]), int(&g["member_count"]).max(0) as u32);
+            }
             "updateSupergroup" => {
                 let g = &v["supergroup"];
+                s.members.insert(int(&g["id"]), int(&g["member_count"]).max(0) as u32);
                 let may = match kind(&g["status"]) {
                     "chatMemberStatusCreator" => true,
                     "chatMemberStatusAdministrator" => g["status"]["rights"]["can_post_messages"] == true,

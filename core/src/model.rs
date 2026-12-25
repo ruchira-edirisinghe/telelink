@@ -59,6 +59,12 @@ pub struct ChatRow {
     pub pinned: bool,
     pub muted: bool,
     pub online: bool,
+    /// When they were last online: seconds since 1970, or -1 for lately, -2 for this week, -3 for this month.
+    /// 0 if Telegram does not say.
+    pub seen: i64,
+    /// How many people are in a group or channel, and how many of them are online. 0 if it is not known.
+    pub members: u32,
+    pub here: u32,
     pub avatar: Option<String>,
     /// The other person, or 0 for groups and channels.
     pub user_id: i64,
@@ -539,6 +545,8 @@ pub(crate) struct ChatRec {
     pub protected: bool,
     pub timer: i32,
     pub activity: Option<String>,
+    /// Members online now, while the chat is open.
+    pub here: u32,
     /// Set while Telegram offers to report or block the other person.
     pub stranger: Option<crate::spam::Stranger>,
     /// Telegram's own spam mark.
@@ -560,6 +568,7 @@ pub(crate) struct UserRec {
     pub name: String,
     pub bot: bool,
     pub online: bool,
+    pub seen: i64,
     pub contact: bool,
     pub username: String,
     pub photo_file: i64,
@@ -622,6 +631,8 @@ pub(crate) struct State {
     pub call: Option<LiveCall>,
     /// Supergroups and channels where the user may post.
     pub posting: HashMap<i64, bool>,
+    /// By supergroup, or by chat for small groups.
+    pub members: HashMap<i64, u32>,
     pub secrets: HashMap<i32, Secret>,
     pub tags: Vec<Tag>,
     pub tagged: BTreeMap<i64, Vec<i32>>,
@@ -708,7 +719,10 @@ impl State {
             kind,
             pinned: c.pinned,
             muted: c.muted,
-            online: self.users.get(&c.user_id).is_some_and(|u| u.online),
+            online: self.users.get(&c.user_id).is_some_and(|u| u.online && !u.bot) && c.user_id != self.me,
+            seen: self.users.get(&c.user_id).filter(|u| !u.bot && c.user_id != self.me).map_or(0, |u| u.seen),
+            members: self.members.get(&if c.supergroup != 0 { c.supergroup } else { id }).copied().unwrap_or(0),
+            here: c.here,
             avatar: c.avatar.clone(),
             user_id: c.user_id,
             archived: c.archive_order != 0,
