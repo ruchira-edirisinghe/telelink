@@ -1,0 +1,19 @@
+name: Something does not work
+description: Tell what went wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Everybody can read this. Please leave out phone numbers, names, codes and messages, also in screenshots.
+  - type: textarea
+    id: what
+    attributes: { label: What happened, description: What did you do, and what did you expect? }
+    validations: { required: true }
+  - type: dropdown
+    id: app
+    attributes: { label: App, options: [Android, Windows] }
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: Version of TeleLink and of the system, placeholder: "0.3.0, Android 15" }
+    validations: { required: true }
