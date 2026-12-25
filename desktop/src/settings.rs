@@ -11,6 +11,7 @@ use crate::window::TeleLink;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use std::path::PathBuf;
+use std::time::Instant;
 use telelink_core::*;
 
 /// These only do something on a phone.
@@ -22,6 +23,10 @@ impl TeleLink {
             e.open_settings(page.clone());
             if page.starts_with("wallpaper") {
                 e.load_wallpapers();
+            }
+            if page == "profile" {
+                e.load_pictures(e.my_id());
+                self.slide = (0, Instant::now());
             }
         }
         self.pages.push(page);
@@ -36,7 +41,7 @@ impl TeleLink {
     }
 
     fn group(&self, rows: Vec<AnyElement>) -> AnyElement {
-        div().rounded(px(20.)).bg(self.p.card).p(px(4.)).children(rows).into_any_element()
+        div().rounded(px(20.)).bg(self.p.card).shadow(resting(&self.p)).p(px(4.)).children(rows).into_any_element()
     }
 
     /// White on a coloured tile, so the main settings are found by their colour too.
@@ -292,6 +297,7 @@ impl TeleLink {
         }
         match id.as_str() {
             "root" => out.extend(self.me_first(cx)),
+            "profile" => out.extend(self.my_pictures(e, cx)),
             "look" => {
                 out.push(self.sample(cx));
                 out.push(self.themes(cx));
@@ -431,6 +437,42 @@ impl TeleLink {
             );
         }
         out
+    }
+
+    /// The user's own pictures, and what can be done with the one on the screen.
+    fn my_pictures(&mut self, e: &Engine, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = self.p;
+        let (me, name, photo) = self.me();
+        let all = e.pictures(me);
+        let slides = self.slides(e, me, 334., cx);
+        let top = match slides {
+            Some(s) => s,
+            None => div().flex().justify_center().py(px(8.)).child(face(&p, me, &name, photo.as_deref(), 120., false)).into_any_element(),
+        };
+        let mut rows = vec![
+            self.setting("change-picture", "camera", if all.is_empty() { "Add a profile picture" } else { "Add another picture" }, "Your older ones stay, and people can look through them", false, false)
+                .on_click(cx.listener(|this, _, window, cx| this.new_photo(window, cx)))
+                .into_any_element(),
+        ];
+        let now = self.slide.0.min(all.len().saturating_sub(1));
+        if let Some(shown) = all.get(now) {
+            let id = shown.id;
+            if now > 0 {
+                rows.push(
+                    self.setting("main-picture", "user-focus", "Make this the main picture", "", false, false)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(e) = &this.engine {
+                                e.use_picture(id);
+                            }
+                            this.slide = (0, Instant::now());
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                );
+            }
+            rows.push(self.setting("remove-picture", "trash", "Remove this picture", "", true, false).on_click(cx.listener(move |this, _, window, cx| this.open_sheet(Sheet::RemovePicture(id), window, cx))).into_any_element());
+        }
+        vec![top, self.group(rows)]
     }
 
     fn new_photo(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -16,8 +16,10 @@ const PAGES: [(&str, &str, &str); 3] = [
     ("private", "Yours alone", concat!("Chats are encrypted on this ", pc!(), ". No ads of our own, no tracking, no password unless you want one.")),
 ];
 
+/// The launch screen stays at least this long, and at most until nobody would wait any more.
 const LONG: f32 = 0.85;
-const LEAVE: f32 = 0.25;
+const LONGEST: f32 = 6.;
+const LEAVE: f32 = 0.3;
 
 fn piece(picture: &str, n: usize) -> Img {
     img(SharedString::from(format!("art/part_{picture}_{n}.webp"))).absolute()
@@ -44,52 +46,92 @@ fn glow(color: Rgba, side: f32) -> Div {
 }
 
 impl TeleLink {
-    /// The first two seconds. The chats load behind it, so it hides the wait instead of adding one.
+    /// How far the start really is: the accounts open, Telegram knows who it is, the chats are read.
+    fn started(&self) -> f32 {
+        let waits = self.choices.welcomed && self.choices.agreed;
+        match self.engine.as_ref().filter(|_| waits).map(|e| e.login()) {
+            None => 1.,
+            Some(Login::Starting) => 0.45,
+            Some(Login::Ready) if self.chats.is_empty() => 0.8,
+            Some(_) => 1.,
+        }
+    }
+
+    /// The first screen. Its bar shows how far the start is; nobody waits for the picture alone.
     pub fn launching(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let since = self.launch?.elapsed().as_secs_f32();
-        if since > LONG + LEAVE || !self.motion {
-            self.launch = None;
+        let goal = if since > LONGEST { 1. } else { self.started() };
+        // It follows what is done, but never jumps.
+        self.bar += (goal * (since / LONG).min(1.) - self.bar).max(0.) * 0.16;
+        if self.full.is_none() && since > LONG && goal >= 1. && self.bar > 0.97 {
+            self.full = Some(Instant::now());
+        }
+        let gone = self.full.map_or(0., |f| f.elapsed().as_secs_f32() / LEAVE);
+        if gone >= 1. || (gone > 0. && !self.motion) {
+            (self.launch, self.full) = (None, None);
             return None;
         }
         window.request_animation_frame();
         let p = self.p;
-        let time = (since / LONG).min(1.);
-        let gone = ((since - LONG) / LEAVE).clamp(0., 1.);
+        let time = if self.motion { (since / LONG).min(1.) } else { 1. };
         let room = window.viewport_size();
-        let side = (f32::from(room.height) * 0.5).min(f32::from(room.width) * 0.6) * (1. + gone * 0.4);
+        let side = (f32::from(room.height) * 0.46).min(f32::from(room.width) * 0.6) * (1. + out(gone) * 0.12);
         let parts = art_parts("welcome".into()).into_iter().enumerate().map(|(i, b)| {
             let raw = ((time - if i == 0 { 0. } else { 0.2 + i as f32 * 0.045 }) / 0.36).clamp(0., 1.);
             // Small waves, each piece in its own time.
-            let float = (since * 2.6 + i as f32).sin() * 4. * raw;
+            let float = if self.motion { (since * 2.6 + i as f32).sin() * 4. * raw } else { 0. };
             place(piece("welcome", i), b, side, over(raw), if i == 0 { (1. - over(raw)) * side * 0.4 } else { float }).opacity((raw * 4.).min(1.))
         });
         let letters = "TeleLink".chars().enumerate().map(|(i, c)| {
             let raw = ((time - 0.4 - i as f32 * 0.03) / 0.26).clamp(0., 1.);
             div().relative().top(px((1. - over(raw)) * 30.)).opacity(raw).child(c.to_string())
         });
-        let done = ((time - 0.3) / 0.7).clamp(0., 1.);
+        let late = ((time - 0.45) / 0.4).clamp(0., 1.);
         Some(
             div()
                 .id("launch")
                 .absolute()
                 .inset_0()
                 .occlude()
-                .opacity(1. - gone)
+                .opacity(1. - out(gone))
                 .bg(linear_gradient(135., linear_color_stop(mix(p.base, p.sea, 0.8), 0.), linear_color_stop(mix(p.base, p.sand, 0.8), 1.)))
                 .flex()
                 .flex_col()
                 .items_center()
-                .justify_center()
-                .gap(px(14.))
+                .child(div().flex_1())
                 .child(div().relative().size(px(side)).children(parts))
                 .child(div().flex().text_size(px(42.)).line_height(px(52.)).font_weight(FontWeight::BOLD).children(letters))
-                .child(div().w(px(132.)).h(px(5.)).rounded_full().bg(alpha(p.accent, 0.2)).opacity(((time - 0.3) * 5.).clamp(0., 1.)).child(div().h_full().w(relative(done)).rounded_full().bg(p.accent)))
+                .child(
+                    div()
+                        .mt(px(18.))
+                        .w(px(220.))
+                        .h(px(6.))
+                        .rounded_full()
+                        .bg(alpha(p.accent, 0.2))
+                        .overflow_hidden()
+                        .child(div().h_full().w(relative(self.bar.clamp(0.03, 1.))).rounded_full().bg(p.accent)),
+                )
+                .child(div().flex_1())
+                .child(self.made_by(190.).pb(px(26.)).opacity(late))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.launch = Instant::now().checked_sub(Duration::from_secs_f32(LONG));
+                    this.full.get_or_insert_with(Instant::now);
                     cx.notify();
                 }))
                 .into_any_element(),
         )
+    }
+
+    /// Who made it, in the colours of the theme.
+    pub fn made_by(&self, wide: f32) -> Div {
+        let p = self.p;
+        let layer = |name: &str, color: Rgba| svg().path(SharedString::from(format!("brand/{name}.svg"))).absolute().inset_0().size_full().text_color(color);
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(4.))
+            .child(div().text_size(px(12.)).text_color(p.muted).child("Made by"))
+            .child(div().relative().w(px(wide)).h(px(wide * 237. / 1034.)).child(layer("wordmark", p.text)).child(layer("wordmark-spark", p.accent)))
     }
 
     /// A picture whose pieces spring out of its middle, and then float, each in its own time.

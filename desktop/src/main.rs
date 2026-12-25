@@ -28,6 +28,7 @@ mod find;
 mod guard;
 mod line;
 mod lock;
+mod picker;
 mod settings;
 mod sheet;
 mod sound;
@@ -47,6 +48,7 @@ use std::borrow::Cow;
 #[include = "fonts/*.ttf"]
 #[include = "art/*.webp"]
 #[include = "brand/icon.png"]
+#[include = "brand/*.svg"]
 #[include = "scenes/*.webp"]
 #[include = "doodles.svg"]
 struct Files;

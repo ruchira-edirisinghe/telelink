@@ -20,6 +20,8 @@ pub enum Sheet {
     /// A translation, or a voice message as text.
     Words(String),
     Chat(i64),
+    /// The newest messages of a chat, without opening it.
+    Peek(i64),
     Leave(i64),
     Save(i64),
     Block(i64, String),
@@ -49,6 +51,10 @@ pub enum Sheet {
     NewContact,
     NewGroup,
     NewChannel,
+    /// One of the user's own profile pictures.
+    RemovePicture(i64),
+    /// Somebody to write to, from the plus button.
+    NewChat,
     /// Something an AI assistant wants to do, by its number.
     Wish(String),
     /// An urgent alarm.
@@ -107,6 +113,7 @@ impl TeleLink {
         match &sheet {
             Sheet::Forward(_) | Sheet::Contact => add("Find a chat", ""),
             Sheet::NewSecret => add("Find a person", ""),
+            Sheet::NewChat => add("Search people and chats", ""),
             Sheet::Save(id) => {
                 let title = self.engine.as_ref().and_then(|e| e.chat(*id)).map(|c| c.title).unwrap_or_default();
                 // A bare phone number is not a name.
@@ -152,6 +159,11 @@ impl TeleLink {
                 add("What it is about", "");
             }
             Sheet::Key(id) => self.key_picture(*id, window, cx),
+            Sheet::Peek(id) => {
+                if let Some(e) = &self.engine {
+                    e.peek(*id);
+                }
+            }
             _ => {}
         }
         self.fields.clear();
@@ -291,6 +303,11 @@ impl TeleLink {
                     return self.tell("Give the group a name and choose who is in it.", cx);
                 }
                 e.new_group(name, self.picked.clone());
+            }
+            Sheet::NewChat => {
+                let Some(first) = self.reachable(&text(0)).into_iter().next() else { return };
+                self.close_sheet(cx);
+                return self.write_to(first.0, first.1, window, cx);
             }
             Sheet::NewChannel => {
                 let (name, about) = (text(0), text(1));
@@ -439,7 +456,7 @@ impl TeleLink {
                 div().absolute().inset_0().flex().items_end().justify_center().pb(px(16.)).child(shell).into_any_element()
             }
         };
-        let shade = div().absolute().inset_0().bg(rgba(if menu.is_some() { 0x00000000 } else { 0x00000066 }));
+        let shade = div().absolute().inset_0().bg(rgba(if menu.is_some() { 0x00000059 } else { 0x000000A8 }));
         let shade = if motion { shade.with_animation(("shade", key), Animation::new(Duration::from_millis(200)), |d, t| d.opacity(t)).into_any_element() } else { shade.into_any_element() };
         Some(
             div()
@@ -505,6 +522,7 @@ impl TeleLink {
                 }),
             ],
             Sheet::Chat(id) => self.chat_menu(*id, cx),
+            Sheet::Peek(id) => self.peek_rows(&e, *id, cx),
             Sheet::Leave(id) => {
                 let Some(c) = e.chat(*id) else { return vec![] };
                 let group = matches!(c.kind, ChatKind::Group | ChatKind::Channel);
@@ -928,7 +946,98 @@ impl TeleLink {
                 );
                 rows
             }
+            Sheet::RemovePicture(id) => {
+                let id = *id;
+                vec![
+                    self.title("Remove this picture?"),
+                    self.small("It is taken off your Telegram profile, on all your devices."),
+                    self.deed("picture-gone", "trash", "Remove", true, cx, move |this, _, _| {
+                        if let Some(e) = &this.engine {
+                            e.remove_picture(id);
+                        }
+                        this.slide = (0, std::time::Instant::now());
+                    }),
+                    self.cancel(cx),
+                ]
+            }
+            Sheet::NewChat => {
+                let find = self.typed(0, cx);
+                let all = self.reachable(&find);
+                let way = |id: &'static str, picture: &str, name: &'static str| {
+                    self.tap(id, name)
+                        .flex_1()
+                        .py(px(8.))
+                        .rounded(px(18.))
+                        .hover(|s| s.bg(alpha(p.accent, 0.1)))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(div().size(px(46.)).rounded_full().bg(alpha(p.accent, 0.16)).flex().items_center().justify_center().child(icon(picture, p.accent, 21.)))
+                        .child(name)
+                };
+                let mut rows = vec![self.title("New chat"), self.form_field(0)];
+                if find.trim().is_empty() {
+                    rows.push(
+                        div()
+                            .flex()
+                            .px(px(4.))
+                            .py(px(6.))
+                            .child(way("way-contact", "user", "Contact").on_click(to(Sheet::NewContact, cx)))
+                            .child(way("way-group", "users-three", "Group").on_click(to(Sheet::NewGroup, cx)))
+                            .child(way("way-channel", "screencast", "Channel").on_click(to(Sheet::NewChannel, cx)))
+                            .child(way("way-secret", "lock", "Secret chat").on_click(to(Sheet::NewSecret, cx)))
+                            .into_any_element(),
+                    );
+                }
+                rows.extend(all.iter().take(60).map(|(chat, user, name, photo, online)| {
+                    let (chat, user) = (*chat, *user);
+                    self.face_row("write-to", if chat != 0 { chat } else { user }, name, photo.as_deref(), false)
+                        .when(*online, |d| d.child(div().size(px(9.)).rounded_full().bg(rgb(ONLINE))))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.close_sheet(cx);
+                            this.write_to(chat, user, window, cx);
+                        }))
+                        .into_any_element()
+                }));
+                if !find.trim().is_empty() {
+                    let words = find.trim().to_owned();
+                    rows.push(
+                        self.line("wider", "magnifying-glass", format!("Search all of Telegram for \u{201c}{words}\u{201d}"), false)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.close_sheet(cx);
+                                this.tab = crate::window::Tab::Chats;
+                                this.search.update(cx, |s, cx| {
+                                    s.set_value(words.clone(), window, cx);
+                                    s.focus(window, cx);
+                                });
+                                this.look_outside(window, cx);
+                            }))
+                            .into_any_element(),
+                    );
+                }
+                rows
+            }
             Sheet::NewChannel => vec![self.title("New channel"), self.form_field(0), self.form_field(1), self.go_button("Create", cx)],
+        }
+    }
+
+    /// Chats to write in, then people without a chat yet: chat or 0, person or 0, name, picture and whether they are online.
+    fn reachable(&self, find: &str) -> Vec<(i64, i64, String, Option<String>, bool)> {
+        let find = find.trim().to_lowercase();
+        let chats = self.engine.as_ref().map(|e| e.chats(Filter::All)).unwrap_or_default();
+        let fits = |name: &str| name.to_lowercase().contains(&find);
+        let people = self.people.iter().filter(|c| fits(&c.name) && !chats.iter().any(|x| x.user_id == c.user_id && x.secret.is_none())).map(|c| (0, c.user_id, c.name.clone(), c.avatar.clone(), c.online));
+        chats.iter().filter(|c| c.can_send && fits(&c.title)).map(|c| (c.id, c.user_id, c.title.clone(), c.avatar.clone(), c.online)).chain(people).collect()
+    }
+
+    fn write_to(&mut self, chat: i64, user: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if chat != 0 {
+            self.open_chat(chat, window, cx);
+        } else if let Some(e) = &self.engine {
+            e.open_person(user);
         }
     }
 
@@ -1029,6 +1138,15 @@ impl TeleLink {
             rows.push(self.line("forward", "arrow-bend-up-right", "Forward", false).on_click(cx.listener(move |this, _, window, cx| this.open_sheet(to.clone(), window, cx))).into_any_element());
         }
         let (chat_id, id) = (m.chat_id, m.id);
+        if let (Body::Gif, true, Some(media)) = (m.body, free, &m.media) {
+            let file = media.file;
+            rows.push(self.deed("keep-gif", "gif", "Keep with my GIFs", false, cx, move |this, _, cx| {
+                if let Some(e) = &this.engine {
+                    e.keep_gif(file, true);
+                }
+                this.tell("Kept with your GIFs", cx);
+            }));
+        }
         if !secret && text && m.body != Body::Call {
             rows.push(self.deed("translate", "translate", "Translate", false, cx, move |this, window, cx| {
                 let ask = json!({"@type": "translateMessageText", "chat_id": chat_id, "message_id": id, "to_language_code": this.pref("translate"), "tone": ""});
@@ -1119,6 +1237,9 @@ impl TeleLink {
         } else if c.unsaved && self.on("spam-tags") {
             rows.push(self.deed("is-spam", "warning-circle-bold", "Mark as spam", false, cx, tell(|e, c| e.set_spam(c.id, true))));
         }
+        if self.open != Some(id) {
+            rows.push(self.line("peek", "eye", "Peek without opening", false).on_click(to(Sheet::Peek(id), cx)).into_any_element());
+        }
         rows.push(self.deed("pin", if c.pinned { "push-pin-slash" } else { "push-pin" }, if c.pinned { "Unpin" } else { "Pin" }, false, cx, tell(|e, c| e.pin_chat(c.id, !c.pinned))));
         let tags = if c.tags.is_empty() { "Add tags".into() } else { format!("Tags: {}", c.tags.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", ")) };
         rows.push(self.line("tags", "tag", tags, false).on_click(to(Sheet::Tags(id), cx)).into_any_element());
@@ -1129,6 +1250,11 @@ impl TeleLink {
         }
         if c.unread == 0 {
             rows.push(self.deed("unread", "envelope-simple-open", "Mark as unread", false, cx, tell(|e, c| e.mark_unread(c.id, true))));
+        } else {
+            rows.push(self.deed("read", "check-bold", "Mark as read", false, cx, tell(|e, c| e.mark_unread(c.id, false))));
+        }
+        if self.chats.iter().filter(|c| c.unread > 0).count() > 1 {
+            rows.push(self.deed("read-all", "checks-bold", "Mark all chats as read", false, cx, tell(|e, _| e.read_all())));
         }
         rows.push(self.deed("archive", "archive", if c.archived { "Take out of the archive" } else { "Archive" }, false, cx, tell(|e, c| e.archive_chat(c.id, !c.archived))));
         rows.push(self.line("leave", "trash", if group { "Leave" } else { "Delete" }, true).on_click(to(Sheet::Leave(id), cx)).into_any_element());
