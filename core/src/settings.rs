@@ -98,7 +98,8 @@ pub fn default(name: &str) -> &'static str {
         "mode" => "system",
         "text" => "100",
         "corners" => "20",
-        "wallpaper" => "water",
+        "wallpaper" => "theme",
+        "font" => "onest",
         "icon" => "neon",
         "lock" => "off",
         "photos" => "always",
@@ -292,18 +293,22 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
                 ]),
             ])
         }
-        "look" => ("Chat settings", vec![
-            section("Theme", "", vec![
-                choice("pref/theme", "Colours", "palette", &THEMES, p("theme")),
-                choice("pref/mode", "Light or dark", "moon", &[("system", "Same as the device"), ("light", "Light"), ("dark", "Dark")], p("mode")),
-                link("wallpaper", "Chat wallpaper", "For all chats without one of their own", "image"),
-                link("wallpaper/home", "Home screen wallpaper", "Behind your chats, calls and people", "device-mobile"),
-                toggle("pref/motion", "Animations", "Launch screen, transitions and small effects", on("motion")),
-                toggle("pref/glass", "Liquid glass", "Bars bend and blur what is behind them. Off makes them solid.", on("glass")),
-                choice("pref/icon", "App icon", "squares-four", &[("neon", "Neon"), ("light", "Daylight"), ("sunset", "Sunset"), ("mono", "Mono")], p("icon")),
+        "look" => ("Appearance", vec![
+            section("", "", vec![
+                choice("pref/mode", "Light or dark", "moon", &[("system", "Automatic"), ("light", "Light"), ("dark", "Dark")], p("mode")),
             ]),
-            section("Messages", "", vec![
-                choice("pref/text", "Text size", "text-aa", &[("85", "Small"), ("100", "Normal"), ("115", "Large"), ("130", "Larger"), ("150", "Largest")], p("text")),
+            section("Text", "", vec![
+                choice("pref/font", "Font", "text-aa", &FONTS, p("font")),
+                choice("pref/text", "Text size", "text-aa", &SIZES, p("text")),
+            ]),
+            section("Background", "", vec![
+                link("wallpaper", "Chat background", "Every theme has its own. You can pick another", "image"),
+                link("wallpaper/home", "Home screen background", "Behind your chats and calls", "device-mobile"),
+            ]),
+            section("", "", vec![link("look-more", "More", "Bubble corners, animations, app icon", "sliders-horizontal")]),
+        ]),
+        "look-more" => ("More looks", vec![
+            section("", "", vec![
                 choice("pref/corners", "Bubble corners", "chat-circle", &[("6", "Sharp"), ("14", "Soft"), ("20", "Round")], p("corners")),
                 toggle("pref/enter", "Enter sends the message", "On a keyboard", on("enter")),
                 toggle("pref/markdown", "Style as I type", "**bold**, __italic__ and `code`", on("markdown")),
@@ -562,29 +567,106 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
         }
         _ => ("Settings", vec![
             section("", "", vec![
-                link("profile", "My profile", "Name, username, bio, birthday", "user-circle"),
+                tinted(1, link("look", "Appearance", "Themes, fonts, backgrounds", "palette")),
+                tinted(2, link("chats", "Chats", "Folders, tags, writing", "chat-circle")),
+                tinted(3, link("notifications", "Notifications", "What you hear about", "bell")),
+                tinted(4, link("privacy", "Privacy", "App lock, who sees what", "lock")),
+                tinted(5, link("data", "Data and storage", "Space, automatic downloads", "hard-drives")),
             ]),
             section("", "", vec![
-                link("look", "Chat settings", "Themes, background, text size", "palette"),
-                link("privacy", "Privacy and security", "Who sees what, passwords, blocked people", "lock"),
-                link("notifications", "Notifications and sounds", "", "bell"),
-                link("data", "Data and storage", "Space, downloads, proxy", "hard-drives"),
-                link("folders", "Chat folders", "", "folder"),
-                link("tags", "Tags", "Your own words to sort chats by", "tag"),
-                link("catch-up", "Catch-up message", "Which unread chats it includes", "envelope-simple-open"),
-                link("stickers", "Stickers and reactions", "", "sticker"),
-                link("devices", "Devices", "Where you are logged in", "devices"),
-                link("power", "Power saving", "", "lightning"),
-            ]),
-            section("", "", vec![
-                link("api", "Your Telegram API", "The details TeleLink logs in with", "key"),
-                link("help", "Help", "", "question"),
-                link("about", "About TeleLink", "Version, privacy policy, terms of use", "info"),
-                action("log-out", "Log out", "", "sign-out", "Log out of this device? Your chats stay in Telegram's cloud. Secret chats are lost.", true),
+                tinted(6, link("help", "Help and about", "", "question")),
+                tinted(8, action("log-out", "Log out", "", "sign-out", "Log out of this device? Your chats stay in Telegram's cloud. Secret chats are lost.", true)),
             ]),
         ]),
     };
-    Page { id: id.into(), title: title.into(), loading, sections }
+    let (intro, picture) = intro(id);
+    Page { id: id.into(), title: title.into(), loading, intro: intro.into(), picture: picture.into(), sections }
+}
+
+/// What a page is for, in one sentence, and the picture above it.
+fn intro(id: &str) -> (&'static str, &'static str) {
+    match id {
+        "chats" => ("Keep the chats that matter within reach.", "art_empty"),
+        "notifications" => ("Choose what may interrupt you.", "art_bell"),
+        "privacy" => ("Your chats are encrypted on this device. Everything here is up to you.", "art_private"),
+        "visible" => ("Choose for each thing who may see it.", "art_private"),
+        "password" => ("A second password for your Telegram account keeps others out, even with your phone number.", "art_code"),
+        "downloads" => ("Choose what is ready before you open a chat.", "art_media"),
+        "catch-up" => ("A card above your chats says how much is new.", "art_fast"),
+        "devices" => ("Everywhere your account is open. Log out what you don't know.", "art_ready"),
+        "network" => ("What TeleLink sent and received on this device.", "art_fast"),
+        "help" => ("Something is not clear, or does not work? Start here.", "art_welcome"),
+        _ => ("", ""),
+    }
+}
+
+/// How much of each kind is stored, the largest first.
+fn file_kinds(v: &Value) -> Vec<(&'static str, i64)> {
+    let mut sums = BTreeMap::new();
+    for k in array(&v["by_chat"]).iter().flat_map(|c| array(&c["by_file_type"])) {
+        let name = match kind(&k["file_type"]) {
+            "fileTypePhoto" | "fileTypeThumbnail" | "fileTypeProfilePhoto" | "fileTypeSecretThumbnail" | "fileTypeWallpaper" => "Photos",
+            "fileTypeVideo" | "fileTypeVideoNote" | "fileTypeAnimation" | "fileTypeVideoStory" | "fileTypePhotoStory" => "Videos",
+            "fileTypeVoiceNote" | "fileTypeAudio" => "Voice and music",
+            "fileTypeSticker" => "Stickers",
+            _ => "Files",
+        };
+        *sums.entry(name).or_insert(0) += int(&k["size"]);
+    }
+    let mut all: Vec<_> = sums.into_iter().filter(|k| k.1 > 0).collect();
+    all.sort_by_key(|k| std::cmp::Reverse(k.1));
+    all
+}
+
+/// Words people look for that are not in the titles.
+const ALSO: [(&str, &str); 22] = [
+    ("pref/mode", "night theme black white"), ("pref/font", "typeface letters"), ("pref/text", "bigger smaller zoom letters"),
+    ("look", "theme themes color colour colours"), ("wallpaper", "wallpaper picture photo doodle"), ("pref/motion", "battery power slow effects transitions"),
+    ("pref/glass", "blur transparent liquid"), ("pref/autoplay", "battery power video"), ("app-lock", "password passcode fingerprint face pin security biometric hello"),
+    ("password", "two factor 2fa verification cloud password security"), ("devices", "sessions computers log out"), ("blocked", "block unblock"),
+    ("visible", "last seen online phone number profile photo hide forward invite"), ("clear-cache", "cache delete storage space clean"),
+    ("downloads", "auto download media photos videos files wifi mobile data"), ("proxy", "vpn mtproto socks blocked"), ("notifications", "mute sound alerts ring"),
+    ("log-out", "sign out leave"), ("api", "api id hash developer"), ("about", "version licence open source terms"), ("pref/translate", "language"), ("folders", "tabs sort"),
+];
+
+/// Every setting that can be reached from the first page, with the way to it.
+pub fn search(words: &str, s: &State, prefs: &Prefs) -> Vec<SettingHit> {
+    let words: Vec<String> = words.to_lowercase().split_whitespace().map(str::to_owned).collect();
+    if words.is_empty() {
+        return vec![];
+    }
+    let empty = Cache::new();
+    let mut found: Vec<(usize, SettingHit)> = Vec::new();
+    // Folders and proxies of the account are its own, not settings, so their pages stay out.
+    let mut todo = vec![("root".to_owned(), String::new(), String::new())];
+    let mut at = 0;
+    while at < todo.len() {
+        let (id, way, picture) = todo[at].clone();
+        at += 1;
+        for part in page(&id, s, &empty, prefs).sections {
+            for r in part.rows.into_iter().filter(|r| !r.id.is_empty() && !r.id.starts_with("folder/")) {
+                let icon = if r.icon.is_empty() { picture.clone() } else { r.icon.clone() };
+                if let RowKind::Link { page: to } = &r.kind
+                    && !to.starts_with("open:")
+                    && !todo.iter().any(|t| t.0 == *to)
+                {
+                    todo.push((to.clone(), if way.is_empty() { r.title.clone() } else { format!("{way}, {}", r.title) }, icon.clone()));
+                }
+                let title = r.title.to_lowercase();
+                let about = format!("{} {} {}", part.title, r.detail, ALSO.iter().find(|a| a.0 == r.id).map_or("", |a| a.1)).to_lowercase();
+                let score = |w: &String| {
+                    if title.starts_with(w.as_str()) { Some(0) } else if title.split(' ').any(|t| t.starts_with(w.as_str())) { Some(1) }
+                    else if about.split([' ', ',']).any(|t| t.starts_with(w.as_str())) { Some(2) } else { None }
+                };
+                let Some(score) = words.iter().map(score).sum::<Option<usize>>() else { continue };
+                // The same name can be there for several kinds of chat.
+                let place = if part.title.is_empty() { way.clone() } else if way.is_empty() { part.title.clone() } else { format!("{way}, {}", part.title) };
+                found.push((score, SettingHit { page: id.clone(), row: r.id, title: r.title, path: place, icon }));
+            }
+        }
+    }
+    found.sort_by_key(|f| f.0);
+    found.into_iter().map(|f| f.1).take(30).collect()
 }
 
 /// The hash is never shown again: whoever sees the screen could use it.
@@ -603,10 +685,10 @@ pub fn api_page(id: i32) -> Page {
 const REPO: &str = env!("CARGO_PKG_REPOSITORY");
 const MAKER: &str = "https://ruchiraedirisinghe.is-a.dev/";
 
-pub const THEMES: [(&str, &str); 8] = [
-    ("lagoon", "Lagoon"), ("neon", "Neon"), ("classic", "Classic blue"), ("orchid", "Orchid"),
-    ("sunset", "Sunset"), ("forest", "Forest"), ("rose", "Rose"), ("graphite", "Graphite"),
-];
+const SCOPE_NAMES: [(&str, &str, &str); 3] = [("people", "Private chats", "user"), ("groups", "Groups", "users-three"), ("channels", "Channels", "screencast")];
+/// The apps carry the files of all of these but the last one.
+const FONTS: [(&str, &str); 6] = [("onest", "Onest"), ("inter", "Inter"), ("nunito", "Nunito"), ("lora", "Lora"), ("atkinson", "Easy to read"), ("system", "Same as the device")];
+const SIZES: [(&str, &str); 5] = [("85", "Small"), ("100", "Normal"), ("115", "Large"), ("130", "Larger"), ("150", "Largest")];
 const REACTIONS: [(&str, &str); 6] = [("❤", "❤"), ("👍", "👍"), ("🔥", "🔥"), ("🎉", "🎉"), ("😁", "😁"), ("😢", "😢")];
 
 pub fn change(id: &str, values: &[String], cache: &Cache) -> Do {
@@ -767,6 +849,29 @@ mod tests {
         for id in ["scope/groups/on", "folder/3/include_bots"] {
             assert!(matches!(change(id, &["1".into()], &Cache::new()), Do::Nothing));
         }
+    }
+
+    #[test]
+    fn settings_are_found_by_what_people_call_them() {
+        let (s, p) = (State::default(), Prefs::new());
+        let first = |w: &str| search(w, &s, &p).first().map(|h| h.row.clone()).unwrap_or_default();
+        for (words, row) in [("font", "pref/font"), ("dark", "pref/mode"), ("fingerprint", "app-lock"), ("cache", "clear-cache"), ("theme", "look"), ("auto down", "downloads"), ("last seen", "privacy/status"), ("sign out", "log-out"), ("proxy", "proxy")] {
+            assert_eq!(first(words), row, "{words}: {:?}", search(words, &s, &p));
+        }
+        assert!(search("photos groups", &s, &p).iter().any(|h| h.row == "pref/get-photos-groups" && h.path.contains("Automatic downloads")));
+        assert!(search("zzz", &s, &p).is_empty() && search(" ", &s, &p).is_empty());
+    }
+
+    #[test]
+    fn one_chat_goes_before_its_kind() {
+        let mut p = Prefs::new();
+        let may = |p: &Prefs, id: i64, what: &str, size: i64, mobile: bool| downloads(p, ChatKind::Group, id, what, size, mobile);
+        assert!(may(&p, 1, "photos", 0, true) && !may(&p, 1, "videos", 0, false));
+        p.extend([("get-photos-groups".into(), "0".into()), ("get-always".into(), "1,2".into()), ("get-never".into(), "2".into())]);
+        assert!(!may(&p, 3, "photos", 0, false) && may(&p, 1, "videos", 5_000_000, false) && !may(&p, 2, "photos", 0, false));
+        assert!(!may(&p, 1, "files", 30_000_000, false), "too large");
+        p.insert("get-mobile".into(), "0".into());
+        assert!(!may(&p, 1, "photos", 0, true) && may(&p, 1, "photos", 0, false));
     }
 
     #[test]

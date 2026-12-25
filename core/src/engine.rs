@@ -3,6 +3,7 @@ mod search;
 
 use crate::apikey::ApiKey;
 use crate::demo;
+use crate::look::{self, Theme};
 use crate::model::*;
 use crate::outgoing::{self, formatted};
 use crate::parse::{self, int, kind, text};
@@ -781,6 +782,50 @@ impl Engine {
         self.inner.wallpaper(&place)
     }
 
+    /// The colours in use. `dark` is what the user or the system wants; some of Telegram's looks are always light or
+    /// always dark and say so in their own `dark`.
+    pub fn theme(&self, dark: bool) -> Theme {
+        let id = self.pref("theme".into());
+        let mut sent = lock(&self.inner.state).themes.clone();
+        let kept = lock(&self.inner.prefs).get("theme-sent").and_then(|v| serde_json::from_str::<Value>(v).ok());
+        sent.extend(kept.map(|mut v| {
+            // The numbers of its files were those of an earlier start.
+            for s in ["light_settings", "dark_settings"] {
+                v[s]["background"]["document"]["document"]["id"] = json!(-1);
+                v[s]["background"]["document"]["thumbnail"] = Value::Null;
+            }
+            v
+        }));
+        let mut t = look::theme(&id, dark, &sent);
+        t.wallpaper = self.inner.on_disk(t.wallpaper);
+        t
+    }
+
+    /// All themes, Telegram's first.
+    pub fn themes(&self, dark: bool) -> Vec<Theme> {
+        let sent = lock(&self.inner.state).themes.clone();
+        look::themes(dark, &sent)
+    }
+
+    /// A theme brings its own background, so the one for all chats follows it again.
+    pub fn set_theme(&self, id: String) {
+        if let Some(name) = id.strip_prefix("sent:") {
+            let found = lock(&self.inner.state).themes.iter().find(|v| v["name"] == name).cloned();
+            if let Some(v) = found {
+                self.want_files(["light_settings", "dark_settings"].iter().map(|s| int(&v[*s]["background"]["document"]["document"]["id"])).collect());
+                // It has to be known at the next start, before Telegram answers.
+                self.inner.keep_pref("theme-sent".into(), v.to_string());
+            }
+        }
+        self.inner.keep_pref("theme".into(), id);
+        self.set_pref(wallpaper::slot(""), "theme".into());
+    }
+
+    /// Settings whose name or explanation has these words, best first.
+    pub fn search_settings(&self, words: String) -> Vec<settings::SettingHit> {
+        settings::search(&words, &lock(&self.inner.state), &lock(&self.inner.prefs))
+    }
+
     /// The id picked for exactly this place, or "" when it follows the others.
     pub fn picked_wallpaper(&self, place: String) -> String {
         wallpaper::picked(&lock(&self.inner.prefs), &self.inner.place(&place)).unwrap_or_default()
@@ -819,6 +864,7 @@ impl Engine {
     pub fn set_setting(&self, page: String, row: String, values: Vec<String>) {
         let what = settings::change(&row, &values, &lock(&self.inner.cache));
         match what {
+            Do::Pref(name, value) if name == "theme" => self.set_theme(value),
             Do::Pref(name, value) => self.set_pref(name, value),
             Do::LogOut => self.log_out(),
             Do::TryCall => self.inner.try_call(),
@@ -1130,6 +1176,11 @@ impl Inner {
             None if place == "home" => return Wallpaper::default(),
             None => from_chat().unwrap_or_else(|| self.known_wallpaper(all)),
         };
+        self.on_disk(w)
+    }
+
+    /// Finds the picture of one of Telegram's wallpapers on this device.
+    fn on_disk(&self, mut w: Wallpaper) -> Wallpaper {
         if w.id.starts_with("tg:") {
             w = located(&lock(&self.state), &w);
             w.path = wallpaper::keep(&self.config.data_dir, &w, w.path.as_deref());
@@ -1475,6 +1526,11 @@ impl Inner {
                 call_id: int(&v["call_id"]) as i32,
                 data: parse::bytes(&v["data"]),
             }),
+            "updateEmojiChatThemes" => {
+                self.absorb(v, WALLPAPER);
+                lock(&self.state).themes = v["chat_themes"].as_array().cloned().unwrap_or_default();
+                Some(Change::Wallpapers)
+            }
             "updateNotificationGroup" => return self.on_notifications(v),
             "updateInstalledStickerSets" | "updateRecentStickers" | "updateFavoriteStickers" => {
                 // Before the panel was opened once there is nothing to refresh.

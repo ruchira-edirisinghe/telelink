@@ -586,6 +586,12 @@ pub(crate) struct State {
     /// Bot, command and description for each chat.
     pub commands: HashMap<i64, Vec<(i64, String, String)>>,
     pub contacts: Vec<i64>,
+    /// The colour themes Telegram offers to everybody.
+    pub themes: Vec<serde_json::Value>,
+    /// Groups, and what the people running them are called there.
+    pub admins: HashMap<i64, HashMap<i64, String>>,
+    /// Small profile photo to the person it shows.
+    pub face_files: HashMap<i64, i64>,
     /// The shared media page open now.
     pub shared: BTreeMap<i64, MessageRow>,
     pub shared_of: Option<(i64, Shared)>,

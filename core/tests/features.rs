@@ -233,7 +233,7 @@ fn shared_media_lists_older_pages_and_fetches_pictures() {
 fn wallpapers_follow_the_chat_then_the_default() {
     let r = Rig::new();
     let place = |p: &str| r.engine.wallpaper(p.into());
-    assert_eq!((place("7").id.as_str(), place("home").id.as_str()), ("water", ""));
+    assert_eq!((place("7").id.as_str(), place("home").id.as_str()), ("theme", ""));
     r.engine.load_wallpapers();
     let q = r.request("getInstalledBackgrounds");
     r.answer(&q, json!({"@type": "backgrounds", "backgrounds": [
@@ -548,4 +548,89 @@ fn a_test_call_rings_only_here() {
     assert!(matches!(r.engine.live_call().unwrap().stage, CallStage::Ended { .. }));
     // Telegram hears nothing about it.
     assert!(!r.sent.lock().unwrap().iter().any(|v| v["@type"].as_str().unwrap().contains("Call")));
+}
+
+#[test]
+fn a_rush_of_updates_is_told_once() {
+    let r = Rig::new();
+    r.log.0.lock().unwrap().clear();
+    for i in 0..400 {
+        r.push(json!({"@type": "updateChatTitle", "chat_id": 7, "title": format!("Asha {i}")}));
+    }
+    r.wait("the last name", |r| r.engine.chat(7).filter(|c| c.title == "Asha 399"));
+    r.change("the news", |c| (*c == Change::Chats).then_some(()));
+    std::thread::sleep(Duration::from_millis(60));
+    let told = r.log.0.lock().unwrap().iter().filter(|c| **c == Change::Chats).count();
+    assert!((1..=40).contains(&told), "told {told} times");
+}
+
+#[test]
+fn the_first_loading_ends_and_happens_once() {
+    let r = Rig::new();
+    assert!(!r.engine.setup().running);
+    r.push(json!({"@type": "updateChatPhoto", "chat_id": 7, "photo": {"small": file(60, "")}}));
+    let ready = json!({"@type": "updateAuthorizationState", "authorization_state": {"@type": "authorizationStateReady"}});
+    r.push(ready.clone());
+    r.wait("the start", |r| r.engine.setup().running.then_some(()));
+    let q = r.request("loadChats");
+    r.answer(&q, json!({"@type": "error", "code": 404, "message": "Not Found"}));
+    let q = r.request("getChatHistory");
+    let before = r.engine.setup().percent;
+    r.answer(&q, json!({"@type": "messages", "messages": [photo(1)]}));
+    r.wait("the pictures", |r| (r.engine.setup().step == "Getting pictures").then_some(()));
+    assert!(r.engine.setup().percent >= before);
+    // Read ahead, but not opened and not marked as read.
+    assert_eq!(r.engine.messages(7).len(), 1);
+    assert!(!r.sent.lock().unwrap().iter().any(|v| v["@type"] == "viewMessages" || v["@type"] == "openChat"));
+    r.push(json!({"@type": "updateFile", "file": file(60, "/a.jpg")}));
+    r.wait("the last step", |r| (r.engine.setup().step == "Almost there").then_some(()));
+    let q = r.wait("the last question", |r| r.sent.lock().unwrap().iter().rev().find(|v| v["name"] == "version" && v["@extra"]["id"].is_u64()).cloned());
+    r.answer(&q, json!({"@type": "optionValueString", "value": "1"}));
+    r.wait("the end", |r| (!r.engine.setup().running).then_some(()));
+    r.push(ready);
+    std::thread::sleep(Duration::from_millis(80));
+    assert!(!r.engine.setup().running, "a later start does not do it again");
+}
+
+#[test]
+fn group_messages_know_who_wrote_them() {
+    let r = Rig::new();
+    r.push(json!({"@type": "updateNewChat", "chat": {"id": -9, "title": "Team", "type": {"@type": "chatTypeBasicGroup", "basic_group_id": 9}}}));
+    r.push(json!({"@type": "updateUser", "user": {"id": 8, "first_name": "Kasun", "last_name": "", "profile_photo": {"small": file(80, "")}}}));
+    r.wait("the group", |r| r.engine.chat(-9));
+    r.engine.open_chat(-9);
+    let q = r.request("getChatAdministrators");
+    r.answer(&q, json!({"@type": "chatAdministrators", "administrators": [{"user_id": 8, "custom_title": "", "is_owner": false}]}));
+    r.push(json!({"@type": "updateNewMessage", "message": {"id": 1, "chat_id": -9, "sender_id": {"@type": "messageSenderUser", "user_id": 8},
+        "date": 5, "content": {"@type": "messageText", "text": {"text": "Hello"}}}}));
+    r.wait("the picture is asked for", |r| r.sent.lock().unwrap().iter().any(|v| v["@type"] == "downloadFile" && v["file_id"] == 80).then_some(()));
+    r.push(json!({"@type": "updateFile", "file": file(80, "/k.jpg")}));
+    let m = r.wait("the face", |r| r.engine.messages(-9).pop().filter(|m| m.face.is_some() && !m.role.is_empty()));
+    assert_eq!((m.sender_id, m.sender.as_str(), m.face.as_deref(), m.role.as_str()), (8, "Kasun", Some("/k.jpg"), "admin"));
+}
+
+#[test]
+fn a_theme_brings_its_background() {
+    let e = Engine::with(config(true), Arc::new(Log::default()), None);
+    e.set_wallpaper(String::new(), "waves".into());
+    e.set_theme("tg-night".into());
+    let t = e.theme(false);
+    assert!(t.colors.dark, "this one is always dark");
+    assert_eq!((e.wallpaper("2".into()).id.as_str(), t.wallpaper.colors.len()), ("theme", 4));
+    e.set_theme("sent:⛄".into());
+    let t = e.theme(false);
+    assert!(t.telegram && !t.colors.dark && t.wallpaper.colors[0] == 0x8DC0EB);
+    let names: Vec<_> = e.themes(false).into_iter().map(|t| t.name).collect();
+    assert!(names[..2] == ["Classic", "Day"] && names.contains(&"⛄".to_owned()) && names.contains(&"Lagoon".to_owned()));
+}
+
+#[test]
+fn downloads_follow_the_single_chat() {
+    let e = Engine::with(config(true), Arc::new(Log::default()), None);
+    assert_eq!(e.auto_download(2), "");
+    e.set_auto_download(2, "never".into());
+    e.set_auto_download(6, "always".into());
+    assert_eq!((e.auto_download(2).as_str(), e.auto_download(6).as_str()), ("never", "always"));
+    e.set_auto_download(2, String::new());
+    assert_eq!((e.auto_download(2).as_str(), e.auto_download(6).as_str()), ("", "always"));
 }

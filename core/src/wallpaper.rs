@@ -32,7 +32,7 @@ pub struct Wallpaper {
 pub const WIDTH: u32 = 60;
 pub const HEIGHT: u32 = 100;
 
-fn fill(v: &Value) -> (Vec<u32>, i32) {
+pub fn fill(v: &Value) -> (Vec<u32>, i32) {
     let color = |v: &Value| int(v) as u32 & 0xFF_FFFF;
     match kind(v) {
         "backgroundFillSolid" => (vec![color(&v["color"])], 0),
