@@ -15,7 +15,7 @@ You may test on your own accounts and devices. Please do not test on other peopl
 
 - **On the way:** the connection to Telegram is made by TDLib, Telegram's own library. TeleLink adds no encryption protocol of its own.
 - **Secret chats and calls:** encrypted from device to device, with a key picture or four emoji to compare.
-- **On the device:** the chat database and your settings are encrypted. The key is random, and kept with Android Keystore, in Windows Credential Manager or in the Mac's keychain.
+- **On the device:** the chat database and your settings are encrypted. The key is random, and kept with Android Keystore, in Windows Credential Manager, in the Mac's keychain or in the password store of a Linux desktop.
 - **App lock:** fingerprint, face, PIN or the Mac's password after a while away, with names and texts hidden from notifications.
 - **Backups:** off, so your login does not travel to other devices.
 - **Links:** only web and Telegram links open. The address behind a bot's button is shown first.
@@ -41,6 +41,7 @@ No app can promise that it can never be broken into. TeleLink has not been check
 - Some libraries of the desktop app are no longer maintained. None of them has a known hole. The list is in [deny.toml](deny.toml).
 - The Windows and macOS apps are not signed with a paid certificate yet, so the system warns when they are started for the first time.
 - On macOS, TDLib is loaded without a check of who signed it, because the app has no signature with a name. The variables that load strange libraries are still ignored.
+- On Linux there is no app lock yet, windows with secret chats can be recorded, and received files are not marked as coming from the internet.
 - Since macOS 15, some programs can record windows that asked not to be recorded, also those with secret chats.
 
 ## Protect your account
