@@ -11,6 +11,7 @@ use telelink_core::Login;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Seen {
     User,
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     Nobody,
     /// Windows Hello or the Mac's password is not set up, or switched off.
     Missing,
