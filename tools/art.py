@@ -38,6 +38,10 @@ app = tile.convert("RGBA")
 app.putalpha(mask)
 app.save(root / "assets/brand/icon.png")
 app.save(root / "assets/brand/icon.ico", sizes=[(s, s) for s in (16, 24, 32, 48, 64, 128, 256)])
+# Icons on a Mac keep some room around them.
+mac = Image.new("RGBA", (1024, 1024))
+mac.paste(app.resize((824, 824), Image.LANCZOS), (100, 100))
+mac.save(root / "assets/brand/icon.icns")
 app.resize((512, 512), Image.LANCZOS).save(res / "drawable-nodpi/brand.webp", quality=92)
 
 # Launchers crop to the middle two thirds, so the tile fills that part and melts into plain navy.
