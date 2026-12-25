@@ -43,7 +43,7 @@ def add(name, version, licence, folder):
         missing.append(f"{name} {version}")
 
 
-for package, target in (("telelink-core", "aarch64-linux-android"), ("telelink-desktop", "x86_64-pc-windows-msvc")):
+for package, target in (("telelink-core", "aarch64-linux-android"), ("telelink-desktop", "x86_64-pc-windows-msvc"), ("telelink-desktop", "aarch64-apple-darwin"), ("telelink-desktop", "x86_64-apple-darwin")):
     m = json.loads(run(["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", target]))
     by, node = {p["id"]: p for p in m["packages"]}, {n["id"]: n for n in m["resolve"]["nodes"]}
     todo, seen = [p["id"] for p in m["packages"] if p["name"] == package], set()
