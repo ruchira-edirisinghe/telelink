@@ -16,7 +16,7 @@ mod vault;
 
 pub use engine::{Answer, Config, Engine, Found, Listener, Pixels};
 pub use model::*;
-pub use safety::safe_link;
+pub use safety::{paper, safe_link};
 pub use settings::{Field, Page, Pick, Row, RowKind, Section};
 pub use tdjson::Transport;
 pub use wallpaper::{HEIGHT as WALLPAPER_HEIGHT, WIDTH as WALLPAPER_WIDTH, Wallpaper, wallpaper_pixels};
