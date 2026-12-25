@@ -1,6 +1,20 @@
 //! Lets AI assistants use the user's Telegram account through the running app, over the Model Context
 //! Protocol, and only as far as the user's rules allow. Nothing here runs unless the user switches it on.
 
+/// What people call the computer TeleLink runs on.
+#[cfg(target_os = "macos")]
+macro_rules! pc {
+    () => {
+        "Mac"
+    };
+}
+#[cfg(not(target_os = "macos"))]
+macro_rules! pc {
+    () => {
+        "PC"
+    };
+}
+
 mod away;
 mod config;
 mod files;

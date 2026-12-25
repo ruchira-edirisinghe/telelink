@@ -71,7 +71,7 @@ pub fn check(path: &str, home: &Path, own: &Path, protected: &[String]) -> Resul
         return Err("Give the full path of the file.".into());
     }
     if path.starts_with("\\\\") || path.starts_with("//") {
-        return Err("Only files on this PC can be sent, not ones on the network.".into());
+        return Err(concat!("Only files on this ", pc!(), " can be sent, not ones on the network.").into());
     }
     // A colon after the drive names a hidden stream of another file.
     if cfg!(windows) && path.char_indices().any(|(i, c)| c == ':' && i != 1) {
@@ -79,7 +79,7 @@ pub fn check(path: &str, home: &Path, own: &Path, protected: &[String]) -> Resul
     }
     let file = given.canonicalize().map_err(|_| format!("There is no file at {path}."))?;
     if file.to_string_lossy().starts_with("\\\\?\\UNC\\") {
-        return Err("Only files on this PC can be sent, not ones on the network.".into());
+        return Err(concat!("Only files on this ", pc!(), " can be sent, not ones on the network.").into());
     }
     let meta = file.metadata().map_err(|e| e.to_string())?;
     if !meta.is_file() {
