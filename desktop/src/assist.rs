@@ -9,7 +9,7 @@ use crate::window::TeleLink;
 use futures::StreamExt;
 use futures::channel::mpsc::{self, UnboundedSender};
 use gpui_kit::*;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use telelink_core::*;
@@ -18,6 +18,8 @@ use telelink_mcp::{Act, Around, Host, Note, Real, Sample, Service, Setup, Telegr
 /// A click that was meant for what was there a moment ago does not count.
 const TOO_SOON: Duration = Duration::from_millis(700);
 const RINGS_FOR: u64 = 25_000;
+const HELPS_FOR: Duration = Duration::from_secs(240);
+pub const WISH: &str = "/tgmcp";
 
 pub struct Assist {
     to: UnboundedSender<Note>,
@@ -57,6 +59,76 @@ fn link_file() -> PathBuf {
     store::folder().join("link.json")
 }
 
+/// The words after "/tgmcp", or nothing if the text is an ordinary message.
+pub fn wish_in(text: &str) -> Option<String> {
+    let rest = text.trim_start().strip_prefix(WISH)?;
+    (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim().to_owned())
+}
+
+/// The assistant program on this computer that can be started for one wish. Only full paths are looked at, so
+/// nothing in the current folder is ever run.
+fn helper() -> Option<PathBuf> {
+    let names: &[&str] = if cfg!(windows) { &["claude.exe", "claude.cmd"] } else { &["claude"] };
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let own = dirs::home_dir().map(|h| h.join(".local").join("bin"));
+    // Programs started from the Dock do not get the shell's path.
+    let usual = ["/opt/homebrew/bin", "/usr/local/bin"].iter().filter(|_| !cfg!(windows)).map(PathBuf::from);
+    own.into_iter().chain(std::env::split_paths(&path)).chain(usual).filter(|f| f.is_absolute()).find_map(|f| names.iter().map(|n| f.join(n)).find(|f| f.is_file()))
+}
+
+/// Starts it with nothing but TeleLink's own tools, in an empty folder, and waits for what it says at the end.
+fn run_helper(program: &Path, session: &str, text: &str) -> Result<String, String> {
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+    let place = store::folder().join("helper");
+    std::fs::create_dir_all(&place).map_err(|e| e.to_string())?;
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let tools = place.join(format!("{session}.json"));
+    let list = serde_json::json!({"mcpServers": {"telelink": {"command": me.to_string_lossy(), "args": ["mcp", "--session", session]}}});
+    std::fs::write(&tools, list.to_string()).map_err(|e| e.to_string())?;
+    let mut run = Command::new(program);
+    run.args(["-p", "--output-format", "text", "--no-session-persistence", "--strict-mcp-config", "--mcp-config"])
+        .arg(&tools)
+        .args(["--tools", "", "--allowedTools", "mcp__telelink"])
+        .current_dir(&place)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        // No black window.
+        std::os::windows::process::CommandExt::creation_flags(&mut run, 0x0800_0000);
+    }
+    let done = (|| {
+        let mut child = run.spawn().map_err(|e| format!("it could not be started ({e})"))?;
+        if let Some(mut to) = child.stdin.take() {
+            to.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+        }
+        let from = child.stdout.take();
+        let said = std::thread::spawn(move || {
+            let mut said = Vec::new();
+            if let Some(from) = from {
+                let _ = from.take(64 * 1024).read_to_end(&mut said);
+            }
+            String::from_utf8_lossy(&said).into_owned()
+        });
+        let until = Instant::now() + HELPS_FOR;
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => return said.join().map_err(|_| "it stopped".to_owned()),
+                Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(150)),
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("it took too long.".into());
+                }
+            }
+        }
+    })();
+    let _ = std::fs::remove_file(tools);
+    done
+}
+
 /// Whether a settings page or row belongs to the assistants.
 pub fn is_ours(id: &str) -> bool {
     id == "ai" || id.starts_with("ai-")
@@ -66,8 +138,9 @@ pub fn is_ours(id: &str) -> bool {
 pub fn go_between(words: &[String]) -> bool {
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     match words[..] {
-        ["mcp"] => telelink_mcp::proxy(link_file(), None),
-        ["mcp", "--desk", d] => telelink_mcp::proxy(link_file(), Some(d.into())),
+        ["mcp"] => telelink_mcp::proxy(link_file(), None, None),
+        ["mcp", "--desk", d] => telelink_mcp::proxy(link_file(), Some(d.into()), None),
+        ["mcp", "--session", s] => telelink_mcp::proxy(link_file(), None, Some(s.into())),
         ["mcp-events", session] => {
             if let Err(e) = telelink_mcp::events(&link_file(), session) {
                 eprintln!("{e}");
@@ -96,6 +169,7 @@ impl TeleLink {
             clock: Box::new(|| chrono::Utc::now().timestamp_millis()),
         });
         service.set_locked(self.assist.locked);
+        service.set_helper(helper().is_some());
         self.assist.service = Some(service);
         self.assist.later.clear();
         self.assist_switched();
@@ -193,6 +267,7 @@ impl TeleLink {
                     }
                 });
             }
+            Note::Start { session, text } => self.start_helper(session, text, cx),
             Note::Tell(text) => {
                 if away && !covered {
                     crate::alert::show("TeleLink".into(), text.clone(), false);
@@ -202,6 +277,44 @@ impl TeleLink {
         }
         self.next_wish();
         cx.notify();
+    }
+
+    /// "/tgmcp" and what follows it in the message field.
+    pub fn ask_assistant(&mut self, words: String, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(s), Some(chat)) = (self.assist.service.clone(), self.open) else { return };
+        if !s.is_on() {
+            self.tell("Switch on AI assistants first. Then an assistant can answer here for you.", cx);
+            self.tab = crate::window::Tab::Settings;
+            self.pages.clear();
+            return self.go("ai".into());
+        }
+        if s.account() != self.choices.now {
+            return self.tell("Your assistants work with your other account. You can change that in Settings, AI assistants.", cx);
+        }
+        s.wish(chat, &words);
+        self.draft.update(cx, |d, cx| d.set_value("", window, cx));
+        cx.notify();
+    }
+
+    /// Whether the message field holds a wish for an assistant, and whether one can take it.
+    pub fn wishing(&self, cx: &App) -> Option<bool> {
+        wish_in(&self.draft.read(cx).value())?;
+        Some(self.assist.service.as_ref().is_some_and(|s| s.is_on()))
+    }
+
+    fn start_helper(&mut self, session: String, text: String, cx: &mut Context<Self>) {
+        let (Some(program), Some(s)) = (helper(), self.assist.service.clone()) else { return };
+        self.tell("Your assistant is on it. You can go on.", cx);
+        let note = self.assist.to.clone();
+        std::thread::spawn(move || {
+            let said = run_helper(&program, &session, &text);
+            // If its message went out, or waits for a yes, there is nothing to add.
+            if s.wish_over(&session) {
+                let said = said.unwrap_or_else(|e| e);
+                let short: String = said.trim().chars().take(300).collect();
+                let _ = note.unbounded_send(Note::Tell(if short.is_empty() { "Your assistant sent nothing.".into() } else { format!("Your assistant sent nothing: {short}") }));
+            }
+        });
     }
 
     /// Closing a question is no answer. It is not asked again by itself.
@@ -385,5 +498,18 @@ impl TeleLink {
         rows.push(seen("alarm-15", "timer", "Ring again in 15 minutes", Some(15), false, cx));
         rows.push(seen("alarm-60", "timer", "Ring again in an hour", Some(60), false, cx));
         rows
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wish_in;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn tells_wishes_from_messages() {
+        assert_eq!(wish_in("/tgmcp say I'm late ").as_deref(), Some("say I'm late"));
+        assert_eq!(wish_in("/tgmcp").as_deref(), Some(""));
+        assert!(wish_in("/tgmcpx hi").is_none() && wish_in("use /tgmcp").is_none() && wish_in("").is_none());
     }
 }
