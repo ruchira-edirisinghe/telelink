@@ -1,6 +1,5 @@
 //! Everything that asks something: right-click menus next to the pointer and sheets that come up from below.
 
-use crate::settings::MODES;
 use crate::style::*;
 use crate::window::{TeleLink, first_name};
 use crate::{files, wall};
@@ -45,6 +44,7 @@ pub enum Sheet {
     StartSecret(i64, String),
     EndSecret(i64),
     Timer(i64),
+    Downloads(i64),
     Key(i64),
     NewContact,
     NewGroup,
@@ -64,6 +64,12 @@ const SECRET_TIMES: [(i32, &str); 7] = [(0, "Off"), (5, "5 seconds"), (30, "30 s
 const TIMES: [(i32, &str); 4] = [(0, "Off"), (86_400, "1 day"), (604_800, "1 week"), (2_678_400, "1 month")];
 pub const IDEAS: [&str; 6] = ["Work", "Friends", "Family", "Movies", "Study", "Shopping"];
 const DATE: &str = "%Y-%m-%d %H:%M";
+
+const DOWNLOADS: [(&str, &str); 3] = [("", "As in the settings"), ("always", "Always"), ("never", "Never")];
+
+pub fn download_name(what: &str) -> &'static str {
+    DOWNLOADS.iter().find(|d| d.0 == what).map_or("", |d| d.1)
+}
 
 pub fn timer_name(seconds: i32) -> String {
     match SECRET_TIMES.iter().chain(&TIMES).find(|t| t.0 == seconds) {
@@ -879,6 +885,21 @@ impl TeleLink {
                 }));
                 rows
             }
+            Sheet::Downloads(id) => {
+                let (id, now) = (*id, e.auto_download(*id));
+                let mut rows = vec![self.title("Download media by itself"), self.small("Photos, videos and files of this chat. The settings under Data and storage are for all the others.")];
+                rows.extend(DOWNLOADS.iter().enumerate().map(|(i, &(what, text))| {
+                    self.choice(("download", i), "", text, now == what)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(e) = &this.engine {
+                                e.set_auto_download(id, what.into());
+                            }
+                            this.close_sheet(cx);
+                        }))
+                        .into_any_element()
+                }));
+                rows
+            }
             Sheet::Key(id) => {
                 let name = e.chat(*id).map(|c| first_name(&c.title)).unwrap_or_default();
                 let picture = image::RgbaImage::from_fn(216, 216, |x, y| {
@@ -1202,30 +1223,6 @@ impl TeleLink {
             None => self.small("Three accounts is the most Telegram gives an app without Premium."),
         });
         rows
-    }
-
-    /// Same as the system, light or dark.
-    pub fn mode_picker(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.p;
-        let now = self.pref("mode");
-        div()
-            .flex()
-            .rounded_full()
-            .bg(p.card)
-            .p(px(4.))
-            .children(MODES.map(|(id, name)| {
-                let on = now == id;
-                self.tap(id, name)
-                    .px(px(15.))
-                    .py(px(8.))
-                    .rounded_full()
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .map(|d| if on { d.bg(p.accent).text_color(p.on_accent) } else { d.hover(|s| s.bg(p.card)) })
-                    .child(name)
-                    .on_click(cx.listener(move |this, _, window, cx| this.set_pref("mode", id, window, cx)))
-            }))
-            .into_any_element()
     }
 }
 

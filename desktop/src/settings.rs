@@ -6,18 +6,15 @@ use crate::sheet::Sheet;
 use crate::store;
 use crate::style::*;
 use crate::wall::DRAWN;
+use crate::wall;
 use crate::window::TeleLink;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use std::path::PathBuf;
 use telelink_core::*;
 
-pub const MODES: [(&str, &str); 3] = [("system", if cfg!(target_os = "macos") { "Same as macOS" } else { "Same as Windows" }), ("light", "Light"), ("dark", "Dark")];
 /// These only do something on a phone.
 const PHONE_ONLY: [&str; 2] = ["pref/icon", "pref/background"];
-/// Drawn as a gallery above the page.
-const DRAWN_HERE: &str = "pref/theme";
-
 impl TeleLink {
     /// Opens a settings page on top of the ones before it.
     pub fn go(&mut self, page: String) {
@@ -42,6 +39,11 @@ impl TeleLink {
         div().rounded(px(20.)).bg(self.p.card).p(px(4.)).children(rows).into_any_element()
     }
 
+    /// White on a coloured tile, so the main settings are found by their colour too.
+    fn tile(&self, picture: &str, tint: u8) -> Div {
+        div().size(px(32.)).flex_none().rounded(px(10.)).bg(tile(tint)).flex().items_center().justify_center().child(icon(picture, rgb(0xFFFFFF), 19.))
+    }
+
     fn setting(&self, id: impl Into<ElementId>, picture: &str, title: &str, detail: &str, danger: bool, more: bool) -> Tap {
         let p = self.p;
         let ink = if danger { p.danger } else { p.text };
@@ -54,7 +56,11 @@ impl TeleLink {
             .py(px(7.))
             .rounded(px(16.))
             .hover(|s| s.bg(alpha(p.accent, 0.1)))
-            .when(!picture.is_empty(), |d| d.child(icon(picture, if danger { ink } else { p.accent }, 20.)))
+            .map(|d| match picture.split_once('#') {
+                Some((name, tint)) => d.child(self.tile(name, tint.parse().unwrap_or(0))),
+                None if picture.is_empty() => d,
+                None => d.child(icon(picture, if danger { ink } else { p.accent }, 20.)),
+            })
             .child(
                 div()
                     .flex_1()
@@ -65,23 +71,242 @@ impl TeleLink {
             .when(more, |d| d.child(icon("caret-right", p.muted, 13.)))
     }
 
-    pub fn settings(&mut self, e: &Engine, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// What the search over the settings found.
+    fn hits(&self, e: &Engine, query: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut all = e.search_settings(query.into());
+        let low = query.to_lowercase();
+        if ["assistants", "ai", "mcp", "rules"].iter().any(|w| w.starts_with(&low)) {
+            all.insert(0, SettingHit { page: "ai".into(), row: String::new(), title: "AI assistants".into(), path: String::new(), icon: "sparkle".into() });
+        }
+        all.retain(|h| !PHONE_ONLY.contains(&h.row.as_str()) && !(self.choices.demo && h.row == "log-out"));
+        if all.is_empty() {
+            return vec![self.nothing("art_empty", "Nothing found", "Try another word, such as sound or font.")];
+        }
+        let rows = all.into_iter().take(40).enumerate().map(|(i, h)| {
+            self.setting(("hit", i), &h.icon, &h.title, &h.path, false, true)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.search.update(cx, |s, cx| s.set_value("", window, cx));
+                    this.pages.clear();
+                    if h.page != "root" {
+                        this.go(h.page.clone());
+                    }
+                    // It is lit for a moment, so nobody has to look for it again.
+                    this.lit_row = Some(h.row.clone());
+                    this.later(2200, cx, |this, _| this.lit_row = None);
+                    cx.notify();
+                }))
+                .into_any_element()
+        }).collect();
+        vec![self.group(rows)]
+    }
+
+    /// The picture and the sentence at the top of a page.
+    fn intro(&self, page: &Page) -> Option<AnyElement> {
+        (!page.intro.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(4.))
+                .px(px(20.))
+                .pb(px(8.))
+                .when(!page.picture.is_empty(), |d| d.child(art(&page.picture, 112.)))
+                .child(div().text_center().text_size(self.t(14.)).text_color(self.p.muted).child(page.intro.clone()))
+                .into_any_element()
+        })
+    }
+
+    /// A ring with what takes how much, and the words to it.
+    fn ring(&mut self, parts: &[Slice], cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let colors: Vec<(i64, u32)> = parts.iter().enumerate().map(|(i, s)| (s.value, slice(p.dark, i))).collect();
+        let all: i64 = parts.iter().map(|s| s.value).sum();
+        let picture = self.drawn(format!("ring|{colors:?}"), cx, move || wall::ring(&colors, 300));
+        div()
+            .p(px(14.))
+            .flex()
+            .items_center()
+            .gap(px(18.))
+            .child(
+                div()
+                    .relative()
+                    .size(px(116.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .children(picture.map(|i| img(i).absolute().inset_0().size_full()))
+                    .child(div().text_size(self.t(16.)).font_weight(FontWeight::BOLD).child(crate::chat::size_name(all))),
+            )
+            .child(div().flex_1().min_w_0().flex().flex_col().gap(px(7.)).children(parts.iter().enumerate().map(|(i, s)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(self.t(13.))
+                    .child(div().size(px(9.)).flex_none().rounded_full().bg(rgb(slice(p.dark, i))))
+                    .child(div().flex_1().min_w_0().child(s.label.clone()))
+                    .child(div().flex_none().text_color(p.muted).child(s.shown.clone()))
+            })))
+            .into_any_element()
+    }
+
+    /// All answers next to each other, if they are few and short.
+    fn segments(&self, key: SharedString, page: &str, r: &Row, options: &[Pick], selected: &str, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        div()
+            .px(px(12.))
+            .py(px(9.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .when(!r.icon.is_empty(), |d| d.child(icon(&r.icon, p.accent, 20.)))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(r.title.clone())),
+            )
+            .child(div().p(px(3.)).rounded(px(15.)).bg(alpha(p.muted, 0.16)).flex().children(options.iter().map(|o| {
+                let on = o.value == selected;
+                let (page, id, value) = (page.to_owned(), r.id.clone(), o.value.clone());
+                self.tap(SharedString::from(format!("{key}/{}", o.value)), format!("{}: {}", r.title, o.label))
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(34.))
+                    .px(px(4.))
+                    .rounded(px(12.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(self.t(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .map(|d| if on { d.bg(p.accent).text_color(p.on_accent) } else { d.hover(|s| s.bg(alpha(p.muted, 0.14))) })
+                    .child(o.label.clone())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.set_setting(&page, &id, vec![value.clone()], window, cx);
+                    }))
+            })))
+            .into_any_element()
+    }
+
+    /// Sizes from small to large, as steps on a line.
+    fn steps(&self, key: SharedString, page: &str, r: &Row, options: &[Pick], selected: &str, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let now = options.iter().position(|o| o.value == selected).unwrap_or(0);
+        let last = options.len().saturating_sub(1);
+        div()
+            .px(px(12.))
+            .py(px(9.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(icon(&r.icon, p.accent, 20.))
+                    .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(r.title.clone()))
+                    .child(div().text_size(self.t(13.)).text_color(p.muted).child(r.detail.clone())),
+            )
+            .child(
+                div().mt(px(6.)).flex().items_center().gap(px(8.)).child(div().text_size(px(13.)).text_color(p.muted).child("A")).child(div().relative().flex_1().h(px(30.)).flex().items_center().children(options.iter().enumerate().map(|(i, o)| {
+                    let (page, id, value) = (page.to_owned(), r.id.clone(), o.value.clone());
+                    let line = |on: bool, hidden: bool| div().flex_1().h(px(4.)).bg(if hidden { transparent_black() } else if on { p.accent.into() } else { Hsla::from(alpha(p.muted, 0.3)) });
+                    let (size, color) = if i == now { (18., p.accent) } else if i < now { (8., p.accent) } else { (8., mix(p.solid, p.muted, 0.6)) };
+                    self.tap(SharedString::from(format!("{key}/{}", o.value)), format!("{}: {}", r.title, o.label))
+                        .flex_1()
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .child(line(i <= now, i == 0))
+                        .child(div().size(px(size)).flex_none().rounded_full().bg(color))
+                        .child(line(i < now, i == last))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.set_setting(&page, &id, vec![value.clone()], window, cx);
+                        }))
+                }))).child(div().text_size(px(22.)).text_color(p.muted).child("A")),
+            )
+            .into_any_element()
+    }
+
+    /// Every font shows itself.
+    fn fonts(&self, page: &str, r: &Row, options: &[Pick], selected: &str, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        div()
+            .p(px(8.))
+            .flex()
+            .flex_wrap()
+            .gap(px(8.))
+            .children(options.iter().map(|o| {
+                let on = o.value == selected;
+                let (page, id, value) = (page.to_owned(), r.id.clone(), o.value.clone());
+                self.tap(SharedString::from(format!("font/{}", o.value)), format!("Font: {}", o.label))
+                    .w(px(95.))
+                    .py(px(10.))
+                    .rounded(px(16.))
+                    .bg(alpha(p.accent, if on { 0.2 } else { 0. }))
+                    .hover(|s| s.bg(alpha(p.accent, if on { 0.24 } else { 0.1 })))
+                    .font_family(family(&o.value))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(2.))
+                    .child(div().text_size(px(25.)).line_height(px(32.)).font_weight(FontWeight::SEMIBOLD).text_color(if on { p.accent } else { p.text }).child("Aa"))
+                    .child(div().text_size(px(12.)).text_center().text_color(if on { p.accent } else { p.muted }).child(o.label.clone()))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.set_setting(&page, &id, vec![value.clone()], window, cx);
+                    }))
+            }))
+            .into_any_element()
+    }
+
+    /// Two bubbles on the chosen background, to see what a choice does.
+    fn sample(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let (big, sharp) = (px(self.corners), px(0.));
+        let say = |text: &'static str| div().px(px(12.)).py(px(7.)).text_size(self.t(15.)).child(text);
+        let (theirs, mine) = (
+            say("How does this look?").bg(p.theirs).rounded_r(big).rounded_tl(big).rounded_bl(sharp),
+            say("Very nice!").bg(p.own()).text_color(p.on_mine).rounded_l(big).rounded_tr(big).rounded_br(sharp),
+        );
+        div()
+            .relative()
+            .h(px(128.))
+            .rounded(px(20.))
+            .overflow_hidden()
+            .child(self.behind("", 20., cx))
+            .child(div().relative().size_full().px(px(14.)).flex().flex_col().justify_center().gap(px(8.)).child(div().flex().child(theirs)).child(div().flex().justify_end().child(mine)))
+            .into_any_element()
+    }
+
+    pub fn settings(&mut self, e: &Engine, page: Option<&Page>, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let id = self.pages.last().cloned().unwrap_or("root".into());
-        let page = self.page_of(e, &id);
-        let mut out = Vec::new();
+        let Some(page) = page else { return vec![] };
+        let query = self.search.read(cx).value().trim().to_owned();
+        if id == "root" && !query.is_empty() {
+            return self.hits(e, &query, cx);
+        }
+        let mut out: Vec<AnyElement> = self.intro(page).into_iter().collect();
         if page.loading {
             out.push(self.note("Reading your settings"));
         }
         match id.as_str() {
-            "root" => out.extend(self.me_first(e, cx)),
-            "look" => out.push(self.themes(cx)),
+            "root" => out.extend(self.me_first(cx)),
+            "look" => {
+                out.push(self.sample(cx));
+                out.push(self.themes(cx));
+            }
+            "look-more" => out.push(self.sample(cx)),
             "tags" => out.extend(self.tag_page(e, cx)),
             w if w.starts_with("wallpaper") => out.extend(self.gallery(e, w.strip_prefix("wallpaper/").unwrap_or_default(), cx)),
             _ => {}
         }
         for s in &page.sections {
-            let rows: Vec<AnyElement> =
-                s.rows.iter().filter(|r| r.id != DRAWN_HERE && !PHONE_ONLY.contains(&r.id.as_str()) && !(self.choices.demo && r.id == "log-out")).map(|r| self.setting_row(&page.id, r, cx)).collect();
+            let mut rows: Vec<AnyElement> =
+                s.rows.iter().filter(|r| !PHONE_ONLY.contains(&r.id.as_str()) && !(self.choices.demo && r.id == "log-out")).map(|r| self.setting_row(&page.id, r, cx)).collect();
+            if !s.chart.is_empty() {
+                rows.insert(0, self.ring(&s.chart, cx));
+            }
             if !s.title.is_empty() && (!rows.is_empty() || s.rows.is_empty()) {
                 out.push(self.section(s.title.clone()));
             }
@@ -93,13 +318,7 @@ impl TeleLink {
             }
         }
         if id == "root" {
-            let n = e.reconnects().len();
-            let state = if e.link_is_slow() { "Reconnecting" } else { "Connected" };
-            out.push(self.note(format!(
-                "{state}. Reconnected by itself {n} {} since the app opened. TeleLink {}, an independent app that uses the Telegram API.",
-                if n == 1 { "time" } else { "times" },
-                env!("CARGO_PKG_VERSION")
-            )));
+            out.push(self.note(format!("TeleLink {}, an independent app that uses the Telegram API.", env!("CARGO_PKG_VERSION"))));
         }
         out
     }
@@ -107,7 +326,21 @@ impl TeleLink {
     fn setting_row(&self, page: &str, r: &Row, cx: &mut Context<Self>) -> AnyElement {
         let key = SharedString::from(format!("{page}/{}/{}", r.id, r.title));
         let (on_page, id) = (page.to_owned(), r.id.clone());
+        let lit = self.lit_row.as_deref() == Some(r.id.as_str()) && !r.id.is_empty();
+        let row = self.setting_line(page, r, key, on_page, id, cx);
+        if lit { div().rounded(px(16.)).bg(alpha(self.p.accent, 0.25)).child(row).into_any_element() } else { row }
+    }
+
+    fn setting_line(&self, page: &str, r: &Row, key: SharedString, on_page: String, id: String, cx: &mut Context<Self>) -> AnyElement {
         match &r.kind {
+            RowKind::Choice { options, selected } if r.id == "pref/font" => self.fonts(page, r, options, selected, cx),
+            RowKind::Choice { options, selected } if r.id == "pref/text" => self.steps(key, page, r, options, selected, cx),
+            RowKind::Choice { options, selected } if options.len() < 5 && options.iter().map(|o| o.label.chars().count()).sum::<usize>() < 27 => self.segments(key, page, r, options, selected, cx),
+            RowKind::Toggle { on } if r.id == "app-lock" && !*on => self
+                .setting(key, &r.icon, &r.title, &r.detail, false, false)
+                .child(self.switch(false))
+                .on_click(cx.listener(|this, _, window, cx| this.lock_wanted(window, cx)))
+                .into_any_element(),
             RowKind::Toggle { on } => {
                 let on = *on;
                 self.setting(key, &r.icon, &r.title, &r.detail, false, false)
@@ -119,7 +352,8 @@ impl TeleLink {
             }
             RowKind::Link { page } => {
                 let to = page.clone();
-                self.setting(key, &r.icon, &r.title, &r.detail, false, true)
+                let picture = if r.tint > 0 { format!("{}#{}", r.icon, r.tint) } else { r.icon.clone() };
+                self.setting(key, &picture, &r.title, &r.detail, false, true)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         match to.strip_prefix("open:") {
                             Some(url) => files::open_link(url, cx),
@@ -149,14 +383,13 @@ impl TeleLink {
         }
     }
 
-    fn me_first(&self, e: &Engine, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn me_first(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = self.p;
-        let me = e.my_id();
-        let name = Some(e.my_name()).filter(|n| !n.is_empty()).unwrap_or("You".into());
-        let photo = e.chat(me).and_then(|c| c.avatar);
+        let (me, name, photo) = self.me();
         let n = self.choices.accounts.len();
         let mut out = vec![
             self.row("profile", "My profile", false)
+                .bg(p.card)
                 .p(px(14.))
                 .child(face(&p, me, &name, photo.as_deref(), 62., false))
                 .child(
@@ -176,7 +409,7 @@ impl TeleLink {
                 }))
                 .into_any_element(),
             self.group(vec![
-                self.setting("accounts", "user-circle", "Accounts", &if n > 1 { format!("{n} accounts. Hold your picture to switch") } else { "Add another one".into() }, false, true)
+                self.setting("accounts", "user-circle#1", "Accounts", &if n > 1 { format!("{n} accounts. Hold your picture to switch") } else { "Add another one".into() }, false, true)
                     .on_click(cx.listener(|this, _, window, cx| this.open_sheet(Sheet::Accounts, window, cx)))
                     .into_any_element(),
             ]),
@@ -186,12 +419,12 @@ impl TeleLink {
                 self.tap("leave-demo", "Leave sample chats")
                     .p(px(14.))
                     .rounded(px(20.))
-                    .bg(p.mine)
-                    .text_color(white())
+                    .bg(p.own())
+                    .text_color(p.on_mine)
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .child(icon("sign-out", rgb(0xFFFFFF), 21.))
+                    .child(icon("sign-out", p.on_mine, 21.))
                     .child(div().child(div().font_weight(FontWeight::SEMIBOLD).child("Leave sample chats")).child(div().text_size(self.t(14.)).text_color(p.mine_muted).child("Go to the login screen")))
                     .on_click(cx.listener(|this, _, window, cx| this.leave_demo(window, cx)))
                     .into_any_element(),
@@ -237,37 +470,54 @@ impl TeleLink {
         .detach();
     }
 
-    /// Small live pictures of each theme.
-    pub fn themes(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// Every theme as a small chat on its own background.
+    pub fn themes(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let now = self.pref("theme");
-        let dark = self.p.dark;
-        div()
+        let all = self.themes.clone();
+        let groups = [
+            ("From Telegram", all.iter().filter(|t| t.telegram && !t.id.starts_with("sent:")).cloned().collect::<Vec<_>>()),
+            ("TeleLink", all.iter().filter(|t| !t.telegram).cloned().collect()),
+            ("More from Telegram", all.iter().filter(|t| t.id.starts_with("sent:")).cloned().collect()),
+        ];
+        let mut out = div().flex().flex_col().gap(px(8.));
+        for (title, themes) in groups.into_iter().filter(|g| !g.1.is_empty()) {
+            let tiles: Vec<AnyElement> = themes.into_iter().map(|t| self.theme_tile(&t, now == t.id, cx)).collect();
+            out = out.child(self.section(title)).child(div().flex().flex_wrap().gap(px(8.)).children(tiles));
+        }
+        out.into_any_element()
+    }
+
+    fn theme_tile(&mut self, t: &telelink_core::Theme, on: bool, cx: &mut Context<Self>) -> AnyElement {
+        let p = Palette::of(&t.colors, true);
+        let picture = self.wall_in(&t.wallpaper, &p, true, false, cx);
+        let ring = if on { self.p.accent } else { alpha(self.p.accent, 0.) };
+        let id = t.id.clone();
+        self.tap(SharedString::from(format!("theme/{id}")), format!("{} theme", t.name))
             .flex()
-            .flex_wrap()
-            .justify_center()
-            .gap(px(8.))
-            .children(THEMES.map(|(id, name)| {
-                let (p, on) = (palette(id, dark, true), now == id);
-                self.tap(id, format!("{name} colours"))
-                    .p(px(3.))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(5.))
-                    .child(
-                        div()
-                            .relative()
-                            .w(px(72.))
-                            .h(px(94.))
-                            .rounded(px(19.))
-                            .overflow_hidden()
-                            .bg(linear_gradient(135., linear_color_stop(mix(p.base, p.sea, 0.9), 0.), linear_color_stop(mix(p.base, p.sand, 0.9), 1.)))
-                            .child(div().absolute().left(px(8.)).top(px(28.)).w(px(38.)).h(px(17.)).rounded_full().bg(p.theirs))
-                            .child(div().absolute().right(px(8.)).top(px(52.)).w(px(42.)).h(px(17.)).rounded_full().bg(p.mine))
-                            .when(on, |d| d.child(self.chosen(&p))),
-                    )
-                    .child(div().text_size(px(13.)).when(on, |d| d.font_weight(FontWeight::BOLD)).child(name))
-                    .on_click(cx.listener(move |this, _, window, cx| this.set_pref("theme", id, window, cx)))
+            .flex_col()
+            .items_center()
+            .gap(px(4.))
+            .child(
+                div().p(px(3.)).rounded(px(20.)).border_2().border_color(ring).child(
+                    div()
+                        .relative()
+                        .w(px(94.))
+                        .h(px(112.))
+                        .rounded(px(15.))
+                        .overflow_hidden()
+                        .bg(p.base)
+                        .children(picture.map(|i| img(i).absolute().inset_0().size_full().rounded(px(15.)).object_fit(ObjectFit::Cover)))
+                        .child(div().absolute().left(px(8.)).top(px(24.)).w(px(50.)).h(px(20.)).rounded_r(px(9.)).rounded_tl(px(9.)).bg(p.theirs))
+                        .child(div().absolute().right(px(8.)).top(px(52.)).w(px(56.)).h(px(20.)).rounded_l(px(9.)).rounded_tr(px(9.)).bg(p.own()))
+                        .when(on, |d| d.child(self.chosen(&p))),
+                ),
+            )
+            .child(div().text_size(px(13.)).when(on, |d| d.font_weight(FontWeight::BOLD)).child(t.name.clone()))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(e) = &this.engine {
+                    e.set_theme(id.clone());
+                }
+                cx.notify();
             }))
             .into_any_element()
     }
@@ -316,9 +566,12 @@ impl TeleLink {
         let drawn = |id: &str| Wallpaper { id: id.into(), ..Default::default() };
         let mut tiles: Vec<(String, String, Option<Wallpaper>)> = Vec::new();
         match place {
-            "" => {}
+            "" => tiles.push(("theme".into(), "Theme".into(), Some(e.theme(p.dark).wallpaper))),
             "home" => tiles.push((String::new(), "Theme colours".into(), Some(drawn("water")))),
-            _ => tiles.push((String::new(), "As other chats".into(), Some(e.wallpaper(String::new())))),
+            _ => tiles.push((String::new(), "As other chats".into(), Some(match e.wallpaper(String::new()) {
+                w if w.id == "theme" => e.theme(p.dark).wallpaper,
+                w => w,
+            }))),
         }
         let own = now.strip_prefix("file:").map(|f| Wallpaper { id: now.clone(), path: Some(f.into()), ..Default::default() });
         tiles.push(("photo".into(), "Your photo".into(), own));
