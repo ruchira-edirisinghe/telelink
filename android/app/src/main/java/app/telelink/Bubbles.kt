@@ -98,7 +98,26 @@ fun openFile(context: Context, path: String, mime: String, share: Boolean = fals
     context.startActivity(Intent.createChooser(intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
 }.isSuccess
 
-fun openLink(context: Context, url: String) = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.isSuccess
+private fun view(context: Context, url: String) = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.isSuccess
+
+/** The only way out for a link: whatever is not a plain web or Telegram address stays in the app. */
+fun openLink(context: Context, url: String) = uniffi.telelink_core.safeLink(url)?.let { view(context, it) } == true
+
+/** A bot's button does not say where it leads, so the address is shown first. */
+@Composable
+fun Leaving(store: Store) {
+    val context = LocalContext.current
+    var last by remember { mutableStateOf("") }
+    store.leaving?.let { last = it }
+    val close = { store.leaving = null }
+    Sheet(store.leaving != null, close) {
+        SheetTitle("Open this link?")
+        Txt(last, Modifier.padding(6.dp, 0.dp, 6.dp, 6.dp), weight = FontWeight.Medium)
+        Txt("The button did not say where it leads. Open it only if you know the address.", Modifier.padding(6.dp, 0.dp, 6.dp, 6.dp), color = look.muted)
+        SheetRow(R.drawable.ic_globe, "Open it") { close(); openLink(context, last) }
+        SheetRow(R.drawable.ic_x, "Cancel") { close() }
+    }
+}
 
 @Composable
 fun Bubble(m: MessageRow, follows: Boolean, named: Boolean, store: Store, jump: (Long) -> Unit, menu: () -> Unit) {
@@ -353,7 +372,7 @@ private fun Place(m: MessageRow, ink: Color, quiet: Color, modifier: Modifier) {
     val p = m.media ?: return
     val at = "${p.latitude},${p.longitude}"
     Row(
-        modifier.clickable(role = Role.Button) { if (!openLink(context, "geo:$at?q=$at(${Uri.encode(p.name.ifBlank { "Location" })})")) openLink(context, "https://www.openstreetmap.org/?mlat=${p.latitude}&mlon=${p.longitude}#map=16/${p.latitude}/${p.longitude}") },
+        modifier.clickable(role = Role.Button) { if (!view(context, "geo:$at?q=$at(${Uri.encode(p.name.ifBlank { "Location" })})")) openLink(context, "https://www.openstreetmap.org/?mlat=${p.latitude}&mlon=${p.longitude}#map=16/${p.latitude}/${p.longitude}") },
         Arrangement.spacedBy(11.dp), Alignment.CenterVertically,
     ) {
         Box(Modifier.size(50.dp).clip(CircleShape).background(if (m.outgoing) ink.copy(alpha = .2f) else look.accent.copy(alpha = .16f)), Alignment.Center) {
