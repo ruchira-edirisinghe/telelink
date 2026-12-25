@@ -9,6 +9,27 @@ use telelink_core::{WALLPAPER_HEIGHT, WALLPAPER_WIDTH, Wallpaper, wallpaper_pixe
 
 pub const DRAWN: [(&str, &str); 5] = [("water", "Water"), ("plain", "Plain"), ("glow", "Glow"), ("dots", "Dots"), ("waves", "Waves")];
 
+/// A ring that shows what takes how much, each part with its colour.
+pub fn ring(parts: &[(i64, u32)], side: u32) -> RgbaImage {
+    let all = parts.iter().map(|p| p.0).sum::<i64>().max(1) as f32;
+    let (mid, thick) = (side as f32 / 2., side as f32 * 0.115);
+    let far = mid - thick / 2. - 1.;
+    // Between two parts the ring is open, so they never touch.
+    let gap = if parts.len() > 1 { side as f32 * 0.012 } else { 0. };
+    let ends: Vec<f32> = parts.iter().scan(0., |at, p| { *at += p.0 as f32 / all; Some(*at) }).collect();
+    RgbaImage::from_fn(side, side, |x, y| {
+        let (dx, dy) = (x as f32 + 0.5 - mid, y as f32 + 0.5 - mid);
+        let from = dx.hypot(dy);
+        let turn = (dx.atan2(-dy) / std::f32::consts::TAU).rem_euclid(1.);
+        let i = ends.iter().position(|e| turn < *e).unwrap_or(parts.len().saturating_sub(1));
+        let Some(part) = parts.get(i) else { return Px([0; 4]) };
+        let start = if i == 0 { 0. } else { ends[i - 1] };
+        let edge = (turn - start).min(ends[i] - turn) * std::f32::consts::TAU * from;
+        let inside = (thick / 2. - (from - far).abs() + 0.5).clamp(0., 1.) * if gap > 0. { (edge - gap + 0.5).clamp(0., 1.) } else { 1. };
+        Px([(part.1 >> 16) as u8, (part.1 >> 8) as u8, part.1 as u8, (inside * 255.) as u8])
+    })
+}
+
 pub fn picture(mut p: RgbaImage) -> Arc<RenderImage> {
     // The window wants blue first.
     p.pixels_mut().for_each(|p| p.0.swap(0, 2));
@@ -89,18 +110,21 @@ fn fit(from: &RgbaImage, (w, h): (u32, u32)) -> RgbaImage {
     imageops::crop_imm(&big, (fw - w) / 2, (fh - h) / 2, w, h).to_image()
 }
 
-/// The pattern's strength at every point. Drawn in the window's width and repeated downwards.
-fn pattern(path: &Path, (w, h): (u32, u32)) -> Option<Vec<u8>> {
-    use resvg::{tiny_skia, usvg};
+fn pattern(path: &Path, size: (u32, u32)) -> Option<Vec<u8>> {
     if std::fs::metadata(path).ok()?.len() > 8 << 20 {
         return None;
     }
+    // Phone patterns would be huge on a wide window, so they are tiled.
+    tiled(&std::fs::read(path).ok()?, (size.1 as f32 * 0.62).min(size.0 as f32).max(1.), size)
+}
+
+/// The pattern's strength at every point, repeated to both sides and downwards.
+fn tiled(svg: &[u8], wide: f32, (w, h): (u32, u32)) -> Option<Vec<u8>> {
+    use resvg::{tiny_skia, usvg};
     let mut rules = usvg::Options::default();
     // A pattern has no business opening other files, least of all on another computer.
     rules.image_href_resolver.resolve_string = Box::new(|_, _| None);
-    let tree = usvg::Tree::from_data(&std::fs::read(path).ok()?, &rules).ok()?;
-    // Phone patterns would be huge on a wide window, so they are tiled.
-    let wide = (h as f32 * 0.62).min(w as f32).max(1.);
+    let tree = usvg::Tree::from_data(svg, &rules).ok()?;
     let s = wide / tree.size().width();
     let tall = (tree.size().height() * s).clamp(1., 8000.);
     let mut one = tiny_skia::Pixmap::new(wide as u32, tall as u32)?;
@@ -121,9 +145,13 @@ fn telegram(w: &Wallpaper, p: &Palette, size: (u32, u32), small: bool) -> RgbaIm
         )
     };
     let strength = w.intensity as f32 / 100.;
+    // Telegram's dark themes show the colours only in the lines of the pattern.
+    let ground = if w.id == "theme" { base } else { [0; 3] };
     let file = |p: &Option<String>| p.as_ref().map(std::path::PathBuf::from);
     if w.pattern {
-        let mask = file(&w.path).filter(|f| f.extension().is_some_and(|e| e == "svg")).and_then(|f| pattern(&f, size));
+        let own = || tiled(&crate::doodles(), if small { 210. } else { 500. }, size);
+        let mask = if w.path.is_none() && w.thumb.is_none() { own() } else { None };
+        let mask = mask.or_else(|| file(&w.path).filter(|f| f.extension().is_some_and(|e| e == "svg")).and_then(|f| pattern(&f, size)));
         // The small preview of a pattern is a black picture with the pattern in its transparency.
         let mask = mask.or_else(|| {
             let i = image::open(file(&w.thumb)?).ok()?.to_rgba8();
@@ -132,10 +160,10 @@ fn telegram(w: &Wallpaper, p: &Palette, size: (u32, u32), small: bool) -> RgbaIm
         if let Some(mask) = mask {
             for (px, m) in out.pixels_mut().zip(mask) {
                 let a = m as f32 / 255. * strength;
-                if w.inverted { blend(px, [0; 3], 1. - a) } else { blend(px, [0; 3], a * 0.5) }
+                if w.inverted { blend(px, ground, 1. - a) } else { blend(px, [0; 3], a * 0.5) }
             }
         } else if w.inverted {
-            cover(&mut out, [0; 3], 0.85);
+            cover(&mut out, ground, 0.85);
         }
         return out;
     }

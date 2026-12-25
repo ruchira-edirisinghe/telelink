@@ -4,6 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use std::f32::consts::PI;
 use std::time::Duration;
+use telelink_core::{Colors, plain_theme};
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Palette {
@@ -20,8 +21,12 @@ pub struct Palette {
     pub edge: Rgba,
     pub card: Rgba,
     pub solid: Rgba,
+    /// The user's own bubbles run from this colour at the top to `mine_to`.
     pub mine: Rgba,
+    pub mine_to: Rgba,
+    pub on_mine: Rgba,
     pub mine_muted: Rgba,
+    pub read: Rgba,
     pub theirs: Rgba,
     pub danger: Rgba,
 }
@@ -29,103 +34,43 @@ pub struct Palette {
 /// Amber means unread and nothing else.
 pub const UNREAD: u32 = 0xFFB534;
 pub const ON_UNREAD: u32 = 0x2B1A00;
-pub const READ: u32 = 0x7FDDD1;
 
-pub const THEMES: [(&str, &str); 8] = [
-    ("lagoon", "Lagoon"),
-    ("neon", "Neon"),
-    ("classic", "Classic"),
-    ("orchid", "Orchid"),
-    ("sunset", "Sunset"),
-    ("forest", "Forest"),
-    ("rose", "Rose"),
-    ("graphite", "Graphite"),
-];
-
-fn lagoon(dark: bool) -> Palette {
-    if dark {
-        Palette {
-            dark,
-            base: rgb(0x11191B),
-            sea: rgb(0x14524E),
-            sand: rgb(0x453723),
-            text: rgb(0xECF4F3),
-            muted: rgb(0xA3B8B7),
-            accent: rgb(0x7FDDD1),
-            on_accent: rgb(0x05302C),
-            panel: rgba(0x2A3A3D90),
-            edge: rgba(0xFFFFFF1F),
-            card: rgba(0x35484C90),
-            solid: rgb(0x253335),
-            mine: rgb(0x1B6660),
-            mine_muted: rgb(0xBCE5E0),
-            theirs: rgb(0x263538),
-            danger: rgb(0xFF9385),
-        }
-    } else {
-        Palette {
-            dark,
-            base: rgb(0xDDE4E5),
-            sea: rgb(0x8FD3CB),
-            sand: rgb(0xEFD9B2),
-            text: rgb(0x0E2725),
-            muted: rgb(0x4A605F),
-            accent: rgb(0x00685F),
-            on_accent: rgb(0xFFFFFF),
-            panel: rgba(0xFFFFFF80),
-            edge: rgba(0xFFFFFFB0),
-            card: rgba(0xFFFFFFA0),
-            solid: rgb(0xF4F7F7),
-            mine: rgb(0x14534F),
-            mine_muted: rgb(0xB9DDD8),
-            theirs: rgb(0xFFFFFF),
-            danger: rgb(0xBC2F20),
-        }
-    }
-}
-
-/// Accent, own bubbles, base and the two colours behind everything; first light, then dark.
-fn seeds(theme: &str) -> Option<[[u32; 5]; 2]> {
-    Some(match theme {
-        "neon" => [[0x0B5FD0, 0x123A8C, 0xDDE5F2, 0x8FC4FF, 0xD3B8FF], [0x5CC8FF, 0x1B4FA8, 0x0A1226, 0x123C7A, 0x4A2470]],
-        "classic" => [[0x1D6FB8, 0x1F5F99, 0xE1E9EF, 0xA9D2F5, 0xDCEBF7], [0x7CC0F5, 0x2B6AA3, 0x121A22, 0x1E4568, 0x243444]],
-        "orchid" => [[0x7A3EB1, 0x5B2E8C, 0xE9E2EE, 0xD9B8F5, 0xF7C6DF], [0xD2A8FF, 0x6B3EA3, 0x17111D, 0x44256B, 0x5A2345]],
-        "sunset" => [[0xB0401F, 0x8A3219, 0xF1E6DF, 0xFFC9A3, 0xF6B3C0], [0xFFAB8A, 0xA04A2C, 0x1C1310, 0x6B3018, 0x5A2040]],
-        "forest" => [[0x2C6B35, 0x22542A, 0xE1E9DE, 0xB5DDA8, 0xE4DFA6], [0x9AD99B, 0x2F6B3A, 0x111811, 0x24502B, 0x454420]],
-        "rose" => [[0xB02A5C, 0x8A2148, 0xF3E4E9, 0xFFC2D4, 0xFFDDC2], [0xFFA6C4, 0xA53A62, 0x1D1116, 0x6A2140, 0x5A3526]],
-        "graphite" => [[0x3B4350, 0x343B47, 0xE4E6E9, 0xC6CCD6, 0xDAD7D2], [0xC6CEDA, 0x4A5362, 0x131416, 0x343B46, 0x3A3633]],
-        _ => return None,
-    })
-}
-
-/// Lagoon is drawn by hand; the others keep its contrast and take their colours from a few seeds.
-pub fn palette(theme: &str, dark: bool, glass: bool) -> Palette {
-    let mut p = lagoon(dark);
-    if let Some(all) = seeds(theme) {
-        let [accent, mine, base, sea, sand] = all[dark as usize].map(rgb);
-        let (white, black) = (rgb(0xFFFFFF), rgb(0x000000));
-        p = Palette {
+impl Palette {
+    /// The core decides the colours, so every theme looks the same on the phone.
+    pub fn of(c: &Colors, glass: bool) -> Self {
+        let (white, base, solid) = (rgb(0xFFFFFF), rgb(c.base), rgb(c.solid));
+        Self {
+            dark: c.dark,
             base,
-            sea,
-            sand,
-            accent,
-            mine,
-            on_accent: if dark { mix(accent, black, 0.82) } else { white },
-            text: if dark { mix(white, accent, 0.06) } else { mix(black, accent, 0.18) },
-            muted: if dark { mix(rgb(0xB4B8BC), accent, 0.15) } else { mix(rgb(0x53585E), accent, 0.15) },
-            card: if dark { alpha(mix(base, white, 0.18), 0.6) } else { p.card },
-            panel: if dark { alpha(mix(base, white, 0.14), 0.6) } else { p.panel },
-            solid: if dark { mix(base, white, 0.11) } else { mix(white, base, 0.3) },
-            mine_muted: mix(white, rgb(all[1][0]), 0.35),
-            theirs: if dark { mix(base, white, 0.12) } else { white },
-            ..p
-        };
+            sea: rgb(c.sea),
+            sand: rgb(c.sand),
+            text: rgb(c.text),
+            muted: rgb(c.muted),
+            accent: rgb(c.accent),
+            on_accent: rgb(c.on_accent),
+            panel: if !glass { solid } else if c.dark { alpha(mix(base, white, 0.09), 0.9) } else { alpha(white, 0.82) },
+            edge: if !glass { alpha(white, 0.) } else if c.dark { rgba(0xFFFFFF14) } else { rgba(0xFFFFFFB0) },
+            card: if c.dark { alpha(mix(base, white, 0.2), 0.5) } else { alpha(white, 0.63) },
+            solid,
+            mine: rgb(c.mine),
+            mine_to: rgb(c.mine_to),
+            on_mine: rgb(c.on_mine),
+            mine_muted: rgb(c.mine_muted),
+            read: rgb(c.read),
+            theirs: rgb(c.theirs),
+            danger: rgb(c.danger),
+        }
     }
-    if !glass {
-        p.panel = p.solid;
-        p.edge = alpha(p.edge, 0.);
+
+    /// What the user's own bubbles are filled with.
+    pub fn own(&self) -> Background {
+        if self.mine == self.mine_to { self.mine.into() } else { linear_gradient(180., linear_color_stop(self.mine, 0.), linear_color_stop(self.mine_to, 1.)) }
     }
-    p
+}
+
+/// A theme that needs no account.
+pub fn palette(theme: &str, dark: bool, glass: bool) -> Palette {
+    Palette::of(&plain_theme(theme.into(), dark).colors, glass)
 }
 
 pub fn alpha(mut c: Rgba, a: f32) -> Rgba {
@@ -208,6 +153,35 @@ pub fn tag_ink(p: &Palette, color: u8) -> Rgba {
     rgb(if p.dark { dark } else { light })
 }
 
+/// Everybody in a group writes their name in their own colour, always the same one.
+pub fn name_ink(p: &Palette, id: i64) -> Rgba {
+    tag_ink(p, [2, 5, 3, 0, 1, 4, 6][id.rem_euclid(7) as usize])
+}
+
+/// The coloured tiles behind the icons of the settings. White stands out on each of them, and none is amber.
+pub fn tile(tint: u8) -> Rgba {
+    rgb([0x5F6B7A, 0x2F7DE1, 0x1F8F4E, 0xD0572A, 0x7C5CD6, 0xC93F7B, 0x13868D, 0xC93C3C, 0x5F6B7A][tint.min(8) as usize])
+}
+
+/// The parts of a ring, in this order. Told apart by people who see fewer colours too.
+pub fn slice(dark: bool, i: usize) -> u32 {
+    let (light, night) = ([0x257DE0, 0xF47230, 0x00B894, 0x6A4CE2, 0xEE7FAC, 0x008A17], [0x338CED, 0xE76624, 0x00A888, 0x9887EF, 0xE24D8B, 0x0AAC23]);
+    if dark { night[i % 6] } else { light[i % 6] }
+}
+
+/// The fonts that come with TeleLink, or the computer's own.
+pub fn family(font: &str) -> &'static str {
+    match font {
+        "inter" => "Inter",
+        "nunito" => "Nunito",
+        "lora" => "Lora",
+        "atkinson" => "Atkinson Hyperlegible Next",
+        "system" if cfg!(windows) => "Segoe UI",
+        "system" => ".SystemUIFont",
+        _ => "Onest",
+    }
+}
+
 /// Goes a little past its goal and settles.
 pub fn over(t: f32) -> f32 {
     let t = t - 1.;
@@ -264,36 +238,6 @@ pub fn tappable(d: Stateful<Div>) -> Tap {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
-
-    fn light(c: Rgba) -> f32 {
-        let f = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
-        0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
-    }
-
-    fn contrast(a: Rgba, b: Rgba) -> f32 {
-        let (a, b) = (light(a), light(b));
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
-    }
-
-    #[test]
-    fn every_theme_can_be_read() {
-        for (theme, _) in THEMES {
-            for dark in [false, true] {
-                let p = palette(theme, dark, false);
-                for (what, a, b) in [
-                    ("text", p.text, p.solid),
-                    ("muted", p.muted, p.solid),
-                    ("accent", p.accent, p.solid),
-                    ("button", p.on_accent, p.accent),
-                    ("mine", rgb(0xFFFFFF), p.mine),
-                    ("mine muted", p.mine_muted, p.mine),
-                    ("theirs", p.muted, p.theirs),
-                ] {
-                    assert!(contrast(a, b) >= 4.4, "{theme} dark={dark} {what}: {:.2}", contrast(a, b));
-                }
-            }
-        }
-    }
 
     #[test]
     fn overshoot_lands_on_its_goal() {
