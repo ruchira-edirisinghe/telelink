@@ -52,6 +52,7 @@ fn main() {
     if cfg!(not(feature = "driver")) && alert::already_open() {
         return;
     }
+    store::sweep_outbox();
     gpui_kit::application().with_assets(Files).run(|cx| {
         gpui_kit::init(cx);
         if let Some(font) = Files::get("fonts/Onest.ttf") {
