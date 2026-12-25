@@ -95,6 +95,8 @@ class Store(private val app: Application) {
     /** The photo or video on the whole screen. */
     var viewing by mutableStateOf<MessageRow?>(null)
     var profile by mutableStateOf(false)
+    /** Where a bot's button wants to lead. */
+    var leaving by mutableStateOf<String?>(null)
     /** The web article being read. */
     var article by mutableStateOf<String?>(null)
 
@@ -275,7 +277,7 @@ class Store(private val app: Application) {
                 calling.changed(live)
             }
             is Change.Commands -> if (change.chatId == open?.id) commands = e.commands(change.chatId)
-            is Change.Web -> runCatching { app.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(change.url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            is Change.Web -> leaving = change.url
             is Change.CallSignal -> calling.signal(change.callId, change.data)
             is Change.Notify -> if (!front || open?.id != change.chatId) alerts.message(account, change, pref("previews") == "1" && e.chat(change.chatId)?.secret == null, if (accounts.size > 1) e.myName() else null)
             is Change.Unnotify -> alerts.clear(account, change.chatId)

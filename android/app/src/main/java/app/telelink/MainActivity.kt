@@ -208,6 +208,7 @@ fun TeleLink(store: Store, answer: Boolean, answered: () -> Unit) {
             // Each page keeps its content while it slides away.
             Pages(store)
             if (!store.prepared && !store.demo) Prepare(store)
+            Leaving(store)
         }
         AnimatedVisibility(talk != null, enter = fadeIn() + slideInVertically { it / 6 }, exit = fadeOut() + slideOutVertically { it / 6 }) {
             var last by remember { mutableStateOf(talk) }
