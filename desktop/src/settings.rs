@@ -1,5 +1,6 @@
 //! The settings tab. The core says what is on every page; the galleries for looks and tags are drawn here.
 
+use crate::assist::is_ours;
 use crate::files;
 use crate::sheet::Sheet;
 use crate::store;
@@ -20,7 +21,7 @@ const DRAWN_HERE: &str = "pref/theme";
 impl TeleLink {
     /// Opens a settings page on top of the ones before it.
     pub fn go(&mut self, page: String) {
-        if let Some(e) = &self.engine {
+        if let Some(e) = self.engine.as_ref().filter(|_| !is_ours(&page)) {
             e.open_settings(page.clone());
             if page.starts_with("wallpaper") {
                 e.load_wallpapers();
@@ -66,7 +67,7 @@ impl TeleLink {
 
     pub fn settings(&mut self, e: &Engine, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let id = self.pages.last().cloned().unwrap_or("root".into());
-        let page = e.settings_page(id.clone());
+        let page = self.page_of(e, &id);
         let mut out = Vec::new();
         if page.loading {
             out.push(self.note("Reading your settings"));
@@ -111,11 +112,8 @@ impl TeleLink {
                 let on = *on;
                 self.setting(key, &r.icon, &r.title, &r.detail, false, false)
                     .child(self.switch(on))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(e) = &this.engine {
-                            e.set_setting(on_page.clone(), id.clone(), vec![if on { "0" } else { "1" }.into()]);
-                        }
-                        cx.notify();
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.set_setting(&on_page, &id, vec![if on { "0" } else { "1" }.into()], window, cx);
                     }))
                     .into_any_element()
             }
@@ -135,9 +133,12 @@ impl TeleLink {
             RowKind::Action { confirm, danger } => {
                 let (now, sheet) = (confirm.is_empty(), Sheet::Setting(on_page.clone(), Box::new(r.clone())));
                 self.setting(key, &r.icon, &r.title, &r.detail, *danger, !danger)
-                    .on_click(cx.listener(move |this, _, window, cx| match &this.engine {
-                        Some(e) if now => e.set_setting(on_page.clone(), id.clone(), vec![]),
-                        _ => this.open_sheet(sheet.clone(), window, cx),
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if now {
+                            this.set_setting(&on_page, &id, vec![], window, cx);
+                        } else {
+                            this.open_sheet(sheet.clone(), window, cx);
+                        }
                     }))
                     .into_any_element()
             }

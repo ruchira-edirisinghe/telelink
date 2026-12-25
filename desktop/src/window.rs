@@ -1,5 +1,6 @@
 //! The window: what it remembers, what happens when something changes, and the panel on the left.
 
+use crate::assist::Assist;
 use crate::call::Talk;
 use crate::line::Heard;
 use crate::lock::Lock;
@@ -125,6 +126,7 @@ pub struct TeleLink {
     pub heard: mpsc::UnboundedSender<(i32, Heard)>,
 
     pub lock: Lock,
+    pub assist: Assist,
 
     pub problem: Option<SharedString>,
     problem_count: usize,
@@ -350,6 +352,7 @@ impl TeleLink {
             early: vec![],
             heard,
             lock: Lock::default(),
+            assist: Assist::new(window, cx),
             problem: None,
             problem_count: 0,
             launch: None,
@@ -382,6 +385,7 @@ impl TeleLink {
             self.engine_for(slot, cx);
         }
         self.show(self.choices.now, window, cx);
+        self.assist_begins();
         if demo && let Some(first) = self.chats.iter().find(|c| c.kind == ChatKind::Person).map(|c| c.id) {
             self.open_chat(first, window, cx);
         }
@@ -391,8 +395,13 @@ impl TeleLink {
         self.engines.values()
     }
 
+    pub fn every_slot(&self) -> Vec<(u8, Arc<Engine>)> {
+        self.engines.iter().map(|(s, e)| (*s, e.clone())).collect()
+    }
+
     pub fn shut(&mut self) {
         self.run += 1;
+        self.assist.end();
         self.engine = None;
         std::mem::take(&mut self.engines).values().for_each(|e| e.shut_down());
     }
@@ -404,6 +413,7 @@ impl TeleLink {
         match store::start(slot, self.choices.demo, self.api.clone(), self.run, self.news.clone()) {
             Ok(e) => {
                 self.engines.insert(slot, e.clone());
+                self.assist_meets(slot, &e);
                 Some(e)
             }
             Err(e) => {
@@ -492,6 +502,12 @@ impl TeleLink {
     fn arrived(&mut self, n: News, window: &mut Window, cx: &mut Context<Self>) {
         if n.run != self.run {
             return;
+        }
+        if n.change == Change::Login {
+            // Somebody else may be logged in now.
+            if let Some(e) = self.engines.get(&n.slot).cloned() {
+                self.assist_meets(n.slot, &e);
+            }
         }
         if n.slot != self.choices.now {
             self.elsewhere(n.slot, n.change, window, cx);
@@ -1016,7 +1032,7 @@ impl TeleLink {
         };
         let catching = self.tab == Tab::Chats && self.filter == Filter::CatchUp;
         let title: SharedString = match (&sub, self.tab) {
-            (Some(id), _) => e.settings_page(id.clone()).title.into(),
+            (Some(id), _) => self.page_of(e, id).title.into(),
             (_, Tab::Chats) => if catching { "New messages" } else { "Chats" }.into(),
             (_, Tab::Calls) => "Calls".into(),
             (_, Tab::People) => "People".into(),
@@ -1638,6 +1654,7 @@ impl Render for TeleLink {
         let p = self.p;
         let login = self.engine.as_ref().map(|e| e.login());
         let locked = self.locked();
+        self.assist_locked(locked);
         let ready = self.engine.clone().filter(|_| login == Some(Login::Ready) && self.choices.welcomed && self.choices.agreed && !locked);
         // Dots instead of the typed password.
         let secret = matches!(login, Some(Login::Password { .. }));
