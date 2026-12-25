@@ -1455,6 +1455,9 @@ impl TeleLink {
         if user != 0 {
             lines.push(self.line("block", "prohibit", "Block", true).on_click(sheet(Sheet::Block(user, name.clone()), cx)).into_any_element());
         }
+        if chat.secret.is_none() && chat.kind != ChatKind::Saved {
+            lines.push(self.line("report", "flag", "Report", true).on_click(sheet(Sheet::Report(id, vec![], None), cx)).into_any_element());
+        }
         lines.push(self.line("leave", "trash", if group { "Leave" } else { "Delete this chat" }, true).on_click(sheet(Sheet::Leave(id), cx)).into_any_element());
         let line = if self.about.2.is_empty() { if chat.online { "Online".into() } else { String::new() } } else { self.about.2.clone() };
         let tabs = [(Shared::PhotosAndVideos, "Photos"), (Shared::Files, "Files"), (Shared::Links, "Links"), (Shared::Voice, "Voice"), (Shared::Music, "Music"), (Shared::Gifs, "GIFs")];

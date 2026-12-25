@@ -24,6 +24,8 @@ pub enum Sheet {
     Leave(i64),
     Save(i64),
     Block(i64, String),
+    /// The chat, the messages it is about, and what Telegram asked last.
+    Report(i64, Vec<i64>, Option<ReportStep>),
     Call(i64, String),
     Link(String),
     /// A bot's button leads out of the app.
@@ -105,6 +107,7 @@ impl TeleLink {
                 add("Answer 1", "");
                 add("Answer 2", "");
             }
+            Sheet::Report(_, _, Some(ReportStep::Write { .. })) => add("What happened?", ""),
             Sheet::Place => add("Latitude and longitude, or a map link", ""),
             Sheet::When => add("Year-month-day hour:minute", &(Local::now() + chrono::Duration::hours(1)).format(DATE).to_string()),
             Sheet::Files(_) => add("Add a caption", ""),
@@ -199,6 +202,14 @@ impl TeleLink {
                 }
                 let multiple = self.flag;
                 self.give(Outgoing::Poll { question, options, multiple, anonymous: true }, SendOptions::default());
+            }
+            Sheet::Report(chat, about, Some(ReportStep::Write { option, optional })) => {
+                if text(0).is_empty() && !optional {
+                    return self.tell("Write a few words, so the moderators know what to look for.", cx);
+                }
+                let (chat, about, option, words) = (chat, about.clone(), option.clone(), text(0));
+                self.close_sheet(cx);
+                return self.report(chat, about, option, words, window, cx);
             }
             Sheet::Place => match files::place(&text(0)) {
                 Some((latitude, longitude)) => self.give(Outgoing::Location { latitude, longitude }, SendOptions::default()),
@@ -505,6 +516,31 @@ impl TeleLink {
                     }),
                     self.cancel(cx),
                 ]
+            }
+            Sheet::Report(chat, about, step) => {
+                let (chat, about) = (*chat, about.clone());
+                match step {
+                    None => vec![
+                        self.title(if about.is_empty() { "Report this chat?" } else { "Report this message?" }),
+                        self.small("It goes to Telegram's moderators, who may ask what is wrong. The other side is not told who reported it."),
+                        self.deed("report-yes", "flag", "Report", true, cx, move |this, window, cx| this.report(chat, about.clone(), String::new(), String::new(), window, cx)),
+                        self.cancel(cx),
+                    ],
+                    Some(ReportStep::Choose { title, options }) => {
+                        let mut rows = vec![self.title(title.clone())];
+                        rows.extend(options.iter().enumerate().map(|(i, o)| {
+                            let (option, about) = (o.id.clone(), about.clone());
+                            self.line(("option", i), "", o.text.clone(), false)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.close_sheet(cx);
+                                    this.report(chat, about.clone(), option.clone(), String::new(), window, cx);
+                                }))
+                                .into_any_element()
+                        }));
+                        rows
+                    }
+                    _ => vec![self.title("Tell the moderators more"), self.form_field(0), self.go_button("Send report", cx)],
+                }
             }
             Sheet::Call(user, name) => {
                 let user = *user;
@@ -976,9 +1012,23 @@ impl TeleLink {
                 }
             }));
         }
+        if !secret && !m.outgoing {
+            let report = Sheet::Report(chat_id, vec![id], None);
+            rows.push(self.line("report", "flag", "Report", true).on_click(cx.listener(move |this, _, window, cx| this.open_sheet(report.clone(), window, cx))).into_any_element());
+        }
         let gone = Sheet::Delete(Box::new(row));
         rows.push(self.line("delete", "trash", "Delete", true).on_click(cx.listener(move |this, _, window, cx| this.open_sheet(gone.clone(), window, cx))).into_any_element());
         rows
+    }
+
+    fn report(&mut self, chat: i64, about: Vec<i64>, option: String, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        let request = serde_json::from_str(&report_request(chat, about.clone(), option, text)).unwrap_or_default();
+        self.ask(request, window, cx, move |this, v, window, cx| match report_step(v.to_string()) {
+            ReportStep::Done => this.tell("Thank you. Telegram's moderators will look at it.", cx),
+            ReportStep::Messages => this.tell("Telegram wants to know which message. Open its menu and choose Report.", cx),
+            ReportStep::Failed { text } => this.tell(text, cx),
+            step => this.open_sheet(Sheet::Report(chat, about, Some(step)), window, cx),
+        });
     }
 
     /// Telegram works on the text for a few seconds and puts it into the message.
