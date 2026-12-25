@@ -133,6 +133,7 @@ fun ChatScreen(store: Store, call: (Talk) -> Unit) {
     var reply by remember(chat.id) { mutableStateOf<MessageRow?>(null) }
     var edit by remember(chat.id) { mutableStateOf<MessageRow?>(null) }
     var forward by remember(chat.id) { mutableStateOf<MessageRow?>(null) }
+    var reported by remember { mutableStateOf<Long?>(null) }
     var words by remember(chat.id) { mutableStateOf<String?>(null) }
     var calling by remember(chat.id) { mutableStateOf(false) }
     // What was here before the chat was opened stands still; only what comes afterwards moves.
@@ -235,7 +236,8 @@ fun ChatScreen(store: Store, call: (Talk) -> Unit) {
                 Modifier.align(Alignment.BottomCenter).onSizeChanged { tall = with(density) { it.height.toDp() } }.padding(start = 12.dp, end = 12.dp, bottom = bottom + 10.dp), store, chat.id, reply, edit, commands,
             ) { reply = null; edit = null }
         }
-        MessageMenu(store, menu, chat, { menu = null }, { reply = it; edit = null }, { edit = it; reply = null }, { forward = it }) { words = it }
+        MessageMenu(store, menu, chat, { menu = null }, { reply = it; edit = null }, { edit = it; reply = null }, { forward = it }, { reported = it.id }) { words = it }
+        ReportSheet(store, chat.id, reported?.let(::listOf)) { reported = null }
         CallChoice(calling, chat, { calling = false }, call)
         Sheet(forward != null, { forward = null }) {
             SheetTitle("Forward to")
@@ -289,7 +291,7 @@ private val quick = listOf("❤", "👍", "🔥", "🎉", "😁", "😢", "🙏"
 @Composable
 private fun MessageMenu(
     store: Store, m: MessageRow?, chat: uniffi.telelink_core.ChatRow, close: () -> Unit, reply: (MessageRow) -> Unit, edit: (MessageRow) -> Unit,
-    forward: (MessageRow) -> Unit, words: (String) -> Unit,
+    forward: (MessageRow) -> Unit, report: (MessageRow) -> Unit, words: (String) -> Unit,
 ) {
     var last by remember { mutableStateOf(m) }
     if (m != null) last = m
@@ -333,6 +335,7 @@ private fun MessageMenu(
             }
         }
         if (chat.secret == null) SheetRow(R.drawable.ic_push_pin, "Pin") { store.pin(it); close() }
+        if (chat.secret == null && !it.outgoing) SheetRow(R.drawable.ic_flag, "Report", true) { report(it); close() }
         SheetRow(R.drawable.ic_trash, "Delete", true) { deleting = true }
     }
 }

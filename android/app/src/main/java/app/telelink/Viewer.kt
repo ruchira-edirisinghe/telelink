@@ -236,6 +236,7 @@ fun ProfileScreen(store: Store, call: (Talk) -> Unit) {
     var about by remember { mutableStateOf("") }
     var line by remember { mutableStateOf("") }
     var asking by remember { mutableStateOf<String?>(null) }
+    var reporting by remember { mutableStateOf(false) }
     var tagging by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var privately by remember { mutableStateOf<String?>(null) }
@@ -290,6 +291,7 @@ fun ProfileScreen(store: Store, call: (Talk) -> Unit) {
                 }
                 if (chat.unsaved || chat.spam) Column(Modifier.fillMaxWidth().clip(Card).background(look.card).padding(vertical = 4.dp)) { StrangerRows(store, chat, {}) { saving = true } }
                 Privately(store, chat) { privately = it }
+                if (chat.secret == null && chat.kind != ChatKind.SAVED) Column(Modifier.fillMaxWidth().clip(Card).background(look.card).padding(vertical = 4.dp)) { SheetRow(R.drawable.ic_flag, "Report", true) { reporting = true } }
             } } }
             item(span = wide) {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), Arrangement.spacedBy(5.dp)) {
@@ -327,6 +329,7 @@ fun ProfileScreen(store: Store, call: (Talk) -> Unit) {
         CallChoice(calling, chat, { calling = false }, call)
         TagSheet(store, chat.takeIf { tagging }) { tagging = false }
         Sheet(saving, { saving = false }) { SaveForm(store, chat) { saving = false } }
+        ReportSheet(store, chat.id, if (reporting) emptyList() else null) { reporting = false }
         PrivateSheets(store, chat, privately) { privately = null }
         Sheet(asking != null, { asking = null }) {
             val block = asking == "block"

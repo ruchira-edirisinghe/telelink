@@ -107,6 +107,9 @@ pub struct Server {
 impl Server {
     pub fn answer(&mut self, r: &Value) -> Value {
         let what = parse::kind(r);
+        if what == "reportChat" {
+            return crate::report::sample(r);
+        }
         // Values that differ per setting or scope are kept under both names.
         let part = [&r["setting"], &r["scope"]].iter().map(|v| parse::kind(v)).collect::<String>();
         let keep = |name: &str| format!("{name}{part}");
