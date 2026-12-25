@@ -6,6 +6,7 @@ mod engine;
 mod model;
 mod outgoing;
 mod parse;
+mod safety;
 mod settings;
 mod spam;
 pub mod supervisor;
@@ -14,6 +15,7 @@ mod tdjson;
 
 pub use engine::{Answer, Config, Engine, Found, Listener, Pixels};
 pub use model::*;
+pub use safety::safe_link;
 pub use settings::{Field, Page, Pick, Row, RowKind, Section};
 pub use tdjson::Transport;
 pub use wallpaper::{HEIGHT as WALLPAPER_HEIGHT, WIDTH as WALLPAPER_WIDTH, Wallpaper, wallpaper_pixels};

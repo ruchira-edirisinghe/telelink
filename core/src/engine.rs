@@ -1174,7 +1174,7 @@ impl Inner {
                 title: text(&ad["title"]),
                 text: parse::summary(&parse::content(&ad["content"])),
                 button: text(&ad["button_text"]),
-                url: text(&ad["sponsor"]["url"]),
+                url: crate::safe_link(text(&ad["sponsor"]["url"])).unwrap_or_default(),
             };
             lock(&me.state).ads.insert(chat_id, row);
             me.emit(Change::Messages { chat_id });
