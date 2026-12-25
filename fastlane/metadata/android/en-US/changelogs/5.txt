@@ -1,0 +1,1 @@
+TeleLink for Windows can now work with AI assistants, by rules you set. Nothing changes on Android.
