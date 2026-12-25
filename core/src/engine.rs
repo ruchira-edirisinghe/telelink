@@ -17,7 +17,8 @@ use crate::wallpaper::{self, Wallpaper};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::{Arc, Weak, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
+use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, uniffi::Record)]
@@ -1054,6 +1055,9 @@ impl Engine {
             started: Instant::now(),
             next_id: AtomicI64::new(1 << 40),
             tap: Mutex::default(),
+            soon: Mutex::default(),
+            thread: OnceLock::new(),
+            job: Mutex::default(),
         });
         if inner.transport.is_some() {
             // A new client stays silent until it gets its first request.
@@ -1074,6 +1078,17 @@ impl Inner {
     }
 
     fn emit(&self, change: Change) {
+        // Whatever the user does is answered at once. Only the engine's own thread saves up its news.
+        if self.thread.get() == Some(&std::thread::current().id()) {
+            if can_wait(&change) {
+                let mut soon = lock(&self.soon);
+                if !soon.contains(&change) {
+                    soon.push(change);
+                }
+                return;
+            }
+            self.tell_all();
+        }
         self.listener.changed(change);
     }
 
@@ -1503,8 +1518,14 @@ impl Inner {
 
     fn run(&self) {
         while !self.stop.load(Ordering::Relaxed) {
-            if let Some(update) = self.transport.as_ref().and_then(|t| t.receive(0.25)) {
-                self.handle(&update);
+            let wait = if since.is_some() { 0.015 } else { 0.25 };
+            let update = self.transport.as_ref().and_then(|t| t.receive(wait));
+            if let Some(update) = &update {
+                self.handle(update);
+            }
+            if !lock(&self.soon).is_empty() && (update.is_none() || since.get_or_insert_with(Instant::now).elapsed() >= CALM) {
+                since = None;
+                self.tell_all();
             }
             let (action, slow) = {
                 let now = self.now();
