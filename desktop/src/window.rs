@@ -31,6 +31,43 @@ pub enum Tab {
     Settings,
 }
 
+/// What the side panel and the bars show, read once per change instead of once per picture on the screen.
+#[derive(Default)]
+struct Seen {
+    chat: Option<ChatRow>,
+    folders: Vec<Folder>,
+    caught: CatchUp,
+    archived: bool,
+    /// Unread messages in the accounts that are not on the screen.
+    waiting: u32,
+    me: (i64, String, Option<String>),
+    walls: HashMap<String, Wallpaper>,
+}
+
+/// One line of the lists on the left. Only the ones in sight are drawn.
+#[derive(Clone, Copy, PartialEq)]
+enum Line {
+    Choose,
+    Back,
+    Caught,
+    Title(i32),
+    Chat(i64, usize),
+    Archive,
+    Empty,
+    New,
+    Person(i64, usize),
+}
+
+impl Line {
+    /// Where the line gets its text from does not matter for its place.
+    fn same(self, o: Self) -> bool {
+        match (self, o) {
+            (Line::Chat(a, _), Line::Chat(b, _)) | (Line::Person(a, _), Line::Person(b, _)) => a == b,
+            (a, b) => a == b,
+        }
+    }
+}
+
 /// The connections stay with their own account; everything else here belongs to the one on the screen.
 pub struct TeleLink {
     engines: BTreeMap<u8, Arc<Engine>>,
@@ -53,6 +90,16 @@ pub struct TeleLink {
     pub messages: Vec<MessageRow>,
     pub tags: Vec<Tag>,
     pub people: Vec<Person>,
+    seen: Seen,
+    lines: Vec<Line>,
+    side_list: ListState,
+    /// The list on the screen, and when it came. Its first lines slide in then, but not while scrolling.
+    side_key: usize,
+    side_since: Instant,
+    /// How wide a hard space is, to leave room for the time at the end of a text.
+    pub gap: f32,
+    pub font: &'static str,
+    pub themes: Vec<telelink_core::Theme>,
     /// What the search field over the chats found.
     pub found: Option<Findings>,
     choosing: bool,
@@ -78,6 +125,8 @@ pub struct TeleLink {
     /// A message to go to as soon as it is loaded, and the one that is lit for a moment.
     pub target: Option<i64>,
     pub lit: Option<i64>,
+    /// The same for a setting the search led to.
+    pub lit_row: Option<String>,
     /// An older part of the chat is shown, without the newest messages.
     pub apart: bool,
     pub commands: Vec<Command>,
@@ -298,6 +347,14 @@ impl TeleLink {
             messages: vec![],
             tags: vec![],
             people: vec![],
+            seen: Seen::default(),
+            lines: vec![],
+            side_list: ListState::new(0, ListAlignment::Top, px(300.)),
+            side_key: usize::MAX,
+            side_since: Instant::now(),
+            gap: 4.,
+            font: "Onest",
+            themes: vec![],
             found: None,
             choosing: false,
             search,
@@ -315,6 +372,7 @@ impl TeleLink {
             history: ListState::new(0, ListAlignment::Bottom, px(600.)),
             target: None,
             lit: None,
+            lit_row: None,
             apart: false,
             commands: vec![],
             command_at: 0,
@@ -511,12 +569,15 @@ impl TeleLink {
         }
         if n.slot != self.choices.now {
             self.elsewhere(n.slot, n.change, window, cx);
+            self.look_again();
             return cx.notify();
         }
         let Some(e) = self.engine.clone() else { return };
         match n.change {
             Change::Problem { text } => self.tell(text, cx),
             Change::Login => {
+                self.fresh();
+                self.paint(window, cx);
                 self.answer.update(cx, |a, cx| {
                     a.set_value("", window, cx);
                     if e.login() != Login::Ready {
@@ -537,6 +598,7 @@ impl TeleLink {
                 }
             }
             Change::Messages { chat_id } if self.open == Some(chat_id) => {
+                self.look_again();
                 self.load(&e, chat_id);
                 self.read(window);
                 if let Some(id) = self.target {
@@ -545,8 +607,13 @@ impl TeleLink {
             }
             Change::Chats | Change::Folders => self.fresh(),
             Change::Settings => {
-                self.lock_chosen(cx);
+                self.lock_chosen();
                 self.fresh();
+                self.paint(window, cx);
+            }
+            // Pictures of wallpapers, and the themes Telegram sends.
+            Change::Wallpapers => {
+                self.seen.walls.clear();
                 self.paint(window, cx);
             }
             Change::Opened { chat_id } => self.open_chat(chat_id, window, cx),
@@ -611,26 +678,58 @@ impl TeleLink {
         }
         self.chats = e.chats(self.filter);
         self.people = e.contacts();
-        self.people.sort_by_key(|p| p.name.to_lowercase());
+        self.people.sort_by_cached_key(|p| p.name.to_lowercase());
+        self.look_again();
+    }
+
+    /// Everything around the lists that would be slow to ask for again and again.
+    pub fn look_again(&mut self) {
+        let Some(e) = self.engine.clone() else { return self.seen = Seen::default() };
+        let me = e.my_id();
+        self.seen = Seen {
+            chat: self.open.and_then(|id| e.chat(id)),
+            folders: e.folders(),
+            caught: e.catch_up(),
+            archived: !e.chats(Filter::Archived).is_empty(),
+            waiting: self.every_account().iter().filter(|a| a.0 != self.choices.now).map(|a| a.4).sum(),
+            me: (me, Some(e.my_name()).filter(|n| !n.is_empty()).unwrap_or("You".into()), e.chat(me).and_then(|c| c.avatar)),
+            walls: std::mem::take(&mut self.seen.walls),
+        };
     }
 
     /// Looks and habits from the settings.
-    fn paint(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn paint(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dark = match self.pref("mode").as_str() {
             "light" => false,
             "dark" => true,
             _ => matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark),
         };
-        self.p = palette(&self.pref("theme"), dark, self.on("glass"));
+        // Before the chats everything stands on night pictures.
+        let ready = self.choices.welcomed && self.choices.agreed && self.engine.as_ref().is_some_and(|e| e.login() == Login::Ready);
+        let glass = self.on("glass");
+        self.p = match self.engine.as_ref().filter(|_| ready) {
+            Some(e) => Palette::of(&e.theme(dark).colors, glass),
+            None => palette("lagoon", true, true),
+        };
+        let dark = self.p.dark;
+        self.themes = self.engine.as_ref().filter(|_| ready).map(|e| e.themes(dark)).unwrap_or_default();
+        self.seen.walls.clear();
+        self.font = family(&self.pref("font"));
+        self.side_list.remeasure();
         self.motion = self.on("motion");
         self.scale = self.pref("text").parse::<f32>().unwrap_or(100.) / 100.;
         self.corners = self.pref("corners").parse().unwrap_or(20.);
+        let text = cx.text_system();
+        let id = text.resolve_font(&gpui_kit::font(self.font));
+        self.gap = text.advance(id, px(15. * self.scale), '\u{a0}').map_or(4., |s| f32::from(s.width)).max(2.);
+        // Another size or font gives every message another height.
+        self.history.remeasure();
         let enter = self.on("enter");
         self.draft.update(cx, |d, cx| d.set_submit_on_enter(enter, cx));
         Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx);
         let p = self.p;
         let theme = Theme::global_mut(cx);
-        theme.font_family = "Onest".into();
+        theme.font_family = self.font.into();
         theme.foreground = p.text.into();
         theme.muted_foreground = p.muted.into();
         theme.caret = p.accent.into();
@@ -643,6 +742,8 @@ impl TeleLink {
             Some(e) => e.pref(name.into()),
             None => match name {
                 "mode" => "system",
+                "font" => "onest",
+                "app-lock" => "0",
                 "theme" => "lagoon",
                 "text" => "100",
                 "corners" => "20",
@@ -739,7 +840,12 @@ impl TeleLink {
     // The open chat
 
     pub fn chat(&self) -> Option<ChatRow> {
-        self.engine.as_ref()?.chat(self.open?)
+        self.seen.chat.clone().filter(|c| self.open == Some(c.id))
+    }
+
+    /// Whether faces stand next to the messages.
+    pub fn in_group(&self) -> bool {
+        self.seen.chat.as_ref().is_some_and(|c| c.kind == ChatKind::Group)
     }
 
     pub fn with_chat(&self, what: impl FnOnce(&Engine, i64)) {
@@ -767,6 +873,7 @@ impl TeleLink {
             self.draft.update(cx, |d, cx| d.set_value("", window, cx));
         }
         self.target = None;
+        self.seen.chat = e.chat(id);
         self.load(&e, id);
         self.commands = e.commands(id);
         self.known = self.messages.last().map_or(0, |m| m.id);
@@ -944,7 +1051,7 @@ impl TeleLink {
             .gap(px(11.))
             .p(px(9.))
             .rounded(px(20.))
-            .bg(if on { alpha(p.accent, 0.2) } else { p.card })
+            .when(on, |d| d.bg(alpha(p.accent, 0.2)))
             .hover(|s| s.bg(alpha(p.accent, if on { 0.24 } else { 0.1 })))
     }
 
@@ -984,17 +1091,31 @@ impl TeleLink {
             .child(div().flex_1().min_w_0().child(Input::new(state).appearance(false)))
     }
 
+    /// Slot, name and picture of the account on the screen.
+    pub fn me(&self) -> (i64, String, Option<String>) {
+        self.seen.me.clone()
+    }
+
     /// A finished wallpaper, or nothing while it is being drawn.
     pub fn wall(&mut self, w: &Wallpaper, small: bool, calm: bool, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
-        let p = self.p;
-        let key = format!("{}|{:?}|{}|{:?}|{:?}|{small}|{calm}", w.id, p.base, p.dark, w.path, w.thumb);
+        self.wall_in(w, &self.p.clone(), small, calm, cx)
+    }
+
+    pub fn wall_in(&mut self, w: &Wallpaper, p: &Palette, small: bool, calm: bool, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+        let p = *p;
+        let key = format!("{}|{:?}|{}|{:?}|{:?}|{:?}|{small}|{calm}", w.id, w.colors, p.dark, p.base, w.path, w.thumb);
+        let w = w.clone();
+        self.drawn(key, cx, move || wall::paint(&w, &p, if small { (208, 272) } else { (1600, 1000) }, small, calm))
+    }
+
+    /// A picture made on another thread, once.
+    pub fn drawn(&mut self, key: String, cx: &mut Context<Self>, draw: impl FnOnce() -> image::RgbaImage + Send + 'static) -> Option<Arc<RenderImage>> {
         if let Some(have) = self.walls.get(&key) {
             return have.clone();
         }
         self.walls.insert(key.clone(), None);
-        let w = w.clone();
         cx.spawn(async move |this, cx| {
-            let made = cx.background_executor().spawn(async move { wall::paint(&w, &p, if small { (220, 140) } else { (1600, 1000) }, small, calm) }).await;
+            let made = cx.background_executor().spawn(async move { draw() }).await;
             let _ = this.update(cx, |this, cx| {
                 this.walls.insert(key, Some(wall::picture(made)));
                 cx.notify();
@@ -1005,10 +1126,17 @@ impl TeleLink {
     }
 
     pub fn behind(&mut self, place: &str, round: f32, cx: &mut Context<Self>) -> AnyElement {
-        let mut w = self.engine.as_ref().map(|e| e.wallpaper(place.into())).unwrap_or_default();
-        if w.id.is_empty() {
-            w.id = "water".into();
+        if !self.seen.walls.contains_key(place) {
+            let mut w = self.engine.as_ref().map(|e| e.wallpaper(place.into())).unwrap_or_default();
+            if w.id.is_empty() {
+                w.id = "water".into();
+            }
+            if w.id == "theme" && let Some(e) = &self.engine {
+                w = e.theme(self.p.dark).wallpaper;
+            }
+            self.seen.walls.insert(place.into(), w);
         }
+        let w = self.seen.walls[place].clone();
         let made = self.wall(&w, false, place == "home", cx);
         div()
             .absolute()
@@ -1024,15 +1152,20 @@ impl TeleLink {
     fn side(&mut self, e: &Engine, cx: &mut Context<Self>) -> AnyElement {
         let p = self.p;
         let sub = self.pages.last().cloned().filter(|_| self.tab == Tab::Settings);
+        let page = (self.tab == Tab::Settings).then(|| self.page_of(e, sub.as_deref().unwrap_or("root")));
+        let long = match self.tab {
+            Tab::Chats => self.found.is_none(),
+            tab => tab == Tab::People,
+        };
         let rows: Vec<AnyElement> = match self.tab {
-            Tab::Chats => self.chat_rows(e, cx),
+            _ if long => vec![],
             Tab::Calls => self.call_rows(e, cx),
-            Tab::People => self.people_rows(cx),
-            Tab::Settings => self.settings(e, cx),
+            Tab::Settings => self.settings(e, page.as_ref(), cx),
+            _ => self.found.as_ref().map(|f| self.results(f, &self.query(cx), cx)).unwrap_or_default(),
         };
         let catching = self.tab == Tab::Chats && self.filter == Filter::CatchUp;
-        let title: SharedString = match (&sub, self.tab) {
-            (Some(id), _) => self.page_of(e, id).title.into(),
+        let title: SharedString = match (&page, self.tab) {
+            (Some(p), _) if sub.is_some() => p.title.clone().into(),
             (_, Tab::Chats) => if catching { "New messages" } else { "Chats" }.into(),
             (_, Tab::Calls) => "Calls".into(),
             (_, Tab::People) => "People".into(),
@@ -1045,10 +1178,7 @@ impl TeleLink {
         } else {
             None
         };
-        let me = e.my_id();
-        let name = Some(e.my_name()).filter(|n| !n.is_empty()).unwrap_or("You".into());
-        let photo = e.chat(me).and_then(|c| c.avatar);
-        let waiting: u32 = self.every_account().iter().filter(|a| a.0 != self.choices.now).map(|a| a.4).sum();
+        let ((me, name, photo), waiting) = (self.seen.me.clone(), self.seen.waiting);
         let picture = self
             .tap("me", "Settings. Hold or right-click for your accounts")
             .relative()
@@ -1076,15 +1206,33 @@ impl TeleLink {
                     cx.notify();
                 }),
             )
-            .on_click(cx.listener(|this, _, _, cx| {
+            .on_click(cx.listener(|this, _, window, cx| {
                 this.pressed += 1;
                 if !std::mem::take(&mut this.held) {
                     this.tab = Tab::Settings;
+                    this.search.update(cx, |s, cx| {
+                        s.set_value("", window, cx);
+                        s.set_placeholder("Search settings", window, cx);
+                    });
+                    this.found = None;
                     this.pages.clear();
                     cx.notify();
                 }
             }));
         let key = (self.tab as usize) * 1000 + self.pages.len() * 100 + self.filter_number();
+        if long {
+            self.line_up(key, cx);
+        }
+        let list = if long {
+            // Faces and names are drawn only for the lines in sight, however many chats there are.
+            list(self.side_list.clone(), cx.processor(|this, i, _, cx| this.side_line(i, cx))).size_full().into_any_element()
+        } else {
+            div().id(("side", key)).size_full().overflow_y_scroll().px(px(12.)).pb(px(10.)).child(
+                div().flex().flex_col().gap(px(6.)).children(
+                    rows.into_iter().enumerate().map(|(i, r)| arrive(self.motion, ("in", key * 1000 + i), i as f32 * 0.02, div().relative().child(r))),
+                ),
+            ).into_any_element()
+        };
         glass(&p)
             .w(px(362.))
             .flex_none()
@@ -1124,18 +1272,12 @@ impl TeleLink {
                     )
                     .child(picture),
             )
-            .when(matches!(self.tab, Tab::Chats | Tab::People), |d| d.child(self.field(&self.search, Some("magnifying-glass")).mx(px(12.)).mb(px(8.))))
+            .when(self.tab != Tab::Calls && sub.is_none(), |d| d.child(self.field(&self.search, Some("magnifying-glass")).mx(px(12.)).mb(px(8.))))
             .when(self.tab == Tab::Calls, |d| d.child(self.call_buttons(cx)))
-            .when(self.tab == Tab::Chats && !catching && self.found.is_none(), |d| d.child(self.filters(e, cx)))
+            .when(self.tab == Tab::Chats && !catching && self.found.is_none(), |d| d.child(self.filters(cx)))
             .child(
                 // The scrolling box needs its own fixed-size parent, or the list pushes the tabs out.
-                div().flex_1().min_h_0().child(
-                    div().id(("side", key)).size_full().overflow_y_scroll().px(px(12.)).pb(px(10.)).child(
-                        div().flex().flex_col().gap(px(6.)).children(
-                            rows.into_iter().enumerate().map(|(i, r)| arrive(self.motion, ("in", key * 1000 + i), i as f32 * 0.025, div().relative().child(r))),
-                        ),
-                    ),
-                ),
+                div().flex_1().min_h_0().child(list),
             )
             .child(self.tab_bar(cx))
             .into_any_element()
@@ -1162,12 +1304,12 @@ impl TeleLink {
         self.fresh();
     }
 
-    fn filters(&self, e: &Engine, cx: &mut Context<Self>) -> impl IntoElement {
+    fn filters(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.p;
         let mut all: Vec<(Filter, SharedString, Option<Rgba>)> = vec![(Filter::All, "All".into(), None), (Filter::Unread, "Unread".into(), None)];
         all.extend(self.tags.iter().map(|t| (Filter::Tag { id: t.id }, t.name.clone().into(), Some(tag_ink(&p, t.color)))));
         all.extend([(Filter::Groups, "Groups".into(), None), (Filter::Channels, "Channels".into(), None)]);
-        all.extend(e.folders().into_iter().map(|f| (Filter::Folder { id: f.id }, f.name.into(), None)));
+        all.extend(self.seen.folders.iter().map(|f| (Filter::Folder { id: f.id }, f.name.clone().into(), None)));
         div()
             .mx(px(12.))
             .mb(px(10.))
@@ -1196,12 +1338,6 @@ impl TeleLink {
                         }))
                 })),
             )
-            .child(self.soft("edit-tags", "tag", "Your tags").on_click(cx.listener(|this, _, _, cx| {
-                this.tab = Tab::Settings;
-                this.pages.clear();
-                this.go("tags".into());
-                cx.notify();
-            })))
     }
 
     fn tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1239,6 +1375,8 @@ impl TeleLink {
                     .child(name)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.tab = tab;
+                        let hint = match tab { Tab::People => "Search people", Tab::Settings => "Search settings", _ => "Search" };
+                        this.search.update(cx, |s, cx| s.set_placeholder(hint, window, cx));
                         this.pages.clear();
                         this.choosing = false;
                         this.search.update(cx, |s, cx| s.set_value("", window, cx));
@@ -1287,118 +1425,151 @@ impl TeleLink {
             .child(n.to_string())
     }
 
-    fn chat_rows(&self, e: &Engine, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = self.p;
-        if let Some(f) = &self.found {
-            return self.results(f, &self.query(cx), cx);
+    /// What stands on the left right now, from top to bottom.
+    fn lines(&self, cx: &App) -> Vec<Line> {
+        let mut out = Vec::new();
+        if self.tab == Tab::People {
+            let query = self.query(cx);
+            if query.is_empty() {
+                out.push(Line::New);
+            }
+            let before = out.len();
+            out.extend(self.people.iter().enumerate().filter(|(_, c)| query.is_empty() || c.name.to_lowercase().contains(&query)).map(|(i, c)| Line::Person(c.user_id, i)));
+            if out.len() == before {
+                out.push(Line::Empty);
+            }
+            return out;
         }
-        let found: Vec<&ChatRow> = self.chats.iter().collect();
         let plain = self.filter == Filter::All;
-        let mut rows = Vec::new();
-        if self.filter == Filter::CatchUp {
-            rows.push(
-                self.row("choose-caught", "Choose which chats belong here", false)
-                    .p(px(13.))
-                    .child(icon("gear-six", p.accent, 19.))
-                    .child(div().text_color(p.accent).font_weight(FontWeight::SEMIBOLD).child("Choose which chats belong here"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.tab = Tab::Settings;
-                        this.go("catch-up".into());
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            );
+        match self.filter {
+            Filter::CatchUp => out.push(Line::Choose),
+            Filter::Archived => out.push(Line::Back),
+            _ => {}
         }
-        if self.filter == Filter::Archived {
-            rows.push(
-                self.row("unarchive", "Back to your chats", false)
-                    .child(icon("caret-left", p.accent, 17.))
-                    .child(div().text_color(p.accent).font_weight(FontWeight::SEMIBOLD).child("Back to your chats"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_filter(Filter::All);
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            );
+        if plain && self.seen.caught.messages > 0 && self.seen.caught.first_chat.is_some() && self.on("catch-up") {
+            out.push(Line::Caught);
         }
-        if plain {
-            let mut close: Vec<_> = self.chats.iter().filter(|c| c.kind == ChatKind::Person && c.secret.is_none() && !c.unsaved).collect();
-            close.sort_by_key(|c| !c.pinned);
-            if !close.is_empty() {
-                rows.push(
-                    div()
-                        .id("close")
-                        .overflow_x_scroll()
-                        .flex()
-                        .gap(px(6.))
-                        .py(px(4.))
-                        .children(close.into_iter().take(8).map(|c| {
-                            let id = c.id;
-                            self.tap(("close", id as u64), format!("Open {}", c.title))
-                                .flex_none()
-                                .w(px(64.))
-                                .p(px(4.))
-                                .rounded(px(18.))
-                                .hover(|s| s.bg(p.card))
-                                .flex()
-                                .flex_col()
-                                .items_center()
-                                .gap(px(4.))
-                                .child(face(&p, id, &c.title, c.avatar.as_deref(), 50., c.online))
-                                .child(div().w_full().truncate().text_center().text_size(self.t(13.)).font_weight(FontWeight::MEDIUM).child(first_name(&c.title)))
-                                .on_click(cx.listener(move |this, _, window, cx| this.open_chat(id, window, cx)))
-                        }))
-                        .into_any_element(),
-                );
-            }
-            let caught = e.catch_up();
-            if let (true, Some(first)) = (caught.messages > 0 && self.on("catch-up"), caught.first_chat) {
-                rows.push(self.catch_up(&caught, first, cx));
-            }
-        }
+        let every = self.chats.iter().enumerate().map(|(i, c)| Line::Chat(c.id, i));
         if plain && !self.tags.is_empty() && self.on("group-tags") {
-            for (tag, chats) in by_tag(&found, &self.tags) {
-                rows.push(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .px(px(6.))
-                        .pt(px(10.))
-                        .text_size(self.t(13.))
-                        .text_color(p.muted)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .children(tag.map(|t| div().size(px(10.)).rounded_full().bg(tag_ink(&p, t.color))))
-                        .child(tag.map_or("Everything else".into(), |t| t.name.clone()))
-                        .into_any_element(),
-                );
-                rows.extend(chats.into_iter().map(|c| self.chat_row(c, true, cx)));
+            for (tag, chats) in by_tag(&self.chats, &self.tags) {
+                out.push(Line::Title(tag));
+                out.extend(chats.into_iter().map(|i| Line::Chat(self.chats[i].id, i)));
             }
         } else {
-            rows.extend(found.iter().map(|c| self.chat_row(c, true, cx)));
+            out.extend(every);
         }
-        if plain && !e.chats(Filter::Archived).is_empty() {
-            rows.push(
-                self.row("archived", "Archived chats", false)
-                    .p(px(13.))
-                    .child(icon("archive", p.muted, 20.))
-                    .child("Archived chats")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_filter(Filter::Archived);
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            );
+        if plain && self.seen.archived {
+            out.push(Line::Archive);
         }
-        if found.is_empty() {
-            rows.push(match self.filter {
+        if self.chats.is_empty() {
+            out.push(Line::Empty);
+        }
+        out
+    }
+
+    /// Tells the list what changed, so it stays where the user scrolled to.
+    fn line_up(&mut self, key: usize, cx: &App) {
+        let new = self.lines(cx);
+        if self.side_key != key {
+            (self.side_key, self.side_since) = (key, Instant::now());
+            self.side_list.reset(new.len());
+        } else if self.side_list.item_count() != self.lines.len() {
+            self.side_list.reset(new.len());
+        } else {
+            let old = &self.lines;
+            let first = old.iter().zip(&new).take_while(|(a, b)| a.same(**b)).count();
+            let last = old[first..].iter().rev().zip(new[first..].iter().rev()).take_while(|(a, b)| a.same(**b)).count();
+            if first < old.len() || first < new.len() {
+                self.side_list.splice(first..old.len() - last, new.len() - first - last);
+            }
+        }
+        self.lines = new;
+    }
+
+    fn side_line(&mut self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(line) = self.lines.get(i).copied() else { return div().into_any_element() };
+        let made = match line {
+            Line::Chat(_, at) => self.chats.get(at).map(|c| self.chat_row(c, true, cx)),
+            Line::Person(_, at) => self.people.get(at).map(|c| self.person_row(c.user_id, &c.name, c.avatar.as_deref(), c.online, cx)),
+            other => Some(self.other_line(other, cx)),
+        };
+        let row = div().relative().px(px(10.)).pb(px(2.)).children(made);
+        // Only what is there at the beginning slides in. Lines that scroll into sight are simply there.
+        let new = i < 12 && self.side_since.elapsed() < Duration::from_millis(500);
+        arrive(self.motion && new, ("in", self.side_key * 1000 + i), i as f32 * 0.02, row)
+    }
+
+    fn other_line(&self, line: Line, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        match line {
+            Line::Choose => self
+                .row("choose-caught", "Choose which chats belong here", false)
+                .p(px(13.))
+                .child(icon("gear-six", p.accent, 19.))
+                .child(div().text_color(p.accent).font_weight(FontWeight::SEMIBOLD).child("Choose which chats belong here"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.tab = Tab::Settings;
+                    this.go("catch-up".into());
+                    cx.notify();
+                }))
+                .into_any_element(),
+            Line::Back => self
+                .row("unarchive", "Back to your chats", false)
+                .child(icon("caret-left", p.accent, 17.))
+                .child(div().text_color(p.accent).font_weight(FontWeight::SEMIBOLD).child("Back to your chats"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.show_filter(Filter::All);
+                    cx.notify();
+                }))
+                .into_any_element(),
+            Line::Caught => match self.seen.caught.first_chat {
+                Some(first) => self.catch_up(&self.seen.caught, first, cx),
+                None => div().into_any_element(),
+            },
+            Line::Title(id) => {
+                let tag = self.tags.iter().find(|t| t.id == id);
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(6.))
+                    .pt(px(10.))
+                    .text_size(self.t(13.))
+                    .text_color(p.muted)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .children(tag.map(|t| div().size(px(10.)).rounded_full().bg(tag_ink(&p, t.color))))
+                    .child(tag.map_or("Everything else".into(), |t| t.name.clone()))
+                    .into_any_element()
+            }
+            Line::Archive => self
+                .row("archived", "Archived chats", false)
+                .p(px(13.))
+                .child(icon("archive", p.muted, 20.))
+                .child("Archived chats")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.show_filter(Filter::Archived);
+                    cx.notify();
+                }))
+                .into_any_element(),
+            Line::New => div()
+                .rounded(px(20.))
+                .bg(self.p.card)
+                .p(px(4.))
+                .children(
+                    [("user", "New contact", Sheet::NewContact), ("lock", "New secret chat", Sheet::NewSecret), ("users-three", "New group", Sheet::NewGroup), ("screencast", "New channel", Sheet::NewChannel)]
+                        .map(|(picture, text, sheet)| {
+                            self.line(text, picture, text, false).on_click(cx.listener(move |this, _, window, cx| this.open_sheet(sheet.clone(), window, cx)))
+                        }),
+                )
+                .into_any_element(),
+            _ if self.tab == Tab::People => self.nothing("art_empty", "Nobody found", "Your Telegram contacts are listed here."),
+            _ => match self.filter {
                 Filter::CatchUp => self.nothing("art_fast", "All caught up", "New messages from the chats you chose show up here."),
                 Filter::Tag { .. } => self.nothing("art_empty", "Nothing with this tag", "Right-click a chat and choose Add tags."),
                 Filter::Unread => self.nothing("art_fast", "All read", "Chats with new messages show up here."),
                 _ => self.nothing("art_empty", "No chats here yet", "They appear as soon as they arrive."),
-            });
+            },
         }
-        rows
     }
 
     fn catch_up(&self, c: &CatchUp, first: i64, cx: &mut Context<Self>) -> AnyElement {
@@ -1415,8 +1586,8 @@ impl TeleLink {
             .p(px(12.))
             .pl(px(16.))
             .rounded(px(20.))
-            .bg(p.mine)
-            .text_color(white())
+            .bg(p.own())
+            .text_color(p.on_mine)
             .child(
                 div()
                     .flex_1()
@@ -1430,9 +1601,9 @@ impl TeleLink {
                     .px(px(14.))
                     .py(px(8.))
                     .rounded_full()
-                    .bg(white())
-                    .hover(|s| s.bg(p.mine_muted))
-                    .text_color(rgb(0x123A38))
+                    .bg(p.on_mine)
+                    .hover(|s| s.opacity(0.85))
+                    .text_color(p.mine)
                     .text_size(px(14.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Catch up")
@@ -1451,24 +1622,17 @@ impl TeleLink {
     pub fn chat_row(&self, c: &ChatRow, mine: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.p;
         let id = c.id;
-        let words = match c.activity.as_deref() {
-            Some("typing") => div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .text_color(p.accent)
-                .child("typing")
-                .child(dots(self.motion, ("typing", id as u64), p.accent))
-                .into_any_element(),
-            other => div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_color(if other.is_some() { p.accent } else if c.unread > 0 { p.text } else { p.muted })
-                .child(SharedString::from(other.unwrap_or(&c.preview).replace('\n', " ")))
-                .into_any_element(),
-        };
+        let now = c.activity.as_deref();
+        let words = div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_color(if now.is_some() { p.accent } else if c.unread > 0 { p.text } else { p.muted })
+            .child(match now {
+                // It stands still here: dots that jump in every line would redraw the window all the time.
+                Some("typing") => "typing\u{2026}".into(),
+                _ => SharedString::from(now.unwrap_or(&c.preview).replace('\n', " ")),
+            });
         self.row(("chat", id as u64), c.title.clone(), self.open == Some(id))
             .child(face(&p, id, &c.title, c.avatar.as_deref(), 46., c.online))
             .child(
@@ -1621,32 +1785,6 @@ impl TeleLink {
         }
         rows
     }
-
-    fn people_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let query = self.query(cx);
-        let mut rows = Vec::new();
-        if query.is_empty() {
-            rows.push(
-                div()
-                    .rounded(px(20.))
-                    .bg(self.p.card)
-                    .p(px(4.))
-                    .children(
-                        [("user", "New contact", Sheet::NewContact), ("lock", "New secret chat", Sheet::NewSecret), ("users-three", "New group", Sheet::NewGroup), ("screencast", "New channel", Sheet::NewChannel)]
-                            .map(|(picture, text, sheet)| {
-                                self.line(text, picture, text, false).on_click(cx.listener(move |this, _, window, cx| this.open_sheet(sheet.clone(), window, cx)))
-                            }),
-                    )
-                    .into_any_element(),
-            );
-        }
-        let before = rows.len();
-        rows.extend(self.people.iter().filter(|c| c.name.to_lowercase().contains(&query)).map(|c| self.person_row(c.user_id, &c.name, c.avatar.as_deref(), c.online, cx)));
-        if rows.len() == before {
-            rows.push(self.nothing("art_empty", "Nobody found", "Your Telegram contacts are listed here."));
-        }
-        rows
-    }
 }
 
 impl Render for TeleLink {
@@ -1663,15 +1801,16 @@ impl Render for TeleLink {
         if ready.is_some() && self.open.is_some() && self.sheet.is_none() && window.focused(cx).is_none() {
             self.draft.update(cx, |d, cx| d.focus(window, cx));
         }
-        let behind = self.behind("home", 0., cx);
+        let behind = if ready.is_some() || locked { self.behind("home", 0., cx) } else { self.scene() };
         let body = match &ready {
             _ if locked => self.lock_screen(cx),
+            Some(e) if e.setup().running => self.setting_up(e.setup(), cx),
             Some(e) => {
                 let side = self.side(e, cx);
                 let chat = self.conversation(e, window, cx);
                 div().flex_1().min_h_0().flex().gap(px(12.)).px(px(12.)).pb(px(12.)).child(side).child(chat).into_any_element()
             }
-            None if !self.choices.welcomed || !self.choices.agreed => self.welcome(window, cx),
+            None if !self.choices.welcomed || !self.choices.agreed => self.welcome(cx),
             None if self.needs_guide() => self.api_guide(cx),
             None => self.login(cx),
         };
@@ -1679,7 +1818,7 @@ impl Render for TeleLink {
         div()
             .size_full()
             .relative()
-            .font_family("Onest")
+            .font_family(self.font)
             .text_size(self.t(15.))
             .text_color(p.text)
             .child(behind)
@@ -1692,12 +1831,13 @@ impl Render for TeleLink {
     }
 }
 
-/// Chats under the first of their tags, in the order of the tags, and the untagged ones last.
-fn by_tag<'a>(chats: &[&'a ChatRow], tags: &'a [Tag]) -> Vec<(Option<&'a Tag>, Vec<&'a ChatRow>)> {
+/// The places of the chats under the first of their tags, in the order of the tags, and the untagged ones (0) last.
+fn by_tag(chats: &[ChatRow], tags: &[Tag]) -> Vec<(i32, Vec<usize>)> {
+    let first = |c: &ChatRow| c.tags.first().map_or(0, |t| t.id);
     tags.iter()
-        .map(Some)
-        .chain([None])
-        .map(|t| (t, chats.iter().copied().filter(|c| c.tags.first().map(|f| f.id) == t.map(|t| t.id)).collect::<Vec<_>>()))
+        .map(|t| t.id)
+        .chain([0])
+        .map(|t| (t, (0..chats.len()).filter(|i| first(&chats[*i]) == t).collect::<Vec<_>>()))
         .filter(|(_, c)| !c.is_empty())
         .collect()
 }
