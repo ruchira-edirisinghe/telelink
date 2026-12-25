@@ -13,7 +13,7 @@ printf 'demo=yes\nwelcomed=yes\nagreed=yes\naccounts=0\nnow=0\n' > "$home/choice
 # The toolkit cannot draw into a file on Linux, so the picture is taken from the window. The screen itself stays
 # black, because the window has another colour depth and nothing puts the two together.
 (
-    sleep 12; xwininfo -root -tree > look/windows.txt; import -window TeleLink look/chats.png
+    sleep 12; xwininfo -root -tree > look/windows.txt || true; import -window TeleLink look/chats.png
     echo 'click label:Settings'; sleep 4; import -window TeleLink look/settings.png
     echo quit
 ) | GPUI_KIT_DRIVER=stdin GPUI_KIT_DRIVER_SIZE=1200x800 ./target/debug/telelink | tee look/said.txt
