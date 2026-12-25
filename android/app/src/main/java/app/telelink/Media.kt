@@ -73,6 +73,19 @@ fun Picture(path: String?, label: String?, modifier: Modifier = Modifier, edge: 
     picture?.let { Image(it, label, modifier, contentScale = fit) }
 }
 
+/** A small file can unpack into gigabytes. Real stickers stay far below this limit. */
+private fun unpack(file: File, most: Int = 8 shl 20): String = GZIPInputStream(file.inputStream()).use { from ->
+    val out = java.io.ByteArrayOutputStream()
+    val part = ByteArray(16 shl 10)
+    while (true) {
+        val n = from.read(part)
+        if (n < 0) break
+        out.write(part, 0, n)
+        check(out.size() <= most) { "too large" }
+    }
+    out.toString("UTF-8")
+}
+
 /** A sticker in any of Telegram's three formats. */
 @Composable
 fun StickerView(path: String?, thumb: String?, format: String, label: String, modifier: Modifier = Modifier, edge: Int = 512) {
@@ -82,7 +95,7 @@ fun StickerView(path: String?, thumb: String?, format: String, label: String, mo
         format == "tgs" -> {
             var json by remember(path) { mutableStateOf<String?>(null) }
             LaunchedEffect(path) {
-                json = withContext(Dispatchers.IO) { runCatching { GZIPInputStream(File(path).inputStream()).bufferedReader().use { it.readText() } }.getOrNull() }
+                json = withContext(Dispatchers.IO) { runCatching { unpack(File(path)) }.getOrNull() }
             }
             json?.let { text ->
                 val made by rememberLottieComposition(LottieCompositionSpec.JsonString(text))
@@ -236,6 +249,12 @@ class Recorder(private val context: Context) {
 }
 
 fun outbox(context: Context) = File(context.cacheDir, "outbox").apply { mkdirs() }
+
+/** What was sent long ago does not have to lie around. A week is enough for anything still on its way. */
+fun sweepOutbox(context: Context) {
+    val old = System.currentTimeMillis() - 7 * 86_400_000L
+    outbox(context).listFiles()?.filter { it.lastModified() < old }?.forEach { it.deleteRecursively() }
+}
 
 /** TDLib sends files, not shared links, so what was picked is copied into the app first. */
 fun fetch(context: Context, uri: Uri): File? = runCatching {

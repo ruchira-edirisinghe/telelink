@@ -75,7 +75,9 @@ fun Behind(store: Store, place: String) {
 }
 
 private fun pattern(path: String): Bitmap? = runCatching {
-    val svg = File(path).inputStream().use { SVG.getFromInputStream(it) }
+    // A picture has no business defining its own words, which can grow without end.
+    SVG.setInternalEntitiesEnabled(false)
+    val svg = File(path).also { check(it.length() <= 8 shl 20) }.inputStream().use { SVG.getFromInputStream(it) }
     val box = svg.documentViewBox
     val w = if (svg.documentWidth > 0) svg.documentWidth else box?.width() ?: 1440f
     val h = if (svg.documentHeight > 0) svg.documentHeight else box?.height() ?: 2960f

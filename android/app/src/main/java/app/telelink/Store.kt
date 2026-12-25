@@ -464,6 +464,7 @@ class Store(private val app: Application) {
             },
         )
         if (demo || hasKeys) start(demo)
+        kotlin.concurrent.thread { sweepOutbox(app) }
     }
 }
 
