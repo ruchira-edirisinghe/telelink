@@ -1,5 +1,17 @@
 package app.telelink
 
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.width
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -24,7 +36,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -69,7 +80,7 @@ private val links = Regex("""(https?://|www\.)[^\s<>"]+[^\s<>".,;:!?)\]]|t\.me/[
 private val linksAndCommands = Regex("""${links.pattern}|(?<![\w/<.:])/[a-z][a-z0-9_]{0,31}(@\w{3,32})?(?![\w/])""", RegexOption.IGNORE_CASE)
 
 @Composable
-fun RichText(text: String, ink: Color, size: Int = 16, modifier: Modifier = Modifier, command: ((String) -> Unit)? = null) {
+fun RichText(text: String, ink: Color, size: Int = 16, modifier: Modifier = Modifier, laid: (androidx.compose.ui.text.TextLayoutResult) -> Unit = {}, command: ((String) -> Unit)? = null) {
     val big = size * LocalTextScale.current
     val shown = remember(text, command != null) {
         buildAnnotatedString {
@@ -87,7 +98,7 @@ fun RichText(text: String, ink: Color, size: Int = 16, modifier: Modifier = Modi
             append(text.substring(from))
         }
     }
-    BasicText(shown, modifier, TextStyle(color = ink, fontSize = big.sp, lineHeight = (big * 1.32f).sp, fontFamily = Onest))
+    BasicText(shown, modifier, TextStyle(color = ink, fontSize = big.sp, lineHeight = (big * 1.32f).sp, fontFamily = type), onTextLayout = laid)
 }
 
 /** Hands a downloaded file to whichever app can show it. */
@@ -119,107 +130,242 @@ fun Leaving(store: Store) {
     }
 }
 
-@Composable
-fun Bubble(m: MessageRow, follows: Boolean, named: Boolean, store: Store, jump: (Long) -> Unit, menu: () -> Unit) {
-    if (m.body == Body.NOTICE) return Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), Alignment.Center) {
-        Txt(if (m.sender.isBlank()) m.text else "${m.sender}: ${m.text}", size = 13, color = look.muted)
+/** Whether two messages belong together: same person, same day, nothing in between. */
+fun joined(older: MessageRow?, m: MessageRow?): Boolean =
+    older != null && m != null && older.outgoing == m.outgoing && older.senderId == m.senderId && older.sender == m.sender &&
+        older.body != Body.NOTICE && m.body != Body.NOTICE && day(older.time) == day(m.time)
+
+private val TAIL = 7.dp
+
+/**
+ * The bubble itself: round corners, tighter ones where bubbles of one person meet, and a tail under the last of them.
+ * Drawn as one shape instead of cut out, which old phones do much faster.
+ */
+private fun Modifier.bubble(fill: Brush, right: Boolean, corner: Dp, follows: Boolean, tail: Boolean) = drawWithCache {
+    val (w, h) = size.width to size.height
+    val c = corner.toPx().coerceAtMost(minOf(w, h) / 2)
+    val tight = minOf(6.dp.toPx(), c)
+    val near = if (follows) tight else c
+    val t = TAIL.toPx()
+    val shape = Path().apply {
+        moveTo(c, 0f)
+        lineTo(w - near, 0f)
+        quadraticTo(w, 0f, w, near)
+        if (tail) {
+            lineTo(w, h - minOf(16.dp.toPx(), h / 2))
+            cubicTo(w, h - 6.dp.toPx(), w + t * .35f, h - 2.dp.toPx(), w + t, h - .5.dp.toPx())
+            cubicTo(w + t * .2f, h + .5.dp.toPx(), w - t * .7f, h - .5.dp.toPx(), w - t * 1.3f, h - 2.5.dp.toPx())
+            quadraticTo(w - t * 2, h, w - t * 3, h)
+        } else {
+            lineTo(w, h - tight)
+            quadraticTo(w, h, w - tight, h)
+        }
+        lineTo(c, h)
+        quadraticTo(0f, h, 0f, h - c)
+        lineTo(0f, c)
+        quadraticTo(0f, 0f, c, 0f)
+        close()
     }
+    onDrawBehind {
+        scale(if (right) 1f else -1f, 1f) {
+            translate(top = 1.dp.toPx()) { drawPath(shape, Color.Black.copy(alpha = .13f)) }
+            drawPath(shape, fill)
+        }
+    }
+}
+
+/** Puts the time behind the last word if there is room, and under the text if not. */
+@Composable
+private fun WithTime(modifier: Modifier, text: @Composable ((androidx.compose.ui.text.TextLayoutResult) -> Unit) -> Unit, time: @Composable () -> Unit) {
+    val laid = remember { arrayOfNulls<androidx.compose.ui.text.TextLayoutResult>(1) }
+    androidx.compose.ui.layout.Layout({ text { laid[0] = it }; time() }, modifier) { (words, stamp), limits ->
+        val free = limits.copy(minWidth = 0, minHeight = 0)
+        val s = stamp.measure(free)
+        val w = words.measure(free)
+        val end = laid[0]?.let { kotlin.math.ceil(it.getLineRight(it.lineCount - 1)).toInt().coerceAtMost(w.width) } ?: w.width
+        val beside = end + 9.dp.roundToPx() + s.width
+        val fits = beside <= limits.maxWidth
+        val wide = (if (fits) maxOf(w.width, beside) else limits.maxWidth).coerceAtLeast(limits.minWidth)
+        val tall = if (fits) maxOf(w.height, s.height) + 1.dp.roundToPx() else w.height + s.height
+        layout(wide, tall) { w.place(0, 0); s.place(wide - s.width, tall - s.height) }
+    }
+}
+
+@Composable
+private fun Stamp(m: MessageRow, faint: Color, read: Color, failed: Color, modifier: Modifier = Modifier) = Row(modifier, Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+    if (m.edited) Txt("edited", size = 12, color = faint)
+    Txt(clock(m.time), size = 12, color = faint)
+    when (m.delivery) {
+        Delivery.SENDING -> Icon(R.drawable.ic_clock_bold, "Sending", faint, 14.dp)
+        Delivery.SENT -> Icon(R.drawable.ic_check_bold, "Sent", faint, 14.dp)
+        Delivery.READ -> Icon(R.drawable.ic_checks_bold, "Read", read, 15.dp)
+        Delivery.FAILED -> Icon(R.drawable.ic_warning_circle_bold, "Not sent", failed, 15.dp)
+        Delivery.RECEIVED -> {}
+    }
+}
+
+/**
+ * One message. `follows` says the one above is by the same person, `ends` that the one below is not. In a group the last
+ * one carries the picture of who wrote it. `still` is for looking only.
+ */
+@Composable
+fun Bubble(
+    m: MessageRow, follows: Boolean, ends: Boolean, group: Boolean, store: Store, still: Boolean = false,
+    jump: (Long) -> Unit = {}, reply: (MessageRow) -> Unit = {}, share: (MessageRow) -> Unit = {}, menu: () -> Unit = {},
+) {
+    if (m.body == Body.NOTICE) return Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), Alignment.Center) {
+        Txt(if (m.sender.isBlank()) m.text else "${m.sender}: ${m.text}", Modifier.clip(CircleShape).background(look.solid.copy(alpha = .8f)).padding(12.dp, 5.dp), size = 13, color = look.muted, align = androidx.compose.ui.text.style.TextAlign.Center)
+    }
+    val plain = store.pref("bubbles") == "0"
+    val haptic = LocalHapticFeedback.current
+    val pull = remember { androidx.compose.animation.core.Animatable(0f) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val most = with(androidx.compose.ui.platform.LocalDensity.current) { 72.dp.toPx() }
+    val swipe = if (still) Modifier else Modifier.draggable(
+        androidx.compose.foundation.gestures.rememberDraggableState { d ->
+            val was = pull.value
+            // It gets heavier the further it goes.
+            val now = (was + d * (1f - (-was / most) * .6f)).coerceIn(-most, 0f)
+            if (was > -most * .7f && now <= -most * .7f) haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+            scope.launch { pull.snapTo(now) }
+        },
+        Orientation.Horizontal,
+        onDragStopped = { if (pull.value <= -most * .7f) reply(m); pull.animateTo(0f, androidx.compose.animation.core.spring(.7f, 500f)) },
+    )
+    Box(Modifier.fillMaxWidth().then(swipe)) {
+        if (pull.value < 0f) Box(
+            Modifier.align(Alignment.CenterEnd).graphicsLayer { val s = (-pull.value / (most * .7f)).coerceIn(0f, 1f); scaleX = s; scaleY = s; alpha = s }
+                .size(34.dp).clip(CircleShape).background(look.solid), Alignment.Center,
+        ) { Icon(R.drawable.ic_arrow_bend_up_left, null, look.accent, 18.dp) }
+        Row(
+            Modifier.fillMaxWidth().graphicsLayer { translationX = pull.value }.padding(top = if (follows) 3.dp else 9.dp)
+                .then(if (plain) Modifier.clip(RoundedCornerShape(16.dp)).background(look.solid.copy(alpha = .9f)).padding(10.dp, 7.dp) else Modifier),
+            verticalAlignment = if (plain) Alignment.Top else Alignment.Bottom,
+        ) {
+            if (plain) Box(Modifier.width(48.dp)) {
+                if (!follows) { if (m.outgoing) Face(store.myId(), store.myName().ifBlank { "You" }, store.myPhoto(), 38.dp) else Face(m.senderId, m.sender.ifBlank { store.open?.title.orEmpty() }, m.face ?: store.open?.avatar.takeIf { !group }, 38.dp) }
+            } else if (group && !m.outgoing) Box(Modifier.width(38.dp)) {
+                if (ends) Box(Modifier.clip(CircleShape).clickable(!still && m.senderId > 0, "Open ${m.sender}") { store.openPerson(m.senderId) }) { Face(m.senderId, m.sender, m.face, 34.dp) }
+            }
+            Message(m, follows, ends, group, plain, store, still, Modifier.weight(1f), jump, menu)
+            if (!still && !plain && !m.outgoing && store.open?.kind == uniffi.telelink_core.ChatKind.CHANNEL && store.open?.protected != true && store.pref("share") == "1")
+                Round(R.drawable.ic_arrow_bend_up_right, "Forward this post", Modifier.padding(start = 4.dp, bottom = 26.dp), 38.dp, fill = look.solid) { share(m) }
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun Message(
+    m: MessageRow, follows: Boolean, ends: Boolean, group: Boolean, plain: Boolean, store: Store, still: Boolean, modifier: Modifier, jump: (Long) -> Unit, menu: () -> Unit,
+) {
     // Only a reaction given while the message is on the screen flies.
     val given = remember { m.reactions.filter { it.mine }.map { it.emoji } }
     val haptic = LocalHapticFeedback.current
-    val ink = if (m.outgoing) look.onMine else look.text
-    val quiet = if (m.outgoing) look.mineMuted else look.muted
+    val own = m.outgoing && !plain
+    val ink = if (own) look.onMine else look.text
+    val quiet = if (own) look.mineMuted else look.muted
     val corner = store.pref("corners").toIntOrNull() ?: 20
-    val tight = minOf(8, corner)
-    // The corner beside the sender tightens when bubbles follow each other.
-    val near = (if (follows) tight else corner).dp
-    val shape = if (m.outgoing) RoundedCornerShape(corner.dp, near, tight.dp, corner.dp) else RoundedCornerShape(near, corner.dp, corner.dp, tight.dp)
     val bare = m.body == Body.STICKER || m.body == Body.VIDEO_NOTE
     val picture = m.body == Body.PHOTO || m.body == Body.VIDEO || m.body == Body.GIF
     val heart = store.page("stickers")?.sections?.firstOrNull()?.rows?.firstOrNull()?.kind?.let { (it as? uniffi.telelink_core.RowKind.Choice)?.selected }.orEmpty().ifEmpty { "❤" }
-    Column(Modifier.fillMaxWidth().padding(top = if (follows) 3.dp else 10.dp), horizontalAlignment = if (m.outgoing) Alignment.End else Alignment.Start) {
+    // One to three emoji stand on their own, larger.
+    val big = store.pref("big-emoji") == "1" && m.body == Body.TEXT && m.text.isNotEmpty() && m.text.length <= 12 && m.text.codePoints().allMatch { it > 0x2190 && !Character.isLetter(it) || it == 0x200D || it == 0xFE0F }
+    val shown = if (plain && m.outgoing) m.copy(outgoing = false) else m
+    val read = if (own) look.read else look.accent
+    val failed = look.danger.takeIf { !own } ?: look.unread
+    Column(modifier, horizontalAlignment = if (own) Alignment.End else Alignment.Start) {
+        if (plain && !follows) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
+            Txt(if (m.outgoing) "You" else m.sender.ifBlank { store.open?.title.orEmpty() }, Modifier.weight(1f, false), 15, FontWeight.SemiBold, if (m.outgoing) look.accent else tagInk(Math.floorMod(m.senderId, 8)), 1)
+            Post(m.role)
+        }
+        val fill = if (bare || plain) null else if (own) Brush.verticalGradient(listOf(look.mine, look.mineTo)) else SolidColor(look.theirs)
         Column(
-            Modifier.widthIn(max = 310.dp).width(IntrinsicSize.Max).clip(shape).background(if (bare) Color.Transparent else if (m.outgoing) look.mine else look.theirs)
-                .combinedClickable(
-                    onLongClickLabel = "Message options", onDoubleClick = { store.react(m, heart) },
-                    onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); menu() },
-                ) { tapped(m, store) },
+            // The tail hangs outside; the space for it is there under every bubble, so their edges line up.
+            Modifier.then(if (plain) Modifier else Modifier.padding(start = if (own) 40.dp else TAIL, end = if (own) TAIL else 0.dp))
+                .widthIn(max = 320.dp).width(IntrinsicSize.Max)
+                .then(if (fill == null) Modifier else Modifier.bubble(fill, own, corner.dp, follows, ends))
+                .then(
+                    if (still) Modifier else Modifier.combinedClickable(
+                        remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null,
+                        onLongClickLabel = "Message options", onDoubleClick = { store.react(m, heart) },
+                        onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); menu() },
+                    ) { tapped(m, store) },
+                ),
         ) {
-            val side = Modifier.padding(horizontal = 14.dp)
-            if ((named && !m.outgoing) || m.forwarded != null || m.reply != null) Column(side.padding(top = 9.dp), Arrangement.spacedBy(5.dp)) {
-                if (named && !m.outgoing) Txt(m.sender, size = 13, weight = FontWeight.SemiBold, color = look.accent)
+            val side = if (plain) Modifier else Modifier.padding(horizontal = 12.dp)
+            val named = group && !m.outgoing && !follows && !plain
+            if (named || m.forwarded != null || m.reply != null) Column(side.padding(top = 7.dp), Arrangement.spacedBy(4.dp)) {
+                if (named) Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Txt(m.sender, Modifier.weight(1f, false), 14, FontWeight.SemiBold, tagInk(Math.floorMod(m.senderId, 8)), 1)
+                    Post(m.role)
+                }
                 m.forwarded?.let { Txt("Forwarded from $it", size = 13, weight = FontWeight.Medium, color = quiet) }
                 m.reply?.let { r ->
                     Column(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(quiet.copy(alpha = .18f)).clickable { jump(r.messageId) }.padding(10.dp, 6.dp),
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(quiet.copy(alpha = .18f)).clickable(!still) { jump(r.messageId) }.padding(10.dp, 6.dp),
                     ) {
                         Txt(r.sender.ifBlank { "Reply" }, size = 13, weight = FontWeight.SemiBold, color = ink, lines = 1)
                         Txt(r.text, size = 14, color = quiet, lines = 1)
                     }
                 }
             }
+            val alone = picture && m.text.isBlank()
             when (m.body) {
-                Body.PHOTO, Body.VIDEO, Body.GIF -> Preview(m, store)
+                Body.PHOTO, Body.VIDEO, Body.GIF -> Box(Modifier.padding(if (plain) 0.dp else 3.dp, 3.dp).clip(RoundedCornerShape(maxOf(corner - 3, 4).dp))) {
+                    Preview(m, store)
+                    if (alone) Box(Modifier.align(Alignment.BottomEnd).padding(7.dp).clip(CircleShape).background(Color(0x99000000)).padding(8.dp, 3.dp)) { Stamp(m, Color.White, Color.White, look.unread) }
+                }
                 Body.STICKER -> m.media?.let { s -> StickerView(s.path, s.thumb, s.mime, "${s.name} Sticker", Modifier.size(170.dp)) }
                 Body.VIDEO_NOTE -> RoundVideo(m, store)
-                Body.VOICE -> Voice(m, store, ink, quiet, side.padding(top = 9.dp))
-                Body.AUDIO, Body.FILE -> FileRow(m, store, ink, quiet, side.padding(top = 10.dp))
-                Body.LOCATION -> Place(m, ink, quiet, side.padding(top = 10.dp))
-                Body.CONTACT -> Row(side.padding(top = 10.dp), Arrangement.spacedBy(11.dp), Alignment.CenterVertically) {
+                Body.VOICE -> Voice(shown, store, ink, quiet, side.padding(top = 8.dp))
+                Body.AUDIO, Body.FILE -> FileRow(shown, store, ink, quiet, side.padding(top = 9.dp))
+                Body.LOCATION -> Place(shown, ink, quiet, side.padding(top = 9.dp))
+                Body.CONTACT -> Row(side.padding(top = 9.dp), Arrangement.spacedBy(11.dp), Alignment.CenterVertically) {
                     val c = m.media ?: return@Row
                     Face(c.userId, c.name, null, 44.dp)
                     Column { Txt(c.name, size = 16, weight = FontWeight.SemiBold, color = ink, lines = 1); Txt(c.detail, size = 14, color = quiet, lines = 1) }
                 }
-                Body.POLL -> Ballot(m, store, ink, quiet, side.padding(top = 10.dp))
-                Body.CALL -> Row(side.padding(top = 10.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                Body.POLL -> Ballot(m, store, ink, quiet, side.padding(top = 9.dp))
+                Body.CALL -> Row(side.padding(top = 9.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                     Icon(if (m.text.contains("video", true)) R.drawable.ic_video_camera_fill else R.drawable.ic_phone_fill, null, ink, 20.dp)
                     Txt(if (m.seconds > 0u) "${m.text}, ${length(m.seconds)}" else m.text, size = 16, color = ink)
                 }
                 else -> {}
             }
-            if (m.text.isNotBlank() && m.body !in setOf(Body.POLL, Body.CALL)) {
-                // One to three emoji stand on their own, larger.
-                val big = m.body == Body.TEXT && m.text.length <= 12 && m.text.codePoints().allMatch { it > 0x2190 && !Character.isLetter(it) || it == 0x200D || it == 0xFE0F }
-                RichText(m.text, ink, if (big) 40 else 16, side.padding(top = if (picture) 8.dp else 9.dp), if (store.commands.isEmpty()) null else { c -> store.send(uniffi.telelink_core.Outgoing.Text(c)) })
+            val link = m.link?.takeIf { it.title.isNotBlank() || it.text.isNotBlank() }
+            val words = m.text.isNotBlank() && m.body !in setOf(Body.POLL, Body.CALL)
+            val say: @Composable (Modifier, (androidx.compose.ui.text.TextLayoutResult) -> Unit) -> Unit = { mod, laid ->
+                RichText(m.text, ink, if (big) 40 else 16, mod, laid, if (store.commands.isEmpty() || still) null else { c -> store.send(uniffi.telelink_core.Outgoing.Text(c)) })
             }
-            m.link?.let { l ->
-                if (l.title.isNotBlank() || l.text.isNotBlank()) Column(
-                    side.padding(top = 7.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(quiet.copy(alpha = .16f)).clickable { store.article = l.url }.padding(12.dp, 9.dp),
+            if (words && link == null) WithTime(side.padding(top = if (picture) 4.dp else 6.dp, bottom = 6.dp), { laid -> say(Modifier, laid) }) { Stamp(m, quiet, read, failed) }
+            else if (words) say(side.padding(top = if (picture) 4.dp else 6.dp)) {}
+            link?.let { l ->
+                Column(
+                    side.padding(top = 7.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(quiet.copy(alpha = .16f)).clickable(!still) { store.article = l.url }.padding(12.dp, 9.dp),
                     Arrangement.spacedBy(2.dp),
                 ) {
                     if (l.site.isNotBlank()) Txt(l.site, size = 13, weight = FontWeight.SemiBold, color = quiet, lines = 1)
                     if (l.title.isNotBlank()) Txt(l.title, size = 15, weight = FontWeight.SemiBold, color = ink, lines = 3)
                     if (l.text.isNotBlank()) Txt(l.text, size = 14, color = ink, lines = 4)
-                    if (l.article) Txt("Read here", Modifier.padding(top = 4.dp), 14, FontWeight.SemiBold, if (m.outgoing) ink else look.accent)
+                    if (l.article) Txt("Read here", Modifier.padding(top = 4.dp), 14, FontWeight.SemiBold, if (own) ink else look.accent)
                 }
             }
-            Row(
-                Modifier.align(Alignment.End).padding(start = 14.dp, end = 12.dp, top = 3.dp, bottom = 8.dp)
-                    .then(if (bare) Modifier.clip(CircleShape).background(look.solid).padding(9.dp, 3.dp) else Modifier),
-                Arrangement.spacedBy(4.dp), Alignment.CenterVertically,
-            ) {
-                val faint = if (bare) look.muted else quiet
-                if (m.edited) Txt("Edited", size = 12, color = faint)
-                Txt(clock(m.time), size = 12, color = faint)
-                when (m.delivery) {
-                    Delivery.SENDING -> Icon(R.drawable.ic_clock_bold, "Sending", faint, 14.dp)
-                    Delivery.SENT -> Icon(R.drawable.ic_check_bold, "Sent", faint, 14.dp)
-                    Delivery.READ -> Icon(R.drawable.ic_checks_bold, "Read", if (bare) look.accent else Color(0xFF7FDDD1), 15.dp)
-                    Delivery.FAILED -> Icon(R.drawable.ic_warning_circle_bold, "Not sent", if (bare) look.danger else look.unread, 15.dp)
-                    Delivery.RECEIVED -> {}
-                }
+            if ((!words || link != null) && !alone) Box(Modifier.align(Alignment.End).padding(start = 12.dp, end = 11.dp, top = 3.dp, bottom = 6.dp)) {
+                if (bare) Stamp(m, look.muted, look.accent, look.danger, Modifier.clip(CircleShape).background(look.solid).padding(9.dp, 3.dp)) else Stamp(m, quiet, read, failed)
             }
         }
-        m.buttons.forEach { row -> Row(Modifier.widthIn(max = 330.dp).fillMaxWidth().padding(top = 5.dp), Arrangement.spacedBy(5.dp)) {
+        val beside = if (plain) Modifier else Modifier.padding(start = if (own) 0.dp else TAIL, end = if (own) TAIL else 0.dp)
+        m.buttons.forEach { row -> Row(beside.widthIn(max = 330.dp).fillMaxWidth().padding(top = 5.dp), Arrangement.spacedBy(5.dp)) {
             row.forEach { b -> Box(
-                Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(look.solid).clickable(role = Role.Button) { store.press(m, b) }.heightIn(min = 46.dp).padding(10.dp, 8.dp), Alignment.Center,
+                Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(look.solid).clickable(!still, role = Role.Button) { store.press(m, b) }.heightIn(min = 46.dp).padding(10.dp, 8.dp), Alignment.Center,
             ) { Txt(b.text, weight = FontWeight.SemiBold, color = look.accent, lines = 2, align = androidx.compose.ui.text.style.TextAlign.Center) } }
         } }
-        if (m.reactions.isNotEmpty()) FlowRow(Modifier.padding(top = 4.dp), Arrangement.spacedBy(5.dp), Arrangement.spacedBy(5.dp)) {
+        if (m.reactions.isNotEmpty()) FlowRow(beside.padding(top = 4.dp), Arrangement.spacedBy(5.dp), Arrangement.spacedBy(5.dp)) {
             m.reactions.forEach { r ->
                 Burst(r.emoji, r.mine, r.emoji in given)
                 Row(
-                    Modifier.arrivePop().bump(r.count).clip(CircleShape).background(if (r.mine) look.accent else look.solid).clickable { store.react(m, r.emoji) }.padding(10.dp, 5.dp),
+                    Modifier.arrivePop().bump(r.count).clip(CircleShape).background(if (r.mine) look.accent else look.solid).clickable(!still) { store.react(m, r.emoji) }.padding(10.dp, 5.dp),
                     Arrangement.spacedBy(5.dp), Alignment.CenterVertically,
                 ) {
                     Txt(r.emoji, size = 14)
@@ -229,6 +375,10 @@ fun Bubble(m: MessageRow, follows: Boolean, named: Boolean, store: Store, jump: 
         }
     }
 }
+
+/** "admin", "owner" or the title a group gave somebody. */
+@Composable
+private fun Post(role: String) { if (role.isNotBlank()) Txt(role, Modifier.clip(CircleShape).background(look.accent.copy(alpha = .16f)).padding(7.dp, 1.dp), 11, FontWeight.SemiBold, look.accent, 1) }
 
 private fun tapped(m: MessageRow, store: Store) {
     val media = m.media ?: return
@@ -331,7 +481,7 @@ fun Voice(m: MessageRow, store: Store, ink: Color, quiet: Color, modifier: Modif
             }
             Txt(length(if (mine) (m.seconds.toFloat() * Player.place).toUInt() else m.seconds), size = 13, color = quiet)
         }
-        if (mine) Box(Modifier.clip(CircleShape).background(quiet.copy(alpha = .25f)).clickable { Player.faster() }.padding(10.dp, 6.dp)) {
+        if (mine) Box(Modifier.clip(CircleShape).background(quiet.copy(alpha = .25f)).clickable { Player.faster(); store.setPref("speed", if (Player.speed == 1.5f) "1.5" else "${Player.speed.toInt()}") }.padding(10.dp, 6.dp)) {
             Txt("${if (Player.speed == 1.5f) "1.5" else Player.speed.toInt()}x", size = 13, weight = FontWeight.SemiBold, color = ink)
         }
     }
