@@ -677,6 +677,7 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
             section("Thanks to", "TeleLink stands on the work of these people. Every other library is in the open source licences.", CREDITS.iter().map(|(name, what, at)| link(&format!("open:{at}"), name, *what, "heart")).collect()),
             section("Open source", "", vec![
                 link(&format!("open:{REPO}"), "Source code", "Free for everyone under the GPL", "code"),
+                link(&format!("open:{REPO}/blob/main/NOTICE"), "Making your own version?", "You may. It has to credit TeleLink and its maker", "heart"),
                 link(&format!("open:{REPO}/blob/main/THIRD-PARTY-NOTICES.txt"), "Open source licences", "The work TeleLink is built on", "article"),
             ]),
         ]),
