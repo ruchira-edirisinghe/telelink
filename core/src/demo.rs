@@ -110,6 +110,8 @@ pub struct Server {
     kept: HashMap<String, Value>,
     /// The user's own profile pictures, the newest first.
     pictures: Vec<(i64, String)>,
+    /// Those of the others, by person.
+    others: HashMap<i64, Vec<String>>,
 }
 
 impl Server {
@@ -170,9 +172,13 @@ impl Server {
                 json!({"first_name": name["first_name"], "last_name": name["last_name"], "phone_number": "94700000000",
                     "usernames": {"editable_username": or("username".into(), json!("sample"))}})
             }
+            "getUserFullInfo" if r["user_id"] == 1 => json!({"bio": {"text": "Early trains, late sunsets"}}),
             "getUserFullInfo" => json!({"bio": {"text": or("bio".into(), json!(""))}, "birthdate": or("birthday".into(), Value::Null)}),
             "getUserProfilePhotos" if r["user_id"] == 5 => json!({"photos": self.pictures.iter().map(|(id, path)| json!({"id": id, "added_date": id / 1000, "sizes": [{
                 "width": 640, "photo": {"@type": "file", "id": -id, "size": 1, "local": {"path": path, "is_downloading_completed": true, "downloaded_size": 1}}
+            }]})).collect::<Vec<_>>()}),
+            "getUserProfilePhotos" => json!({"photos": self.others.get(&parse::int(&r["user_id"])).into_iter().flatten().zip(1i64..).map(|(path, n)| json!({"id": n, "added_date": now() - n * 5_000_000, "sizes": [{
+                "width": 640, "photo": {"@type": "file", "id": -n - 10 * parse::int(&r["user_id"]), "size": 1, "local": {"path": path, "is_downloading_completed": true, "downloaded_size": 1}}
             }]})).collect::<Vec<_>>()}),
             "getActiveSessions" => {
                 let mut all = vec![json!({"id": "1", "is_current": true, "device_model": "This device",
@@ -395,6 +401,38 @@ pub fn state(account: u8) -> State {
     })
     .collect();
     s
+}
+
+/// Puts the sample pictures next to the database and shows them in the sample chats.
+pub fn pictures(s: &mut State, server: &mut Server, folder: &str) -> std::io::Result<()> {
+    macro_rules! files {
+        ($($name:literal)*) => { [$(($name, &include_bytes!(concat!("samples/", $name, ".jpg"))[..])),*] };
+    }
+    let place = std::path::Path::new(folder).join("samples");
+    std::fs::create_dir_all(&place)?;
+    let path = |name: &str| place.join(format!("{name}.jpg")).to_string_lossy().into_owned();
+    for (name, bytes) in files!("red" "blue" "dome" "peach" "mint" "moon" "evening") {
+        if std::fs::metadata(path(name)).map_or(true, |m| m.len() != bytes.len() as u64) {
+            std::fs::write(path(name), bytes)?;
+        }
+    }
+    for (chat, names) in [(1, &["red", "evening", "moon"][..]), (6, &["blue"]), (4, &["moon"]), (2, &["mint"]), (8, &["dome"]), (12, &["peach"])] {
+        if let Some(c) = s.chats.get_mut(&chat) {
+            c.avatar = Some(path(names[0]));
+            server.others.insert(chat, names.iter().map(|n| path(n)).collect());
+        }
+    }
+    let faces: HashMap<i64, String> = s.chats.iter().filter_map(|(id, c)| Some((*id, c.avatar.clone()?))).collect();
+    for m in s.messages.values_mut().flat_map(|m| m.values_mut()) {
+        m.face = faces.get(&m.sender_id).cloned();
+        if m.body == Body::Photo {
+            m.media = Some(Media { path: Some(path("evening")), width: 1100, height: 687, ..Default::default() });
+        }
+    }
+    for c in &mut s.calls {
+        c.avatar = faces.get(&c.chat_id).cloned();
+    }
+    Ok(())
 }
 
 /// An encrypted sample chat with someone.
