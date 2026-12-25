@@ -92,8 +92,8 @@ pub fn start(slot: u8, demo: bool, api: Option<ApiKey>, run: u32, to: UnboundedS
             key: key()?,
             // A full path, so a library of the same name elsewhere is never picked up.
             tdlib_path: std::env::current_exe()?.with_file_name(library).to_string_lossy().into_owned(),
-            device: "PC".into(),
-            system: std::env::consts::OS.into(),
+            device: pc!().into(),
+            system: if cfg!(target_os = "macos") { "macOS" } else { std::env::consts::OS }.into(),
             version: env!("CARGO_PKG_VERSION").into(),
         },
         Arc::new(Forward(to, run, slot)),

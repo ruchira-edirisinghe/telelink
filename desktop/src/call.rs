@@ -194,7 +194,7 @@ impl TeleLink {
                     e.start_call(user, video, p);
                 }
             }
-            Err(e) => self.tell(format!("Calls do not work on this PC: {e}"), cx),
+            Err(e) => self.tell(format!("Calls do not work on this {}: {e}", pc!()), cx),
         }
     }
 

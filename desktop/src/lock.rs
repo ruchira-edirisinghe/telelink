@@ -1,5 +1,5 @@
-//! The app lock: after a while away the chats are covered until Windows Hello knows the user. It keeps
-//! people at this PC out. The database itself is encrypted whether the lock is on or not.
+//! The app lock: after a while away the chats are covered until Windows Hello or the Mac knows the user. It
+//! keeps people at this computer out. The database itself is encrypted whether the lock is on or not.
 
 use crate::window::TeleLink;
 use gpui_kit::prelude::FluentBuilder;
@@ -7,19 +7,19 @@ use gpui_kit::*;
 use std::time::{Duration, Instant};
 use telelink_core::Login;
 
-/// What Windows says about the person in front of the screen.
+/// What the system says about the person in front of the screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Seen {
     User,
     Nobody,
-    /// Windows Hello is not set up on this PC, or switched off.
+    /// Windows Hello or the Mac's password is not set up, or switched off.
     Missing,
 }
 
 #[derive(Default)]
 pub struct Lock {
     pub on: bool,
-    /// Windows is asking right now. Its own window takes the keyboard, which is not the user leaving.
+    /// The system is asking right now. Its own window takes the keyboard, which is not the user leaving.
     asking: bool,
     left: Option<Instant>,
     /// Counts leaving and coming back, so an old timer does nothing.
@@ -57,7 +57,40 @@ mod hello {
     }
 }
 
-#[cfg(not(windows))]
+/// Touch ID, an Apple Watch or the password of the user on this Mac.
+#[cfg(target_os = "macos")]
+mod hello {
+    use super::Seen;
+    use block2::RcBlock;
+    use objc2::runtime::Bool;
+    use objc2_foundation::{NSError, NSString};
+    use objc2_local_authentication::{LAContext, LAPolicy};
+
+    const HOW: LAPolicy = LAPolicy::DeviceOwnerAuthentication;
+
+    pub fn ready() -> bool {
+        // SAFETY: a fresh context, used by this thread only.
+        unsafe { LAContext::new().canEvaluatePolicy_error(HOW) }.is_ok()
+    }
+
+    /// Waits for the user, so it runs on a thread of its own.
+    pub fn ask(_: isize) -> Seen {
+        if !ready() {
+            return Seen::Missing;
+        }
+        let (tell, said) = std::sync::mpsc::channel();
+        let answer = RcBlock::new(move |yes: Bool, _: *mut NSError| {
+            let _ = tell.send(yes.as_bool());
+        });
+        // SAFETY: macOS copies the block, and the context stays alive until the answer is there.
+        let context = unsafe { LAContext::new() };
+        unsafe { context.evaluatePolicy_localizedReason_reply(HOW, &NSString::from_str("unlock your chats"), &answer) };
+        // An error is not the user, whatever its reason.
+        if said.recv() == Ok(true) { Seen::User } else { Seen::Nobody }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod hello {
     pub fn ready() -> bool {
         false
@@ -113,7 +146,7 @@ impl TeleLink {
         .detach();
     }
 
-    /// The setting was changed. Without Windows Hello nobody could unlock again, so then it stays off.
+    /// The setting was changed. Without the system's check nobody could unlock again, so then it stays off.
     pub fn lock_chosen(&mut self, cx: &mut Context<Self>) {
         let rule = self.lock_rule();
         let new = rule.is_some() && self.lock.rule.is_none();
@@ -128,7 +161,11 @@ impl TeleLink {
                     if let Some(e) = &this.engine {
                         e.set_pref("lock".into(), "off".into());
                     }
-                    let how = if cfg!(windows) { "Set up a PIN, fingerprint or face in Windows first: Settings, Accounts, Sign-in options." } else { "The app lock only works on Windows so far." };
+                    let how = if cfg!(windows) { "Set up a PIN, fingerprint or face in Windows first: Settings, Accounts, Sign-in options." } else if cfg!(target_os = "macos") {
+                        "Set a password for this Mac first: System Settings, Users & Groups."
+                    } else {
+                        "The app lock only works on Windows and macOS so far."
+                    };
                     this.tell(how, cx);
                 });
             }
@@ -150,7 +187,11 @@ impl TeleLink {
                 this.lock.left = None;
                 this.lock.on = seen != Seen::User;
                 this.lock.note = match seen {
-                    Seen::Missing => "Windows Hello is off on this PC, so TeleLink cannot check who you are. Turn it on in Windows' sign-in options, or log out here.",
+                    Seen::Missing => if cfg!(target_os = "macos") {
+                        "This Mac has no password, so TeleLink cannot check who you are. Set one in System Settings, or log out here."
+                    } else {
+                        "Windows Hello is off on this PC, so TeleLink cannot check who you are. Turn it on in Windows' sign-in options, or log out here."
+                    },
                     _ => "",
                 };
                 this.read(window);
@@ -191,13 +232,13 @@ impl TeleLink {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(all(test, any(windows, target_os = "macos")))]
 mod tests {
     use core::prelude::v1::test;
 
-    /// Asks Windows without showing anything. Both answers are fine, it only must not hang or crash.
+    /// Asks the system without showing anything. Both answers are fine, it only must not hang or crash.
     #[test]
-    fn windows_answers() {
+    fn the_system_answers() {
         super::hello::ready();
     }
 }

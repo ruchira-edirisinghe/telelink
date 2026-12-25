@@ -1,4 +1,4 @@
-//! Notifications, and what Windows needs to know about single windows.
+//! Notifications, and what the system needs to know about single windows.
 
 use gpui_kit::Window;
 
@@ -15,8 +15,20 @@ pub fn show(title: String, text: String, silent: bool) {
             register();
             n.app_id(APP);
         }
+        // Notifications then carry TeleLink's name and icon. It fails if the app was never opened as an app.
+        #[cfg(target_os = "macos")]
+        {
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| drop(notify_rust::set_application("app.telelink")));
+        }
         if !silent {
-            n.sound_name(if cfg!(windows) { "IM" } else { "message-new-instant" });
+            n.sound_name(if cfg!(windows) {
+                "IM"
+            } else if cfg!(target_os = "macos") {
+                "Glass"
+            } else {
+                "message-new-instant"
+            });
         }
         // The user may have switched notifications off for the whole PC.
         let _ = n.show();
@@ -48,9 +60,16 @@ pub fn already_open() -> bool {
     }
 }
 
+/// macOS brings an app that is open to the front by itself. This catches a second copy started another way.
 #[cfg(not(windows))]
 pub fn already_open() -> bool {
-    false
+    let folder = crate::store::folder();
+    let _ = std::fs::create_dir_all(&folder);
+    let Ok(file) = std::fs::File::create(folder.join("running")) else { return false };
+    let taken = matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock));
+    // Never closed on purpose: the lock marks this copy as running until it ends.
+    std::mem::forget(file);
+    taken
 }
 
 /// Windows shows the name and icon written here above every notification.
@@ -113,7 +132,34 @@ pub fn keep_on_top(window: &Window, on: bool) {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn handle(window: &Window) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        // SAFETY: the view belongs to the window that was just borrowed, and this is the main thread.
+        RawWindowHandle::AppKit(h) => unsafe { h.ns_view.cast::<objc2_app_kit::NSView>().as_ref() }.window(),
+        _ => None,
+    }
+}
+
+/// Keeps the window out of screenshots. Newer versions of macOS let some programs record it all the same.
+#[cfg(target_os = "macos")]
+pub fn hide_from_capture(window: &Window, on: bool) {
+    use objc2_app_kit::NSWindowSharingType;
+    if let Some(w) = handle(window) {
+        w.setSharingType(if on { NSWindowSharingType::None } else { NSWindowSharingType::ReadOnly });
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn keep_on_top(window: &Window, on: bool) {
+    use objc2_app_kit::{NSFloatingWindowLevel, NSNormalWindowLevel};
+    if let Some(w) = handle(window) {
+        w.setLevel(if on { NSFloatingWindowLevel } else { NSNormalWindowLevel });
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn hide_from_capture(_: &Window, _: bool) {}
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn keep_on_top(_: &Window, _: bool) {}

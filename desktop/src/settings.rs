@@ -12,7 +12,7 @@ use gpui_kit::*;
 use std::path::PathBuf;
 use telelink_core::*;
 
-pub const MODES: [(&str, &str); 3] = [("system", "Same as Windows"), ("light", "Light"), ("dark", "Dark")];
+pub const MODES: [(&str, &str); 3] = [("system", if cfg!(target_os = "macos") { "Same as macOS" } else { "Same as Windows" }), ("light", "Light"), ("dark", "Dark")];
 /// These only do something on a phone.
 const PHONE_ONLY: [&str; 2] = ["pref/icon", "pref/background"];
 /// Drawn as a gallery above the page.
@@ -302,7 +302,7 @@ impl TeleLink {
                 .into_any_element(),
         ]));
         out.push(self.ideas(None, cx));
-        out.push(self.note("Only you see your tags. They are kept on this PC, not on Telegram. To sort chats on all your devices, use Chat folders."));
+        out.push(self.note(concat!("Only you see your tags. They are kept on this ", pc!(), ", not on Telegram. To sort chats on all your devices, use Chat folders.")));
         out
     }
 
@@ -370,7 +370,7 @@ impl TeleLink {
             self.note(match place {
                 "" => "To give one chat its own wallpaper, open the chat, click its name and choose Wallpaper.",
                 "home" => "It is calmed down a little, so titles stay readable.",
-                _ => "Only you see it, on this PC.",
+                _ => concat!("Only you see it, on this ", pc!(), "."),
             }),
         ]
     }

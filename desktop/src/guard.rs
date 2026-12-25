@@ -17,6 +17,8 @@ pub fn harden() {
     }
 }
 
+/// On macOS the signature does this: it switches on the hardened runtime, which ignores the variables that
+/// would load a strange library. See `installer/macos/entitlements.plist`.
 #[cfg(not(windows))]
 pub fn harden() {}
 

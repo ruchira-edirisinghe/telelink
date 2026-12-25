@@ -22,9 +22,9 @@ pub fn is_plain(path: &Path) -> bool {
     PLAIN.contains(&end(path).as_str())
 }
 
-/// Tells Windows that a received file came from the internet. Windows then warns before it runs, and Office
+/// Tells the system that a received file came from the internet. Windows then warns before it runs, and Office
 /// opens it without its macros. Only files Telegram's engine downloaded are marked, never the user's own.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn mark_foreign(path: &Path) {
     let folder = crate::store::folder();
     if path.starts_with(&folder) && !path.starts_with(folder.join("outbox")) {
@@ -32,7 +32,18 @@ pub fn mark_foreign(path: &Path) {
     }
 }
 
-#[cfg(not(windows))]
+/// macOS then asks before it opens the file, and checks what is in it.
+#[cfg(target_os = "macos")]
+fn mark(path: &Path) {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(file) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs());
+    let value = format!("0083;{now:08x};TeleLink;");
+    // SAFETY: both texts end with a zero, and the size is that of the value.
+    unsafe { libc::setxattr(file.as_ptr(), c"com.apple.quarantine".as_ptr(), value.as_ptr().cast(), value.len(), 0, 0) };
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn mark_foreign(_: &Path) {}
 
 #[cfg(windows)]
@@ -207,6 +218,20 @@ mod tests {
         assert_eq!(std::fs::metadata(&f).unwrap().modified().unwrap(), old);
         std::fs::remove_file(f).unwrap();
         std::fs::remove_file(copy).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_mark_leaves_the_file_as_it_was() {
+        let f = std::env::temp_dir().join(format!("telelink-mark-{}.txt", std::process::id()));
+        std::fs::write(&f, "hello").unwrap();
+        let old = std::fs::metadata(&f).unwrap().modified().unwrap();
+        mark(&f);
+        let said = std::process::Command::new("xattr").args(["-p", "com.apple.quarantine"]).arg(&f).output().unwrap();
+        assert!(String::from_utf8_lossy(&said.stdout).contains(";TeleLink;"), "{said:?}");
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "hello");
+        assert_eq!(std::fs::metadata(&f).unwrap().modified().unwrap(), old);
+        std::fs::remove_file(f).unwrap();
     }
 
     #[test]
