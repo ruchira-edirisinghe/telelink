@@ -16,6 +16,10 @@ EXTRA = [
     ("TDLib", "https://github.com/tdlib/td", "BSL-1.0"), ("OpenSSL, inside TDLib", "https://openssl.org", "OpenSSL and Apache-2.0"),
     ("zlib, inside TDLib", "https://zlib.net", "Zlib"), ("WebRTC, inside ntgcalls", "https://webrtc.org", "BSD-3-Clause"),
     ("Phosphor Icons", "https://phosphoricons.com", "MIT"), ("Onest font", "https://github.com/simpals/onest", "OFL-1.1"),
+    ("Inter font", "https://github.com/rsms/inter", "OFL-1.1"), ("Nunito font", "https://github.com/googlefonts/nunito", "OFL-1.1"),
+    ("Lora font", "https://github.com/cyrealtype/Lora-Cyrillic", "OFL-1.1"),
+    ("Atkinson Hyperlegible Next font", "https://github.com/googlefonts/atkinson-hyperlegible-next", "OFL-1.1"),
+    ("Emoji list", "https://unicode.org/emoji", "Unicode-3.0"),
 ]
 parts, texts, missing = {}, {}, []
 
@@ -43,7 +47,8 @@ def add(name, version, licence, folder):
         missing.append(f"{name} {version}")
 
 
-for package, target in (("telelink-core", "aarch64-linux-android"), ("telelink-desktop", "x86_64-pc-windows-msvc"), ("telelink-desktop", "aarch64-apple-darwin"), ("telelink-desktop", "x86_64-apple-darwin")):
+for package, target in (("telelink-core", "aarch64-linux-android"), ("telelink-desktop", "x86_64-pc-windows-msvc"), ("telelink-desktop", "aarch64-apple-darwin"), ("telelink-desktop", "x86_64-apple-darwin"),
+                        ("telelink-desktop", "x86_64-unknown-linux-gnu")):
     m = json.loads(run(["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", target]))
     by, node = {p["id"]: p for p in m["packages"]}, {n["id"]: n for n in m["resolve"]["nodes"]}
     todo, seen = [p["id"] for p in m["packages"] if p["name"] == package], set()
@@ -56,6 +61,9 @@ for package, target in (("telelink-core", "aarch64-linux-android"), ("telelink-d
         if p["source"]:
             add(p["name"], p["version"], p["license"], pathlib.Path(p["manifest_path"]).parent)
         todo += [d["pkg"] for d in node[i]["deps"] if any(k["kind"] is None for k in d["dep_kinds"])]
+
+for f in sorted((ROOT / "assets" / "fonts").glob("*-OFL.txt")):
+    texts[f.name] = (f.read_text("utf-8").strip(), {f"the {f.name[:-8]} font"})
 
 wrapper = ".\\gradlew.bat" if sys.platform == "win32" else "./gradlew"
 tree = run(f"{wrapper} -q :app:dependencies --configuration releaseRuntimeClasspath", ROOT / "android")
