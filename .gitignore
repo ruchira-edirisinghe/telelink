@@ -1,6 +1,7 @@
 target/
-# Telegram API keys. Never commit these.
+# Telegram API keys of older versions. Never commit these.
 secrets.properties
+/dist/
 # TDLib builds, made by tools/ from the official source
 /tdlib/
 android/.gradle/
