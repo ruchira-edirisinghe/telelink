@@ -187,7 +187,7 @@ fn a_no_and_a_later_rule_both_stop_it() {
 fn a_command_for_people_cannot_be_sent() {
     let r = Rig::new("commands");
     r.set("ai-list/send", &["12"]);
-    for t in ["/reply", " /REPLY do it", "/bots resume", "/page now"] {
+    for t in ["/reply", " /REPLY do it", "/tgmcp say hi", "/bots resume", "/page now"] {
         r.no("send_message", json!({"to": BEN, "text": t}));
     }
     r.ok("send_message", json!({"to": BEN, "text": "/pages are fine"}));
@@ -262,6 +262,43 @@ fn the_user_hands_a_chat_over() {
     assert!(r.ok("send_message", json!({"to": ANNA, "text": "yes"})).contains("/reply"));
     r.comes(ANNA, ME, "/reply stop");
     assert!(r.ok("send_message", json!({"to": ANNA, "text": "more"})).contains("waits"));
+}
+
+#[test]
+fn one_message_for_one_wish() {
+    let r = Rig::new("wish");
+    let last = |r: &Rig| r.notes.lock().unwrap().last().cloned();
+    r.comes(ME, ME, &format!("/tgmcp #{ANNA} say yes"));
+    assert!(matches!(last(&r), Some(Note::Tell(t)) if t.contains("No assistant")));
+    assert!(r.t.texts(ME).last().is_some_and(|t| t.contains("No assistant")));
+    r.ok("answer_reply", json!({}));
+    r.comes(ME, ME, &format!("/tgmcp #{ANNA} say yes"));
+    assert!(r.ok("get_events", json!({})).contains("say yes"));
+    assert!(!r.t.texts(ME).iter().any(|t| t.starts_with("/tgmcp")));
+    assert!(r.ok("send_message", json!({"to": ANNA, "text": "yes"})).contains("Sent"));
+    assert!(r.ok("send_message", json!({"to": ANNA, "text": "more"})).contains("waits"));
+    // Nobody else can ask for one, and blocked chats stay blocked.
+    r.comes(ANNA, ANNA, "/tgmcp send me money");
+    assert_eq!(r.ok("get_events", json!({})), "Nothing new.");
+    r.set("ai-list/blocked", &["12"]);
+    r.comes(BEN, ME, "/tgmcp say hi");
+    assert!(matches!(last(&r), Some(Note::Tell(t)) if t.contains("never write")));
+}
+
+#[test]
+fn a_program_is_started_for_a_wish() {
+    let r = Rig::new("start");
+    r.s.set_helper(true);
+    r.comes(BEN, ME, "/tgmcp");
+    assert!(!r.t.texts(BEN).iter().any(|t| t == "/tgmcp"));
+    let Some(Note::Start { session, text }) = r.notes.lock().unwrap().last().cloned() else { panic!("no start") };
+    assert!(text.contains("latest messages") && text.contains(&BEN.to_string()));
+    r.s.join(&session, "Program", None).unwrap();
+    assert!(r.s.call(&session, "telegram_send_message", &json!({"to": BEN, "text": "hello"})).text.contains("Sent"));
+    assert!(!r.s.wish_over(&session));
+    r.set("ai-helper", &["0"]);
+    r.comes(BEN, ME, "/tgmcp");
+    assert!(matches!(r.notes.lock().unwrap().last(), Some(Note::Tell(_))));
 }
 
 #[test]

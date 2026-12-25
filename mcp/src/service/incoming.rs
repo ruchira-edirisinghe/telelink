@@ -170,6 +170,8 @@ impl Service {
             self.lift((!all).then_some(m.chat), "you");
         } else if let Some(words) = command(&m.text, "/reply") {
             self.hand_over(&m, words);
+        } else if let Some(words) = command(&m.text, super::asking::NAME) {
+            self.wished(m.chat, m.id, m.at, words);
         }
     }
 

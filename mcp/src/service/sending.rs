@@ -77,6 +77,7 @@ impl Service {
         let who = Who {
             watching: s.is_some_and(|s| s.watches.iter().any(|w| w.chat == t.peer.id)),
             handed: l.handed.get(&t.peer.id).is_some_and(|(by, _)| by == session),
+            asked: l.asked.get(&t.peer.id).is_some_and(|a| a.session == session),
             desk: s.and_then(|s| s.desk.as_deref()),
             file,
         };
@@ -105,8 +106,8 @@ impl Service {
         let body = v["text"].as_str().unwrap_or_default().to_owned();
         let first = body.trim_start().to_lowercase();
         // These are for people to type. An assistant that could send them could hand chats to itself.
-        if ["/reply", "/bots", "/page"].iter().any(|c| first.strip_prefix(c).is_some_and(|r| !r.starts_with(|c: char| c.is_alphanumeric() || c == '_'))) {
-            return Err("Not sent: a message that starts with /reply, /bots or /page is a command only people may type.".into());
+        if ["/reply", "/bots", "/page", super::asking::NAME].iter().any(|c| first.strip_prefix(c).is_some_and(|r| !r.starts_with(|c: char| c.is_alphanumeric() || c == '_'))) {
+            return Err("Not sent: a message that starts with /reply, /bots, /page or /tgmcp is a command only people may type.".into());
         }
         let footer = self.live().saved.config.footer.clone();
         let whole = with_footer(&body, &footer);
@@ -269,6 +270,10 @@ impl Service {
                 l.recent.push_back(Sent { chat, message: id, session: session.into(), to: to.into(), text: shown.into(), is_text: content["@type"] == "inputMessageText", at: self.now() });
                 if l.recent.len() > 100 {
                     l.recent.pop_front();
+                }
+                // The user asked for one message, and this was it.
+                if l.asked.get(&chat).is_some_and(|a| a.session == session) {
+                    l.asked.remove(&chat);
                 }
                 drop(l);
                 self.note(Note::Changed);
