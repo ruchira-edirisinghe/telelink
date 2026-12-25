@@ -48,7 +48,7 @@ kotlin {
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.17.0")
+    implementation("androidx.core:core-ktx:1.20.0")
     implementation("androidx.activity:activity-compose:1.12.4")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
     implementation("androidx.compose.foundation:foundation:1.10.3")
@@ -56,7 +56,7 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.5.0")
     implementation("androidx.camera:camera-view:1.5.0")
     implementation("io.github.kyant0:backdrop:1.0.6")
-    implementation("net.java.dev.jna:jna:5.17.0@aar")
+    implementation("net.java.dev.jna:jna:5.19.1@aar")
     implementation("com.airbnb.android:lottie-compose:6.7.1")
     implementation("androidx.exifinterface:exifinterface:1.4.1")
     implementation("com.caverock:androidsvg-aar:1.4")
