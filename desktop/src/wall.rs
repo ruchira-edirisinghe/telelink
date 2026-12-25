@@ -92,11 +92,17 @@ fn fit(from: &RgbaImage, (w, h): (u32, u32)) -> RgbaImage {
 /// The pattern's strength at every point. Drawn in the window's width and repeated downwards.
 fn pattern(path: &Path, (w, h): (u32, u32)) -> Option<Vec<u8>> {
     use resvg::{tiny_skia, usvg};
-    let tree = usvg::Tree::from_data(&std::fs::read(path).ok()?, &usvg::Options::default()).ok()?;
+    if std::fs::metadata(path).ok()?.len() > 8 << 20 {
+        return None;
+    }
+    let mut rules = usvg::Options::default();
+    // A pattern has no business opening other files, least of all on another computer.
+    rules.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    let tree = usvg::Tree::from_data(&std::fs::read(path).ok()?, &rules).ok()?;
     // Phone patterns would be huge on a wide window, so they are tiled.
     let wide = (h as f32 * 0.62).min(w as f32).max(1.);
     let s = wide / tree.size().width();
-    let tall = (tree.size().height() * s).max(1.);
+    let tall = (tree.size().height() * s).clamp(1., 8000.);
     let mut one = tiny_skia::Pixmap::new(wide as u32, tall as u32)?;
     resvg::render(&tree, tiny_skia::Transform::from_scale(s, s), &mut one.as_mut());
     let (tw, th, data) = (one.width(), one.height(), one.data());
