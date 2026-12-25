@@ -9,16 +9,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use telelink_core::*;
 
-const CARDS: [(&str, &str, &str); 5] = [
-    ("art_welcome", "Welcome to TeleLink", "Your Telegram chats, in a home that feels like yours."),
-    ("art_fast", "No more waiting", "It keeps its own connection and mends it by itself when the network drops."),
-    ("art_calls", "Hear them, see them", "Voice and video calls, end-to-end encrypted, one click from any chat."),
-    ("art_media", "Send anything", "Photos, videos, music, places, voice messages, and the stickers you already have."),
-    ("art_private", "Yours alone", concat!("Chats are locked on this ", pc!(), " with a key only this ", pc!(), " holds.")),
+/// Picture, title and sentence of the pages before the login. The pictures fill the window.
+const PAGES: [(&str, &str, &str); 3] = [
+    ("hello", "Your chats, in calm water", "All of your Telegram, in an app that is quick, simple and looks the way you like."),
+    ("together", "Close, however far", "Messages, voice and video calls, photos and files. One click from any chat."),
+    ("private", "Yours alone", concat!("Chats are encrypted on this ", pc!(), ". No ads of our own, no tracking, no password unless you want one.")),
 ];
 
-const LONG: f32 = 1.75;
-const LEAVE: f32 = 0.38;
+const LONG: f32 = 0.85;
+const LEAVE: f32 = 0.25;
 
 fn piece(picture: &str, n: usize) -> Img {
     img(SharedString::from(format!("art/part_{picture}_{n}.webp"))).absolute()
@@ -172,65 +171,96 @@ impl TeleLink {
         self.tap(id, text).px(px(16.)).py(px(9.)).rounded_full().hover(|s| s.bg(alpha(self.p.accent, 0.12))).text_color(self.p.accent).font_weight(FontWeight::SEMIBOLD).child(text)
     }
 
-    fn welcomed(&mut self, cx: &mut Context<Self>) {
+    fn welcomed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.choices.welcomed = true;
         self.choices.save();
+        self.paint(window, cx);
         cx.notify();
     }
 
-    pub fn welcome(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.p;
+    /// The picture that fills the window before the chats. It fades into the dark where the words stand.
+    pub fn scene(&mut self) -> AnyElement {
+        let welcoming = !self.choices.welcomed || !self.choices.agreed;
+        let name = if welcoming { PAGES[self.step.min(PAGES.len() - 1)].0 } else if self.needs_guide() { "private" } else { "hello" };
+        let base = self.p.base;
+        let picture = |name: &str| img(SharedString::from(format!("scenes/{name}.webp"))).absolute().inset_0().size_full().object_fit(ObjectFit::Cover);
+        let shown = picture(name);
+        let shown = if self.motion {
+            shown.with_animation(("scene", PAGES.iter().position(|p| p.0 == name).unwrap_or(0)), Animation::new(Duration::from_millis(450)), |d, t| d.opacity(out(t))).into_any_element()
+        } else {
+            shown.into_any_element()
+        };
+        let fade = if welcoming {
+            div().absolute().inset_0().bg(linear_gradient(180., linear_color_stop(alpha(base, 0.), 0.42), linear_color_stop(alpha(base, 0.94), 0.82)))
+        } else {
+            // Forms have to be read easily, so the picture is only a mood behind them.
+            div().absolute().inset_0().bg(alpha(base, 0.72))
+        };
+        div()
+            .absolute()
+            .inset_0()
+            .overflow_hidden()
+            .bg(base)
+            .child(shown)
+            .child(fade)
+            // The next one is loaded already when it is needed.
+            .children(PAGES.get(self.step + 1).filter(|_| welcoming).map(|n| div().absolute().size(px(1.)).overflow_hidden().opacity(0.).child(picture(n.0))))
+            .into_any_element()
+    }
+
+    pub fn welcome(&mut self, cx: &mut Context<Self>) -> AnyElement {
         // Nothing else opens before the terms and the privacy policy are accepted.
         let agreed = self.choices.agreed;
-        let step = if agreed { self.step.min(CARDS.len()) } else { 0 };
-        let last = step == CARDS.len();
-        // The colours are kept by an account's engine, so without one there is nothing to choose yet.
-        let choice = self.engine.is_some();
-        let body = if let Some((picture, title, text)) = CARDS.get(step) {
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(8.))
-                .child(self.alive(picture, 300.))
-                .child(self.words(*title, *text))
-                // Telegram asks every independent app to say this up front.
-                .when(step == 0, |d| d.child(div().text_size(self.t(14.)).text_color(p.muted).child("An independent app that uses the Telegram API. It is not made by Telegram.")))
-                .when(!agreed, |d| d.child(self.papers("continuing")))
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(14.))
-                .child(img("brand/icon.png").size(px(84.)))
-                .child(self.words("Pick your colours", "You can change them whenever you like."))
-                .when(choice, |d| d.child(div().max_w(px(420.)).child(self.themes(cx))).child(self.mode_picker(cx)))
-        };
+        let step = if agreed { self.step.min(PAGES.len() - 1) } else { 0 };
+        let last = step + 1 == PAGES.len();
+        let (_, title, text) = PAGES[step];
+        let words = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .items_center()
+            .text_center()
+            .gap(px(8.))
+            .child(div().text_size(self.t(40.)).line_height(self.t(48.)).font_weight(FontWeight::BOLD).child(title))
+            .child(div().max_w(px(520.)).text_size(self.t(17.)).line_height(self.t(25.)).text_color(rgb(0xD5D8DE)).child(text));
         div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
             .items_center()
-            .child(self.soon(CARDS.get(step + 1).map_or("art_private", |c| c.0)))
-            .child(div().w_full().h(px(44.)).px(px(16.)).flex().justify_end().when(!last && agreed, |d| d.child(self.quiet("skip", "Skip").on_click(cx.listener(|this, _, _, cx| this.welcomed(cx))))))
-            .child(div().flex_1().min_h_0().flex().items_center().child(arrive(self.motion, ("card", step), 0., body.relative())))
-            .child(div().p(px(16.)).flex().gap(px(7.)).children((0..=CARDS.len()).map(|i| div().h(px(8.)).w(px(if i == step { 26. } else { 8. })).rounded_full().bg(if i == step { p.accent } else { alpha(p.muted, 0.35) }))))
             .child(
                 div()
-                    .pb(px(30.))
+                    .w_full()
+                    .h(px(48.))
+                    .px(px(20.))
                     .flex()
+                    .items_center()
                     .gap(px(10.))
-                    .when(step > 0, |d| {
-                        d.child(self.quiet("before", "Back").on_click(cx.listener(|this, _, _, cx| {
-                            this.step = this.step.saturating_sub(1);
-                            cx.notify();
-                        })))
-                    })
-                    .child(self.pill("next", if !agreed { "Agree and continue" } else if last { "Start" } else { "Next" }).w(px(220.)).on_click(cx.listener(move |this, _, _, cx| {
+                    .child(img("brand/icon.png").size(px(34.)))
+                    .child(div().flex_1().text_size(px(19.)).font_weight(FontWeight::BOLD).child("TeleLink"))
+                    .when(!last && agreed, |d| d.child(self.quiet("skip", "Skip").text_color(white()).on_click(cx.listener(|this, _, window, cx| this.welcomed(window, cx))))),
+            )
+            .child(div().flex_1())
+            .child(arrive(self.motion, ("page", step), 0.05, words))
+            .child(div().py(px(18.)).flex().gap(px(7.)).children((0..PAGES.len()).map(|i| div().h(px(6.)).w(px(if i == step { 26. } else { 6. })).rounded_full().bg(if i == step { rgb(0xFFFFFF) } else { rgba(0xFFFFFF55) }))))
+            .child(
+                self.tap("next", if !agreed { "Agree and continue" } else if last { "Get started" } else { "Next" })
+                    .w(px(340.))
+                    .h(px(52.))
+                    .rounded(px(18.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(self.p.accent)
+                    .text_color(self.p.on_accent)
+                    .text_size(self.t(17.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .hover(|s| s.opacity(0.9))
+                    .child(if !agreed { "Agree and continue" } else if last { "Get started" } else { "Next" })
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         if last {
-                            return this.welcomed(cx);
+                            return this.welcomed(window, cx);
                         }
                         if !agreed {
                             this.choices.agreed = true;
@@ -238,8 +268,47 @@ impl TeleLink {
                         }
                         this.step = step + 1;
                         cx.notify();
-                    }))),
+                    })),
             )
+            .child(
+                div().h(px(74.)).pt(px(12.)).flex().flex_col().items_center().gap(px(3.)).map(|d| {
+                    if !agreed {
+                        // Telegram asks every independent app to say this up front.
+                        d.child(self.papers("continuing")).child(div().text_size(self.t(13.)).text_color(self.p.muted).child("An independent app that uses the Telegram API. It is not made by Telegram."))
+                    } else if step > 0 {
+                        d.child(self.quiet("before", "Back").text_color(white()).on_click(cx.listener(|this, _, _, cx| {
+                            this.step = this.step.saturating_sub(1);
+                            cx.notify();
+                        })))
+                    } else {
+                        d
+                    }
+                }),
+            )
+            .into_any_element()
+    }
+
+    /// Right after the first login: everything the first screens need is fetched once, with a bar to watch.
+    pub fn setting_up(&mut self, s: Setup, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let part = (s.percent as f32 / 100.).clamp(0.02, 1.);
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(16.))
+            .child(self.alive("art_ready", 260.))
+            .child(self.words("Setting things up for you", "This happens only once. After it, your chats open right away."))
+            .child(div().w(px(360.)).h(px(10.)).rounded_full().bg(alpha(p.accent, 0.2)).child(div().h_full().w(relative(part)).rounded_full().bg(p.accent)))
+            .child(div().flex().gap(px(8.)).text_size(self.t(14.)).text_color(p.muted).child(s.step).child(format!("{}%", s.percent)))
+            .child(self.quiet("skip-setup", "Go to my chats now").on_click(cx.listener(|this, _, _, cx| {
+                if let Some(e) = &this.engine {
+                    e.skip_setup();
+                }
+                cx.notify();
+            })))
             .into_any_element()
     }
 
@@ -266,7 +335,7 @@ impl TeleLink {
         let hint = match &step {
             Some(Login::Phone) => "+94 77 123 4567",
             Some(Login::Code { .. } | Login::EmailCode { .. }) => "Code",
-            Some(Login::Password { .. }) => "Password",
+            Some(Login::Password { .. }) => "Telegram password",
             Some(Login::Email) => "Email",
             _ => "",
         };
@@ -278,7 +347,7 @@ impl TeleLink {
                 .gap(px(10.))
                 .child(self.field(&self.answer, None).h(px(50.)).bg(self.p.solid))
                 .when(!hint.is_empty(), |d| d.child(div().text_center().text_size(self.t(13.)).text_color(self.p.muted).child(match hint {
-                    "Code" | "Password" => "Press enter when you are done.".to_owned(),
+                    "Code" | "Telegram password" => "Press enter when you are done.".to_owned(),
                     "Email" => "For example name@mail.com".into(),
                     h => format!("With the country code, for example {h}"),
                 })))
@@ -313,7 +382,10 @@ impl TeleLink {
             Some(Login::Password { hint }) => (
                 3,
                 page.child(self.alive("art_private", 200.))
-                    .child(self.words("Your two-step password", if hint.trim().is_empty() { "The password you set in Telegram.".into() } else { format!("Hint: {hint}") }))
+                    .child(self.words("Your Telegram password", format!(
+                        concat!("Your Telegram account has a two-step password, and Telegram asks for it on every new device. It is not the password of this ", pc!(), " or of your phone.{}"),
+                        if hint.trim().is_empty() { String::new() } else { format!(" Your hint: {hint}") }
+                    )))
                     .child(ask("Log in", cx)),
             ),
             Some(Login::Email) => (4, page.child(self.alive("art_code", 200.)).child(self.words("Your email address", "Telegram wants to send this account's codes by email.")).child(ask("Send code", cx))),

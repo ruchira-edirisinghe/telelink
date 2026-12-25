@@ -47,7 +47,14 @@ use std::borrow::Cow;
 #[include = "fonts/*.ttf"]
 #[include = "art/*.webp"]
 #[include = "brand/icon.png"]
+#[include = "scenes/*.webp"]
+#[include = "doodles.svg"]
 struct Files;
+
+/// The pattern behind the chats.
+pub fn doodles() -> Cow<'static, [u8]> {
+    Files::get("doodles.svg").map(|f| f.data).unwrap_or_default()
+}
 
 impl AssetSource for Files {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
@@ -114,9 +121,7 @@ fn main() {
     store::sweep_outbox();
     gpui_kit::application().with_assets(Files).run(|cx| {
         gpui_kit::init(cx);
-        if let Some(font) = Files::get("fonts/Onest.ttf") {
-            cx.text_system().add_fonts(vec![font.data]).ok();
-        }
+        cx.text_system().add_fonts(Files::iter().filter(|f| f.starts_with("fonts/")).filter_map(|f| Files::get(&f)).map(|f| f.data).collect()).ok();
         #[cfg(target_os = "macos")]
         menu(cx);
         cx.on_window_closed(|cx, _| {
