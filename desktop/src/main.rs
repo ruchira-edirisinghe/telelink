@@ -11,6 +11,7 @@ mod files;
 mod find;
 mod guard;
 mod line;
+mod lock;
 mod settings;
 mod sheet;
 mod sound;

@@ -2,6 +2,7 @@
 
 use crate::call::Talk;
 use crate::line::Heard;
+use crate::lock::Lock;
 use crate::sheet::Sheet;
 use crate::sound::{Player, Recorder};
 use crate::store::{self, Choices, News};
@@ -113,6 +114,8 @@ pub struct TeleLink {
     /// Connection data that came before the call was ready.
     pub early: Vec<Vec<u8>>,
     pub heard: mpsc::UnboundedSender<(i32, Heard)>,
+
+    pub lock: Lock,
 
     pub problem: Option<SharedString>,
     problem_count: usize,
@@ -231,7 +234,8 @@ impl TeleLink {
             if let Some(e) = &this.engine {
                 e.set_foreground(front);
             }
-            if front {
+            this.lock_moved(front, window, cx);
+            if front && !this.locked() {
                 this.read(window);
             }
             cx.notify();
@@ -239,6 +243,9 @@ impl TeleLink {
         .detach();
         cx.observe_window_appearance(window, |this, window, cx| this.paint(window, cx)).detach();
         cx.observe_keystrokes(|this, e, window, cx| {
+            if this.locked() {
+                return;
+            }
             match e.keystroke.key.as_str() {
                 "escape" if this.draft.focus_handle(cx).is_focused(window) && this.command_key("escape", window, cx) => {}
                 "escape" => this.back(window, cx),
@@ -313,6 +320,7 @@ impl TeleLink {
             wants_camera: false,
             early: vec![],
             heard,
+            lock: Lock::default(),
             problem: None,
             problem_count: 0,
             launch: None,
@@ -323,6 +331,7 @@ impl TeleLink {
         if this.choices.demo || store::has_keys() {
             this.start(this.choices.demo, window, cx);
         }
+        this.lock_at_start();
         this.paint(window, cx);
         if this.motion {
             this.launch = Some(Instant::now());
@@ -347,6 +356,10 @@ impl TeleLink {
         if demo && let Some(first) = self.chats.iter().find(|c| c.kind == ChatKind::Person).map(|c| c.id) {
             self.open_chat(first, window, cx);
         }
+    }
+
+    pub fn every_engine(&self) -> impl Iterator<Item = &Arc<Engine>> {
+        self.engines.values()
     }
 
     fn shut(&mut self) {
@@ -487,6 +500,7 @@ impl TeleLink {
             }
             Change::Chats | Change::Folders => self.fresh(),
             Change::Settings => {
+                self.lock_chosen(cx);
                 self.fresh();
                 self.paint(window, cx);
             }
@@ -536,6 +550,8 @@ impl TeleLink {
         let secret = e.chat(chat).is_some_and(|c| c.secret.is_some());
         let text = if secret || !self.on("previews") { "New message".into() } else if sender.is_empty() || sender == title { text } else { format!("{sender}: {text}") };
         let title = account.filter(|a| !a.is_empty()).map_or(title.clone(), |a| format!("{title} (to {a})"));
+        // Behind the lock not even the name is shown.
+        let (title, text) = if self.locked() { ("TeleLink".into(), "New message".into()) } else { (title, text) };
         crate::alert::show(title, text, silent);
     }
 
@@ -687,8 +703,9 @@ impl TeleLink {
         }
     }
 
-    fn read(&self, window: &Window) {
+    pub fn read(&self, window: &Window) {
         if window.is_window_active()
+            && !self.locked()
             && !self.apart
             && let Some(last) = self.messages.iter().rev().find(|m| !m.outgoing)
         {
@@ -1591,7 +1608,8 @@ impl Render for TeleLink {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.p;
         let login = self.engine.as_ref().map(|e| e.login());
-        let ready = self.engine.clone().filter(|_| login == Some(Login::Ready) && self.choices.welcomed);
+        let locked = self.locked();
+        let ready = self.engine.clone().filter(|_| login == Some(Login::Ready) && self.choices.welcomed && !locked);
         // Dots instead of the typed password.
         let secret = matches!(login, Some(Login::Password { .. }));
         self.answer.update(cx, |a, cx| a.set_masked(secret, window, cx));
@@ -1601,6 +1619,7 @@ impl Render for TeleLink {
         }
         let behind = self.behind("home", 0., cx);
         let body = match &ready {
+            _ if locked => self.lock_screen(cx),
             Some(e) => {
                 let side = self.side(e, cx);
                 let chat = self.conversation(e, window, cx);
@@ -1618,8 +1637,9 @@ impl Render for TeleLink {
             .text_color(p.text)
             .child(behind)
             .child(div().size_full().relative().flex().flex_col().child(TitleBar::new().bg(transparent_black()).border_color(transparent_black())).child(body))
-            .children(self.viewer(window, cx))
-            .children(self.dialog(window, cx))
+            // Nothing of the chats may be drawn behind the lock, open pictures and menus included.
+            .children(if locked { None } else { self.viewer(window, cx) })
+            .children(if locked { None } else { self.dialog(window, cx) })
             .children(launch)
             .children(self.toast())
     }

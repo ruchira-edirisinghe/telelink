@@ -82,6 +82,17 @@ fn handle(window: &Window) -> Option<windows_sys::Win32::Foundation::HWND> {
     }
 }
 
+/// The window's number, for parts of Windows that show something in front of it.
+#[cfg(windows)]
+pub fn number(window: &Window) -> isize {
+    handle(window).map_or(0, |h| h as isize)
+}
+
+#[cfg(not(windows))]
+pub fn number(_: &Window) -> isize {
+    0
+}
+
 /// Keeps other programs from taking pictures of the window.
 #[cfg(windows)]
 pub fn hide_from_capture(window: &Window, on: bool) {

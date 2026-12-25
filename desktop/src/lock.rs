@@ -1,0 +1,203 @@
+//! The app lock: after a while away the chats are covered until Windows Hello knows the user. It keeps
+//! people at this PC out. The database itself is encrypted whether the lock is on or not.
+
+use crate::window::TeleLink;
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use std::time::{Duration, Instant};
+use telelink_core::Login;
+
+/// What Windows says about the person in front of the screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Seen {
+    User,
+    Nobody,
+    /// Windows Hello is not set up on this PC, or switched off.
+    Missing,
+}
+
+#[derive(Default)]
+pub struct Lock {
+    pub on: bool,
+    /// Windows is asking right now. Its own window takes the keyboard, which is not the user leaving.
+    asking: bool,
+    left: Option<Instant>,
+    /// Counts leaving and coming back, so an old timer does nothing.
+    turn: usize,
+    /// What the setting was last time it was looked at.
+    rule: Option<Duration>,
+    note: &'static str,
+}
+
+#[cfg(windows)]
+mod hello {
+    use super::Seen;
+    use windows::Security::Credentials::UI::{UserConsentVerificationResult, UserConsentVerifier, UserConsentVerifierAvailability};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::WinRT::IUserConsentVerifierInterop;
+    use windows::core::{HSTRING, factory};
+    use windows_future::IAsyncOperation;
+
+    pub fn ready() -> bool {
+        UserConsentVerifier::CheckAvailabilityAsync().and_then(|a| a.join()).is_ok_and(|a| a == UserConsentVerifierAvailability::Available)
+    }
+
+    /// Waits for the user, so it runs on a thread of its own.
+    pub fn ask(window: isize) -> Seen {
+        if !ready() {
+            return Seen::Missing;
+        }
+        let asked = factory::<UserConsentVerifier, IUserConsentVerifierInterop>().and_then(|f| {
+            // SAFETY: Windows checks the window itself and refuses one that is gone.
+            let a: IAsyncOperation<UserConsentVerificationResult> = unsafe { f.RequestVerificationForWindowAsync(HWND(window as _), &HSTRING::from("Unlock TeleLink")) }?;
+            a.join()
+        });
+        // An error is not the user, whatever its reason.
+        if asked.is_ok_and(|r| r == UserConsentVerificationResult::Verified) { Seen::User } else { Seen::Nobody }
+    }
+}
+
+#[cfg(not(windows))]
+mod hello {
+    pub fn ready() -> bool {
+        false
+    }
+
+    pub fn ask(_: isize) -> super::Seen {
+        super::Seen::Missing
+    }
+}
+
+impl TeleLink {
+    fn lock_rule(&self) -> Option<Duration> {
+        self.pref("lock").parse().ok().map(Duration::from_secs)
+    }
+
+    /// A start is like coming back after a long time.
+    pub fn lock_at_start(&mut self) {
+        self.lock.rule = self.lock_rule();
+        self.lock.on = self.lock.rule.is_some();
+    }
+
+    pub fn lock_moved(&mut self, front: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.lock.asking {
+            return;
+        }
+        self.lock.turn += 1;
+        let Some(after) = self.lock_rule() else { return };
+        if front {
+            if self.lock.left.take().is_some_and(|t| t.elapsed() >= after) {
+                self.lock.on = true;
+            }
+            if self.lock.on {
+                self.unlock(window, cx);
+            }
+            return;
+        }
+        self.lock.left = Some(Instant::now());
+        if after.is_zero() {
+            self.lock.on = true;
+            return;
+        }
+        // The window can stay in sight of others while nobody uses it.
+        let turn = self.lock.turn;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(after).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.lock.turn == turn {
+                    this.lock.on = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The setting was changed. Without Windows Hello nobody could unlock again, so then it stays off.
+    pub fn lock_chosen(&mut self, cx: &mut Context<Self>) {
+        let rule = self.lock_rule();
+        let new = rule.is_some() && self.lock.rule.is_none();
+        self.lock.rule = rule;
+        if !new {
+            return;
+        }
+        let ready = cx.background_executor().spawn(async { hello::ready() });
+        cx.spawn(async move |this, cx| {
+            if !ready.await {
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(e) = &this.engine {
+                        e.set_pref("lock".into(), "off".into());
+                    }
+                    let how = if cfg!(windows) { "Set up a PIN, fingerprint or face in Windows first: Settings, Accounts, Sign-in options." } else { "The app lock only works on Windows so far." };
+                    this.tell(how, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.lock.asking {
+            return;
+        }
+        self.lock.asking = true;
+        let handle = crate::alert::number(window);
+        let seen = cx.background_executor().spawn(async move { hello::ask(handle) });
+        cx.spawn_in(window, async move |this, cx| {
+            let seen = seen.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.lock.asking = false;
+                this.lock.left = None;
+                this.lock.on = seen != Seen::User;
+                this.lock.note = match seen {
+                    Seen::Missing => "Windows Hello is off on this PC, so TeleLink cannot check who you are. Turn it on in Windows' sign-in options, or log out here.",
+                    _ => "",
+                };
+                this.read(window);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Whether the chats are covered. Logging in shows nothing private, so that stays open.
+    pub fn locked(&self) -> bool {
+        self.lock.on && self.engine.as_ref().is_some_and(|e| e.login() == Login::Ready)
+    }
+
+    pub fn lock_screen(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(12.))
+            .child(img("brand/icon.png").size(px(96.)))
+            .child(div().text_size(self.t(28.)).line_height(self.t(36.)).font_weight(FontWeight::BOLD).child("TeleLink is locked"))
+            .when(!self.lock.note.is_empty(), |d| d.child(div().max_w(px(440.)).text_center().text_color(p.muted).child(self.lock.note)))
+            .child(self.pill("unlock", "Unlock").w(px(220.)).on_click(cx.listener(|this, _, window, cx| this.unlock(window, cx))))
+            .when(!self.lock.note.is_empty(), |d| {
+                d.child(self.pill("lock-log-out", "Log out").w(px(220.)).on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(e) = &this.engine {
+                        e.set_pref("lock".into(), "off".into());
+                    }
+                    this.every_engine().for_each(|e| e.log_out());
+                    cx.notify();
+                })))
+            })
+            .into_any_element()
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use core::prelude::v1::test;
+
+    /// Asks Windows without showing anything. Both answers are fine, it only must not hang or crash.
+    #[test]
+    fn windows_answers() {
+        super::hello::ready();
+    }
+}

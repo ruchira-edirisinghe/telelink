@@ -100,6 +100,7 @@ pub fn default(name: &str) -> &'static str {
         "corners" => "20",
         "wallpaper" => "water",
         "icon" => "neon",
+        "lock" => "off",
         "photos" => "always",
         "videos" | "files" => "never",
         "translate" => "en",
@@ -359,7 +360,8 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
             });
             let archive = get("archive");
             ("Privacy and security", vec![
-                section("Security", "", vec![
+                section("Security", "The app lock asks for your fingerprint, face or PIN when you come back. It is for this device only.", vec![
+                    choice("pref/lock", "App lock", "lock", &[("off", "Off"), ("0", "As soon as I leave"), ("60", "After 1 minute"), ("300", "After 5 minutes"), ("3600", "After 1 hour")], p("lock")),
                     link("password", "Two-step verification", if password { "On" } else { "Off" }, "key"),
                     choice("auto-delete", "Auto-delete messages in new chats", "timer", &[("0", "Off"), ("86400", "After 1 day"), ("604800", "After 1 week"), ("2678400", "After 1 month")], int(&get("auto-delete")["time"]).to_string()),
                     link("blocked", "Blocked people", "", "prohibit"),
