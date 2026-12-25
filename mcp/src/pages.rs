@@ -313,7 +313,7 @@ impl Service {
             let name = a.accounts.iter().find(|x| x.0 == account).map_or("Choose one".into(), |x| x.1.clone());
             first.push(row("ai-account", "Account", name, "user-circle", RowKind::Choice { options, selected: account.to_string() }));
         }
-        let mut out = vec![section("", "An assistant on this PC that speaks MCP can then read your chats, look for messages and write for you, within the rules below. What it reads goes to the company that runs it. Secret chats and login codes are never shown to it.", first)];
+        let mut out = vec![section("", concat!("An assistant on this ", pc!(), " that speaks MCP can then read your chats, look for messages and write for you, within the rules below. What it reads goes to the company that runs it. Secret chats and login codes are never shown to it."), first)];
         if on {
             let mut now = vec![
                 link("ai-connect", "Connect an assistant", "The command to add TeleLink to it", "link"),
@@ -369,7 +369,7 @@ impl Service {
 
     fn connect(&self, a: &Around, desk: Option<&str>) -> Vec<Section> {
         let tail = desk.map(|d| format!("/{d}")).unwrap_or_default();
-        vec![section(if desk.is_some() { "Connect" } else { "" }, "Add TeleLink to your assistant as an MCP server that runs on this PC (the kind is called stdio). TeleLink has to be open. Nothing listens on the internet, and other people on your network can't reach it.", vec![
+        vec![section(if desk.is_some() { "Connect" } else { "" }, concat!("Add TeleLink to your assistant as an MCP server that runs on this ", pc!(), " (the kind is called stdio). TeleLink has to be open. Nothing listens on the internet, and other people on your network can't reach it."), vec![
             action(format!("ai-copy-command{tail}"), "Copy the command", format!("\"{}\" {}", a.program, args(desk).join(" ")), "copy", "", false),
             action(format!("ai-copy-json{tail}"), "Copy the settings", "For assistants with a settings file (JSON)", "code", "", false),
         ])]

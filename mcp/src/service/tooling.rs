@@ -133,7 +133,7 @@ impl Service {
                 let by = self.live().sessions.get(session).map(|s| s.label.clone()).unwrap_or_default();
                 let chat = about.as_ref().map_or((0, ""), |t| (t.peer.id, t.peer.name.as_str()));
                 self.ring(&by, "assistants", chat, a.number("messageId").map_or(0, long), &a.text("reason")?, false)?;
-                Ok("The user's PC rings.".into())
+                Ok(concat!("The user's ", pc!(), " rings.").into())
             }
             "cancel_send" => self.cancel(session, &a.text("approvalId")?),
             "save_chat" => self.save_chat(a),

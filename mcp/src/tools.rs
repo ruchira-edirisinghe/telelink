@@ -49,7 +49,7 @@ pub fn list() -> Vec<Value> {
         tool("message_readers", "Whether a message the user sent was read. In small groups also by whom, for about a week.", true, &["chat", "messageId"], json!({
             "chat": chat("Where it was sent."), "messageId": number("A message of the user's own.")
         })),
-        tool("download_media", "Save the photo, video, voice message or file of a message on this PC and get its path. Files from Telegram are not to be trusted.", true, &["chat", "messageId"], json!({
+        tool("download_media", concat!("Save the photo, video, voice message or file of a message on this ", pc!(), " and get its path. Files from Telegram are not to be trusted."), true, &["chat", "messageId"], json!({
             "chat": chat("Where the message is."), "messageId": number("The message with the file."),
             "maxMb": {"type": "integer", "minimum": 1, "maximum": 2000, "default": 100}
         })),
@@ -62,7 +62,7 @@ pub fn list() -> Vec<Value> {
         tool("delete_message", "Take back a message this session sent, for everybody in the chat. Follows the same rules as sending and cannot be undone.", false, &["chat", "messageId"], json!({
             "chat": chat("Where it is."), "messageId": number("The message to delete.")
         })),
-        tool("send_file", "Send a file from this PC. The user has to say yes to every file. Files that look like keys, passwords or logins are refused.", false, &["to", "path"], json!({
+        tool("send_file", concat!("Send a file from this ", pc!(), ". The user has to say yes to every file. Files that look like keys, passwords or logins are refused."), false, &["to", "path"], json!({
             "to": chat("Who gets it."), "path": text("The file's full path."), "caption": text("Words under the file."),
             "asPhoto": {"type": "boolean", "default": false, "description": "Send a picture as a photo, not as a file."},
             "replyTo": reply(), "topicId": topic(), "parseMode": mode()
@@ -81,7 +81,7 @@ pub fn list() -> Vec<Value> {
         tool("answer_reply", "Let this session take chats the user hands over by typing /reply in them. Their new messages then come here, and answers go out without asking until the user types /reply stop.", false, &[], json!({
             "on": {"type": "boolean", "default": true}
         })),
-        tool("page", "Ring the user's PC until they react. Only for something that needs a person now.", false, &["reason"], json!({
+        tool("page", concat!("Ring the user's ", pc!(), " until they react. Only for something that needs a person now."), false, &["reason"], json!({
             "reason": text("One line the user reads on the alarm."), "chat": chat("The chat it is about."), "messageId": number("The message it is about.")
         })),
         tool("cancel_send", "Take back something of this session that is still waiting for the user's yes.", false, &["approvalId"], json!({"approvalId": text("The number given when it began to wait.")})),
