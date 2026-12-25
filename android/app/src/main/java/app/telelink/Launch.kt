@@ -1,6 +1,12 @@
 package app.telelink
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.res.painterResource
+import kotlinx.coroutines.flow.first
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -9,6 +15,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -45,12 +52,17 @@ val over = CubicBezierEasing(.2f, 1.45f, .4f, 1f)
  * A tap goes straight on.
  */
 @Composable
-fun Launch(leave: () -> Unit, done: () -> Unit) {
+fun Launch(ready: () -> Boolean, leave: () -> Unit, done: () -> Unit) {
     val time = remember { Animatable(0f) }
     val out = remember { Animatable(0f) }
     var hurry by remember { mutableStateOf(false) }
     LaunchedEffect(hurry) {
-        if (!hurry) time.animateTo(1f, tween(1750, easing = LinearEasing))
+        if (!hurry) {
+            time.animateTo(.8f, tween(1000, easing = LinearEasing))
+            // The bar goes on only when there is something to show, but nobody waits here for a bad connection.
+            kotlinx.coroutines.withTimeoutOrNull(5000) { snapshotFlow { ready() }.first { it } }
+            time.animateTo(1f, tween(240, easing = LinearEasing))
+        }
         leave()
         out.animateTo(1f, tween(380, easing = FastOutLinearInEasing))
         done()
@@ -92,5 +104,16 @@ fun Launch(leave: () -> Unit, done: () -> Unit) {
                 drawRoundRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = .8f), Color.Transparent), x - 26.dp.toPx(), x + 26.dp.toPx()), Offset.Zero, Size(w, size.height), round)
             }
         }
+        MadeBy(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 26.dp).graphicsLayer { alpha = ((time.value - .25f) * 4).coerceIn(0f, 1f) })
+    }
+}
+
+/** The maker's wordmark, in the colours of the theme. */
+@Composable
+fun MadeBy(modifier: Modifier = Modifier) = Column(modifier, Arrangement.spacedBy(5.dp), Alignment.CenterHorizontally) {
+    Txt("Made by", size = 13, color = look.muted)
+    Box(Modifier.size(131.dp, 30.dp)) {
+        Image(painterResource(R.drawable.wordmark), "Ruchira Edirisinghe", Modifier.matchParentSize(), colorFilter = ColorFilter.tint(look.text))
+        Image(painterResource(R.drawable.wordmark_spark), null, Modifier.matchParentSize(), colorFilter = ColorFilter.tint(look.accent))
     }
 }

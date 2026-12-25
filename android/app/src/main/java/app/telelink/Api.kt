@@ -64,8 +64,8 @@ fun ApiGuide(store: Store) {
     // The details are saved.
     val ready = now > form
     BackHandler(now > 0) { if (ready || now == form && store.api != null) store.closeGuide() else go(now - 1) }
-    Box(Modifier.fillMaxSize()) {
-        Water(lively = true)
+    Box(Modifier.fillMaxSize().background(look.base)) {
+        Mood(R.drawable.scene_private)
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp), Arrangement.End, Alignment.CenterVertically) {
                 if (!ready) Quiet("Skip for now") { store.skipGuide() }
@@ -117,7 +117,7 @@ private fun Step(page: Int, steps: List<ApiStep>) {
     Art(listOf(R.drawable.art_site, R.drawable.art_create, R.drawable.art_values)[(page - 1).coerceAtMost(2)], 165.dp)
     Txt("Step $page of ${steps.size}", Modifier.clip(CircleShape).background(look.accent.copy(alpha = .15f)).padding(14.dp, 5.dp), 14, FontWeight.SemiBold, look.accent)
     Words(step.title, step.text)
-    if (step.values.isNotEmpty()) Column(Modifier.fillMaxWidth().clip(Card).background(look.card).padding(vertical = 6.dp)) {
+    if (step.values.isNotEmpty()) Column(Modifier.fillMaxWidth().resting().padding(vertical = 6.dp)) {
         step.values.forEach { v ->
             Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(start = 18.dp, end = 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

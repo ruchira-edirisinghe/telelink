@@ -9,6 +9,8 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -75,76 +77,101 @@ import kotlin.math.abs
 import kotlinx.coroutines.launch
 import uniffi.telelink_core.Login
 
-private class Card3(val art: Int, val title: String, val text: String)
+private class Scene(val picture: Int, val title: String, val text: String)
 
-private val cards = listOf(
-    Card3(R.drawable.art_welcome, "Welcome to TeleLink", "Your Telegram chats, in a home that feels like yours."),
-    Card3(R.drawable.art_fast, "No more waiting", "It keeps its own connection and mends it by itself when the network drops."),
-    Card3(R.drawable.art_calls, "Hear them, see them", "Voice and video calls, end-to-end encrypted, one tap from any chat."),
-    Card3(R.drawable.art_media, "Send anything", "Photos, videos, music, places, voice messages, and the stickers you already have."),
-    Card3(R.drawable.art_private, "Yours alone", "Chats are locked on this phone with a key only this phone holds."),
+private val scenes = listOf(
+    Scene(R.drawable.scene_hello, "Your chats, in calm water", "All of your Telegram, in an app that is quick, simple and looks the way you like."),
+    Scene(R.drawable.scene_together, "Close, however far", "Messages, voice and video calls, photos and files. One tap from any chat."),
+    Scene(R.drawable.scene_private, "Yours alone", "Chats are encrypted on this phone. No ads of our own, no tracking, no password unless you want one."),
 )
+
+/** A picture over the whole screen. It moves less than the finger, so it seems to lie deeper. */
+@Composable
+private fun Backdrop(picture: Int, lean: () -> Float = { 0f }) = Image(
+    painterResource(picture), null,
+    Modifier.fillMaxSize().graphicsLayer { val s = 1.08f; scaleX = s; scaleY = s; translationX = lean() * size.width * .04f }, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+)
+
+/** Behind the login and other forms: the picture is only a mood there, so everything can be read. */
+@Composable
+fun Mood(picture: Int = R.drawable.scene_hello) {
+    Backdrop(picture)
+    Box(Modifier.fillMaxSize().background(look.base.copy(alpha = .76f)))
+}
 
 @Composable
 fun Onboarding(store: Store) {
-    val pager = rememberPagerState { cards.size + 1 }
+    val pager = rememberPagerState { scenes.size }
     val scope = rememberCoroutineScope()
-    val last = pager.currentPage == cards.size
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        // The picture gives way on short screens, never the words.
-        val art: Dp = minOf(maxWidth * .84f, maxHeight * .44f)
-        Water(lively = true)
+    val last = pager.currentPage == scenes.size - 1
+    val base = look.base
+    Box(Modifier.fillMaxSize().background(base)) {
+        // Nothing else opens before the terms and the privacy policy are accepted.
+        HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, userScrollEnabled = store.agreed) { i ->
+            fun lean() = (pager.currentPage - i + pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
+            Box(Modifier.fillMaxSize().clip(androidx.compose.ui.graphics.RectangleShape)) { Backdrop(scenes[i].picture) { lean() * 8 } }
+        }
+        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(.36f to Color.Transparent, .68f to base.copy(alpha = .86f), 1f to base)))
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp), Arrangement.End, Alignment.CenterVertically) {
-                if (!last && store.agreed) Txt("Skip", Modifier.clip(CircleShape).clickable(role = Role.Button) { store.welcomed() }.padding(16.dp, 12.dp), 16, FontWeight.SemiBold)
+            Row(Modifier.fillMaxWidth().height(60.dp).padding(start = 20.dp, end = 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                Image(painterResource(R.drawable.brand), null, Modifier.size(34.dp))
+                Txt("TeleLink", Modifier.weight(1f), 19, FontWeight.Bold, Color.White)
+                if (!last && store.agreed) Quiet("Skip", Color.White) { store.welcomed() }
             }
-            // Nothing else opens before the terms and the privacy policy are accepted.
-            HorizontalPager(pager, Modifier.weight(1f), userScrollEnabled = store.agreed) { i ->
-                val lean = (pager.currentPage - i + pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
-                Column(
-                    Modifier.fillMaxSize().padding(horizontal = 26.dp).graphicsLayer { alpha = 1f - abs(lean) * .7f }, Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
-                ) {
-                    if (i < cards.size) {
-                        Art(cards[i].art, art, lean = lean)
-                        Txt(cards[i].title, size = 32, weight = FontWeight.Bold, align = TextAlign.Center)
-                        Txt(cards[i].text, size = 17, color = look.muted, align = TextAlign.Center)
-                        // Telegram asks every independent app to say this up front.
-                        if (i == 0) Txt("An independent app that uses the Telegram API. It is not made by Telegram.", size = 14, color = look.muted, align = TextAlign.Center)
-                        if (i == 0 && !store.agreed) Papers("continuing")
-                    } else {
-                        Image(painterResource(R.drawable.brand), null, Modifier.size(92.dp))
-                        Txt("Pick your colours", size = 32, weight = FontWeight.Bold, align = TextAlign.Center)
-                        Txt("You can change them whenever you like.", size = 17, color = look.muted, align = TextAlign.Center)
-                        Themes(store, Modifier.padding(horizontal = 0.dp))
-                        Row(Modifier.clip(CircleShape).background(look.card).padding(4.dp)) {
-                            listOf("system" to "Same as phone", "light" to "Light", "dark" to "Dark").forEach { (v, name) ->
-                                val on = store.pref("mode") == v
-                                Box(Modifier.clip(CircleShape).background(look.accent.copy(alpha = if (on) 1f else 0f)).clickable { store.setPref("mode", v) }.padding(16.dp, 11.dp)) {
-                                    Txt(name, size = 14, weight = FontWeight.SemiBold, color = if (on) look.onAccent else look.text)
-                                }
-                            }
-                        }
-                    }
+            androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+            AnimatedContent(pager.currentPage, transitionSpec = { (fadeIn(tween(260, 80)) + slideInVertically { it / 8 }) togetherWith fadeOut(tween(120)) }) { i ->
+                Column(Modifier.fillMaxWidth().padding(horizontal = 26.dp), Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally) {
+                    Txt(scenes[i].title, size = 33, weight = FontWeight.Bold, color = Color.White, align = TextAlign.Center)
+                    Txt(scenes[i].text, size = 17, color = Color(0xFFD5D8DE), align = TextAlign.Center)
                 }
             }
-            Row(Modifier.padding(18.dp), Arrangement.spacedBy(7.dp)) {
-                repeat(cards.size + 1) { i ->
-                    val w by animateDpAsState(if (i == pager.currentPage) 26.dp else 8.dp, spring(stiffness = Spring.StiffnessMediumLow))
-                    Box(Modifier.height(8.dp).width(w).clip(CircleShape).background(if (i == pager.currentPage) look.accent else look.muted.copy(alpha = .35f)))
+            Row(Modifier.padding(20.dp), Arrangement.spacedBy(7.dp)) {
+                repeat(scenes.size) { i ->
+                    val w by animateDpAsState(if (i == pager.currentPage) 26.dp else 7.dp, spring(stiffness = Spring.StiffnessMediumLow))
+                    Box(Modifier.height(7.dp).width(w).clip(CircleShape).background(Color.White.copy(alpha = if (i == pager.currentPage) 1f else .35f)))
                 }
             }
-            Pill(if (!store.agreed) "Agree and continue" else if (last) "Start" else "Next", Modifier.fillMaxWidth().padding(24.dp, 4.dp, 24.dp, 22.dp)) {
+            Pill(if (!store.agreed) "Agree and continue" else if (last) "Get started" else "Next", Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
                 store.agree()
                 if (last || store.welcomed) store.welcomed() else scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
             }
+            // Telegram asks every independent app to say this up front.
+            if (!store.agreed) Column(Modifier.padding(20.dp, 12.dp, 20.dp, 14.dp), Arrangement.spacedBy(5.dp), Alignment.CenterHorizontally) {
+                Papers("continuing")
+                Txt("An independent app that uses the Telegram API. It is not made by Telegram.", size = 13, color = look.muted, align = TextAlign.Center)
+            } else androidx.compose.foundation.layout.Spacer(Modifier.height(30.dp))
+        }
+    }
+}
+
+/** Right after the first login: what the first screens need is fetched once, with a bar to watch. */
+@Composable
+fun SettingUp(store: Store) {
+    // Keeps its last words while it fades away.
+    var s by remember { mutableStateOf(store.setup) }
+    if (store.setup.running) s = store.setup
+    val part by androidx.compose.animation.core.animateFloatAsState(s.percent.toInt().coerceIn(2, 100) / 100f, tween(500))
+    Box(Modifier.fillMaxSize().background(look.base).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) {}) {
+        Water(lively = true)
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(28.dp), Arrangement.spacedBy(14.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+            Art(R.drawable.art_ready, 260.dp)
+            Words("Setting things up for you", "This happens only once. After it, your chats open right away.")
+            val ink = look.accent
+            androidx.compose.foundation.Canvas(Modifier.fillMaxWidth(.8f).height(8.dp)) {
+                val round = androidx.compose.ui.geometry.CornerRadius(size.height)
+                drawRoundRect(ink.copy(alpha = .2f), cornerRadius = round)
+                drawRoundRect(ink, size = androidx.compose.ui.geometry.Size(size.width * part, size.height), cornerRadius = round)
+            }
+            Txt("${s.step}, ${s.percent}%", size = 14, color = look.muted)
+            Quiet("Go to my chats now") { store.skipSetup() }
         }
     }
 }
 
 @Composable
 fun LoginScreen(store: Store) {
-    Box(Modifier.fillMaxSize()) {
-        Water(lively = true)
+    Box(Modifier.fillMaxSize().background(look.base)) {
+        Mood()
         AnimatedContent(
             if (store.started) store.login else null, Modifier.fillMaxSize(),
             { (slideInHorizontally { it / 3 } + fadeIn()) togetherWith (slideOutHorizontally { -it / 3 } + fadeOut()) }, contentKey = { it?.let { l -> l::class } },
@@ -169,7 +196,7 @@ fun LoginScreen(store: Store) {
                     }
                     is Login.Password -> {
                         Art(R.drawable.art_private, 210.dp)
-                        Ask("Your two-step password", if (step.hint.isBlank()) "The password you set in Telegram." else "Hint: ${step.hint}", "Password", KeyboardType.Password, "Log in") { store.password(it) }
+                        Ask("Your Telegram password", "Your Telegram account has a two-step password, and Telegram asks for it on every new device. It is not the password of this phone." + if (step.hint.isBlank()) "" else " Hint: ${step.hint}", "Telegram password", KeyboardType.Password, "Log in") { store.password(it) }
                     }
                     is Login.Email -> {
                         Art(R.drawable.art_code, 210.dp)
@@ -209,7 +236,7 @@ fun Papers(by: String) {
             append(".")
         }
     }
-    BasicText(text, Modifier.padding(horizontal = 10.dp), TextStyle(color = look.muted, fontSize = 14.sp, lineHeight = 20.sp, fontFamily = Onest, textAlign = TextAlign.Center))
+    BasicText(text, Modifier.padding(horizontal = 10.dp), TextStyle(color = look.muted, fontSize = 14.sp, lineHeight = 20.sp, fontFamily = type, textAlign = TextAlign.Center))
 }
 
 @Composable
