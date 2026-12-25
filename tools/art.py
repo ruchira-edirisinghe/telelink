@@ -1,6 +1,6 @@
 """Turns the full-size artwork into what the apps ship: illustrations and app icons.
 
-    py tools/art.py <folder with art_*.png and icon.png>
+    py tools/art.py <folder with art_*.png, icon.png and icon_mark.png>
 """
 import sys
 from pathlib import Path
@@ -69,20 +69,58 @@ for name in ("", "_light", "_sunset", "_mono"):
     (res / f"mipmap-anydpi/app_icon{name}.xml").write_text(
         '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
         f'    <background android:drawable="@drawable/app_icon{name}_layer" />\n'
-        '    <foreground android:drawable="@android:color/transparent" />\n</adaptive-icon>\n', encoding="utf-8")
+        '    <foreground android:drawable="@android:color/transparent" />\n    <monochrome android:drawable="@drawable/app_icon_mark" />\n</adaptive-icon>\n', encoding="utf-8")
 
-# The welcome picture in pieces, for the launch animation.
+# Themed icons on Android 13 and later: only the shape counts.
+mark = Image.open(src / "icon_mark.png").convert("RGBA").resize((452, 452), Image.LANCZOS)
+flat = Image.new("RGBA", (648, 648), (255, 255, 255, 0))
+flat.paste(Image.new("RGBA", mark.size, "white"), (98, 98), mark.getchannel("A"))
+flat.save(res / "drawable-nodpi/app_icon_mark.webp", quality=90)
+
+# Every picture in pieces, so each floating thing can move by itself.
 import numpy
 from scipy import ndimage
 
-whole = Image.open(res / "drawable-nodpi/art_welcome.webp").convert("RGBA")
-pieces, _ = ndimage.label(numpy.array(whole)[..., 3] > 40)
-for i, (down, across) in enumerate(ndimage.find_objects(pieces)):
-    box = (max(across.start - 3, 0), max(down.start - 3, 0), min(across.stop + 3, 840), min(down.stop + 3, 840))
-    keep = ndimage.binary_dilation(pieces == i + 1, iterations=3)
-    piece = numpy.array(whole)
-    piece[..., 3] = piece[..., 3] * keep
-    part = Image.fromarray(piece).crop(box)
-    part.save(res / f"drawable-nodpi/launch_{i}.webp", quality=88)
-    part.save(root / f"assets/art/launch_{i}.webp", quality=88)
-    print(f"launch_{i}", box)
+for old in (*(res / "drawable-nodpi").glob("part_*"), *(root / "assets/art").glob("part_*"), *(res / "drawable-nodpi").glob("launch_*"), *(root / "assets/art").glob("launch_*")):
+    old.unlink()
+rows = []
+for f in sorted((root / "assets/art").glob("art_*.webp")):
+    name = f.stem.removeprefix("art_")
+    pixels = numpy.array(Image.open(f).convert("RGBA"))
+    pieces, count = ndimage.label(pixels[..., 3] > 60)
+    sizes = ndimage.sum(pieces > 0, pieces, range(1, count + 1))
+    # Specks belong to the biggest piece.
+    kept = [i + 1 for i, s in enumerate(sizes) if s > 260]
+    biggest = int(numpy.argmax(sizes)) + 1
+    for n, i in enumerate(sorted(kept, key=lambda i: -sizes[i - 1])):
+        keep = numpy.isin(pieces, [i] + ([j + 1 for j, s in enumerate(sizes) if s <= 260] if i == biggest else []))
+        keep = ndimage.binary_dilation(keep, iterations=3)
+        piece = pixels.copy()
+        piece[..., 3] = piece[..., 3] * keep
+        part = Image.fromarray(piece)
+        box = part.getbbox()
+        part = part.crop(box)
+        for folder in (res / "drawable-nodpi", root / "assets/art"):
+            part.save(folder / f"part_{name}_{n}.webp", quality=88)
+        rows.append(f'    ("{name}", [{", ".join(map(str, box))}]),')
+(root / "core/src/art.rs").write_text(f"""//! Where the pieces of every picture belong. Written by tools/art.py.
+
+/// Left, top, right and bottom of `part_<picture>_<n>`, in a picture of 840 by 840. The biggest piece comes first.
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
+pub struct ArtPart {{
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}}
+
+#[uniffi::export]
+pub fn art_parts(name: String) -> Vec<ArtPart> {{
+    PARTS.iter().filter(|(n, _)| *n == name).map(|(_, b)| ArtPart {{ left: b[0] as f32, top: b[1] as f32, right: b[2] as f32, bottom: b[3] as f32 }}).collect()
+}}
+
+const PARTS: [(&str, [u16; 4]); {len(rows)}] = [
+{chr(10).join(rows)}
+];
+""", encoding="utf-8", newline="\n")
+print(len(rows), "pieces")
