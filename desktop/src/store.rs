@@ -42,6 +42,14 @@ pub fn outbox() -> PathBuf {
     to
 }
 
+/// What was sent long ago does not have to lie around. A week is enough for anything still on its way.
+pub fn sweep_outbox() {
+    let old = |f: &std::fs::DirEntry| f.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|a| a.as_secs() > 7 * 86_400));
+    for f in std::fs::read_dir(outbox()).into_iter().flatten().flatten().filter(old) {
+        let _ = std::fs::remove_file(f.path());
+    }
+}
+
 pub fn start(slot: u8, demo: bool, run: u32, to: UnboundedSender<News>) -> Result<Arc<Engine>> {
     let library = if cfg!(windows) { "tdjson.dll" } else if cfg!(target_os = "macos") { "libtdjson.dylib" } else { "libtdjson.so" };
     let engine = Engine::new(
