@@ -55,7 +55,7 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.5.0")
     implementation("androidx.camera:camera-lifecycle:1.5.0")
     implementation("androidx.camera:camera-view:1.5.0")
-    implementation("io.github.kyant0:backdrop:1.0.6")
+    implementation("io.github.kyant0:backdrop:2.0.2")
     implementation("net.java.dev.jna:jna:5.19.1@aar")
     implementation("com.airbnb.android:lottie-compose:6.7.1")
     implementation("androidx.exifinterface:exifinterface:1.4.1")
