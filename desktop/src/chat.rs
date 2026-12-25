@@ -1,0 +1,1660 @@
+//! The open chat: messages, the field to write in, stickers, the viewer and the profile.
+
+use crate::sheet::{Sheet, timer_name};
+use crate::sound::Recorder;
+use crate::style::*;
+use crate::window::*;
+use crate::{files, store};
+use gpui_kit::component::input::Textarea;
+use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use serde_json::json;
+use std::ops::Range;
+use std::path::PathBuf;
+use std::time::Duration;
+use telelink_core::*;
+
+/// What a message looks like in one line.
+pub fn in_short(m: &MessageRow) -> String {
+    if !m.text.trim().is_empty() {
+        return m.text.replace('\n', " ");
+    }
+    match m.body {
+        Body::Photo => "Photo",
+        Body::Video => "Video",
+        Body::Gif => "GIF",
+        Body::Voice => "Voice message",
+        Body::VideoNote => "Video message",
+        Body::Sticker => "Sticker",
+        Body::Audio => "Music",
+        Body::Location => "Location",
+        Body::Contact => "Contact",
+        Body::Poll => "Poll",
+        Body::Call => "Call",
+        _ => "File",
+    }
+    .into()
+}
+
+/// Where the addresses in a text are, and what they open.
+fn links(text: &str) -> Vec<(Range<usize>, String)> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for word in text.split_inclusive(char::is_whitespace) {
+        let start = at + word.find(|c: char| !matches!(c, '(' | '[' | '<' | '"' | '\'')).unwrap_or(0);
+        let shown = text[start..at + word.len()].trim_end().trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '>', '"', '\'']);
+        let low = shown.to_lowercase();
+        at += word.len();
+        let whole = low.starts_with("https://") || low.starts_with("http://");
+        if (whole && shown.len() > 9) || (low.starts_with("www.") && shown.len() > 6) || (low.starts_with("t.me/") && shown.len() > 5) {
+            out.push((start..start + shown.len(), if whole { shown.into() } else { format!("https://{shown}") }));
+        }
+    }
+    out
+}
+
+/// Bot commands inside a text.
+fn slashes(text: &str) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for word in text.split_inclusive(char::is_whitespace) {
+        let shown = word.trim_end().trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
+        if let Some(name) = shown.strip_prefix('/')
+            && name.starts_with(|c: char| c.is_ascii_alphabetic())
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '@'))
+        {
+            out.push(at..at + shown.len());
+        }
+        at += word.len();
+    }
+    out
+}
+
+fn only_emoji(text: &str) -> bool {
+    !text.is_empty() && text.len() <= 32 && text.chars().all(|c| c as u32 > 0x2190 && !c.is_alphabetic() || matches!(c as u32, 0x200D | 0xFE0F))
+}
+
+pub fn size_name(bytes: i64) -> String {
+    match bytes {
+        ..1_000 => format!("{bytes} B"),
+        ..1_000_000 => format!("{} kB", bytes / 1_000),
+        ..1_000_000_000 => format!("{:.1} MB", bytes as f64 / 1e6),
+        _ => format!("{:.1} GB", bytes as f64 / 1e9),
+    }
+}
+
+impl TeleLink {
+    pub fn conversation(&mut self, e: &Engine, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let Some(chat) = self.chat() else {
+            return div()
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(self.nothing("art_welcome", "Pick up where you left off", "Choose a chat on the left."))
+                .into_any_element();
+        };
+        let wide = window.viewport_size().width > px(1080.);
+        let profile = self.profile.then(|| self.profile_panel(e, &chat, wide, cx));
+        if !wide && let Some(profile) = profile {
+            return profile;
+        }
+        let behind = self.behind(&chat.id.to_string(), 28., cx);
+        let empty = self.messages.is_empty();
+        let far = !empty && (self.apart || self.history.logical_scroll_top().item_ix + 14 < self.messages.len());
+        let here = cx.entity().downgrade();
+        self.history.set_scroll_handler(move |seen, _, cx| {
+            let (first, last) = (seen.visible_range.start, seen.visible_range.end);
+            // Outside the current update: the list is being scrolled right now.
+            let here = here.clone();
+            cx.defer(move |cx| {
+                let _ = here.update(cx, |this, cx| {
+                    if first < 6 {
+                        this.with_chat(|e, id| e.load_older(id));
+                    }
+                    if this.apart && this.target.is_none() && last + 4 > this.messages.len() {
+                        this.with_chat(|e, id| e.load_newer(id));
+                    }
+                    cx.notify();
+                });
+            });
+        });
+        let column = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(behind)
+            .child(
+                div()
+                    .size_full()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .child(self.chat_head(&chat, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .relative()
+                            .child(if empty {
+                                div().size_full().flex().items_center().justify_center().child(self.blank_chat(&chat, cx)).into_any_element()
+                            } else {
+                                list(self.history.clone(), cx.processor(move |this, i, _, cx| this.message(i, cx))).size_full().into_any_element()
+                            })
+                            .vertical_scrollbar(&self.history)
+                            .when(far, |d| {
+                                d.child(div().absolute().right(px(16.)).bottom(px(10.)).child(arrive(
+                                    self.motion,
+                                    "newest-in",
+                                    0.,
+                                    self.tap("newest", "Newest messages")
+                                        .relative()
+                                        .size(px(44.))
+                                        .rounded_full()
+                                        .bg(p.solid)
+                                        .shadow_md()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(icon("caret-left", p.accent, 19.).with_transformation(Transformation::rotate(radians(-std::f32::consts::FRAC_PI_2))))
+                                        .on_click(cx.listener(|this, _, _, cx| this.newest(cx))),
+                                )))
+                            }),
+                    )
+                    .children(self.foot(&chat, cx)),
+            )
+            .on_drop(cx.listener(|this, dropped: &ExternalPaths, window, cx| {
+                let all: Vec<PathBuf> = dropped.paths().iter().filter(|p| p.is_file()).cloned().collect();
+                if this.chat().is_some_and(|c| c.can_send) && !all.is_empty() {
+                    this.open_sheet(Sheet::Files(all), window, cx);
+                }
+            }));
+        div().flex_1().min_w_0().h_full().flex().gap(px(12.)).child(column).children(profile).into_any_element()
+    }
+
+    fn sponsored(&self, ad: Ad, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let url = ad.url.clone();
+        div()
+            .mt(px(12.))
+            .p(px(14.))
+            .rounded(px(20.))
+            .bg(p.solid)
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(div().text_size(self.t(13.)).text_color(p.muted).child("Sponsored"))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(ad.title))
+            .child(ad.text)
+            .when(!url.is_empty(), |d| {
+                d.child(self.pill("ad", if ad.button.is_empty() { "Open".into() } else { ad.button }).mt(px(6.)).on_click(cx.listener(move |this, _, _, cx| {
+                    this.with_chat(|e, id| e.open_ad(id));
+                    cx.open_url(&url);
+                })))
+            })
+            .into_any_element()
+    }
+
+    fn chat_head(&self, chat: &ChatRow, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let bar = glass(&p).m(px(8.)).flex_none().relative();
+        if let Some(found) = &self.finding {
+            return self.finder_bar(found, cx);
+        }
+        let typing = chat.activity.as_deref() == Some("typing");
+        let status: Option<String> = chat.activity.clone().or_else(|| (chat.timer > 0).then(|| format!("Messages last {}", timer_name(chat.timer)))).or_else(|| {
+            if chat.online {
+                return Some("Online".into());
+            }
+            Some(
+                match chat.kind {
+                    ChatKind::Group => "Group",
+                    ChatKind::Channel => "Channel",
+                    ChatKind::Bot => "Bot",
+                    _ => return None,
+                }
+                .into(),
+            )
+        });
+        let (user, name) = (chat.user_id, chat.title.clone());
+        bar.h(px(58.))
+            .rounded_full()
+            .pl(px(8.))
+            .pr(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(
+                self.tap("details", format!("About {}", chat.title))
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(11.))
+                    .child(face(&p, chat.id, &chat.title, chat.avatar.as_deref(), 42., false))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.))
+                                    .when(chat.spam, |d| d.child(spam_mark()))
+                                    .when(chat.secret.is_some(), |d| d.child(icon("lock-fill", p.accent, 14.)))
+                                    .child(div().truncate().text_size(self.t(16.)).font_weight(FontWeight::SEMIBOLD).child(chat.title.clone())),
+                            )
+                            .when_some(status, |d, s| {
+                                d.child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.))
+                                        .text_size(self.t(13.))
+                                        .text_color(if chat.activity.is_some() { p.accent } else { p.muted })
+                                        .child(s)
+                                        .when(typing, |d| d.child(dots(self.motion, "head-typing", p.accent))),
+                                )
+                            }),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| if this.profile { this.close_profile(); cx.notify() } else { this.open_profile(window, cx) })),
+            )
+            .when(chat.kind == ChatKind::Person, |d| {
+                d.child(self.soft("call", "phone-fill", "Call").on_click(cx.listener(move |this, _, _, cx| {
+                    (this.sheet, this.at) = (Some(Sheet::Call(user, name.clone())), None);
+                    cx.notify();
+                })))
+            })
+            .child(self.soft("find", "magnifying-glass", "Search in this chat").on_click(cx.listener(|this, _, window, cx| {
+                this.finding = Some(Findings::default());
+                this.finder.update(cx, |f, cx| {
+                    f.set_value("", window, cx);
+                    f.focus(window, cx);
+                });
+                cx.notify();
+            })))
+            .into_any_element()
+    }
+
+    /// One message with the title of its day, or the sponsored message at the very end.
+    fn message(&mut self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let Some(m) = self.messages.get(i).cloned() else {
+            // Telegram's terms: a channel's sponsored message has to stay visible.
+            let ad = self.engine.as_ref().zip(self.open).and_then(|(e, id)| e.ad(id));
+            return div().px(px(18.)).pb(px(8.)).children(ad.map(|ad| self.sponsored(ad, cx))).into_any_element();
+        };
+        let before = i.checked_sub(1).and_then(|i| self.messages.get(i));
+        let new_day = before.is_none_or(|b| local(b.time).date_naive() != local(m.time).date_naive());
+        let follows = !new_day && before.is_some_and(|b| b.outgoing == m.outgoing && b.sender == m.sender && b.body != Body::Notice);
+        let group = self.chat().is_some_and(|c| c.kind == ChatKind::Group);
+        // A sent message gets a new number later; it must not come in a second time.
+        let fresh = i + 3 >= self.messages.len() && self.known != 0 && m.id > self.known && (!m.outgoing || self.choices.demo || m.delivery == Delivery::Sending);
+        let lit = self.lit == Some(m.id);
+        let row = div().relative().child(self.bubble(&m, follows, group && !follows, cx));
+        div()
+            .px(px(18.))
+            .when(lit, |d| d.bg(alpha(p.accent, 0.22)).rounded(px(20.)))
+            .when(new_day, |d| {
+                d.child(
+                    div()
+                        .py(px(12.))
+                        .flex()
+                        .justify_center()
+                        .child(div().px(px(12.)).py(px(4.)).rounded_full().bg(alpha(p.solid, 0.75)).text_size(self.t(13.)).text_color(p.muted).font_weight(FontWeight::MEDIUM).child(day_name(m.time))),
+                )
+            })
+            .child(arrive(self.motion && fresh, ("new", m.id as u64), 0., row))
+            .into_any_element()
+    }
+
+    fn blank_chat(&self, chat: &ChatRow, cx: &mut Context<Self>) -> AnyElement {
+        if chat.kind == ChatKind::Bot {
+            return div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(self.nothing("art_empty", "Say hello to this bot", "Press Start and it will answer."))
+                .child(self.pill("start", "Start").on_click(cx.listener(|this, _, window, cx| this.say("/start".into(), window, cx))))
+                .into_any_element();
+        }
+        if self.target.is_some() {
+            return dots(self.motion, "going", self.p.accent);
+        }
+        self.nothing("art_empty", "Nothing here yet", format!("Say hello to {}.", first_name(&chat.title)))
+    }
+
+    /// Shows a message however far back it is.
+    pub fn jump(&mut self, id: i64, cx: &mut Context<Self>) {
+        if let Some(i) = self.messages.iter().position(|m| m.id == id) {
+            // One message above it stays visible, so it does not hide under the bar.
+            self.history.scroll_to(ListOffset { item_ix: i.saturating_sub(1), offset_in_item: px(0.) });
+            (self.target, self.lit) = (None, Some(id));
+            self.later(1600, cx, move |this, _| {
+                if this.lit == Some(id) {
+                    this.lit = None;
+                }
+            });
+            return cx.notify();
+        }
+        if self.target == Some(id) {
+            return; // Still on its way.
+        }
+        self.target = Some(id);
+        if let (Some(e), Some(chat)) = (self.engine.clone(), self.open) {
+            e.go_to(chat, id);
+            self.load(&e, chat);
+        }
+        self.later(8000, cx, move |this, cx| {
+            if this.target == Some(id) {
+                this.target = None;
+                this.tell("That message could not be found.", cx);
+            }
+        });
+        cx.notify();
+    }
+
+    fn newest(&mut self, cx: &mut Context<Self>) {
+        if let (Some(e), Some(chat)) = (self.engine.clone(), self.open) {
+            self.target = None;
+            e.go_to_newest(chat);
+            self.load(&e, chat);
+        }
+        self.history.scroll_to_end();
+        cx.notify();
+    }
+
+    // Bubbles
+
+    fn bubble(&self, m: &MessageRow, follows: bool, named: bool, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        if m.body == Body::Notice {
+            let text = if m.sender.trim().is_empty() { m.text.clone() } else { format!("{}: {}", m.sender, m.text) };
+            return div().py(px(8.)).flex().justify_center().child(div().px(px(12.)).py(px(3.)).rounded_full().bg(alpha(p.solid, 0.7)).text_size(self.t(13.)).text_color(p.muted).child(text)).into_any_element();
+        }
+        let (ink, quiet): (Rgba, Rgba) = if m.outgoing { (rgb(0xFFFFFF), p.mine_muted) } else { (p.text, p.muted) };
+        let tight = self.corners.min(7.);
+        let near = px(if follows { tight } else { self.corners });
+        let (big, tight) = (px(self.corners), px(tight));
+        let bare = matches!(m.body, Body::Sticker | Body::VideoNote);
+        let picture = matches!(m.body, Body::Photo | Body::Video | Body::Gif);
+        let mark = match m.delivery {
+            Delivery::Sending => Some(("clock-bold", quiet)),
+            Delivery::Sent => Some(("check-bold", quiet)),
+            Delivery::Read => Some(("checks-bold", if bare { p.accent } else { rgb(READ) })),
+            Delivery::Failed => Some(("warning-circle-bold", if bare { p.danger } else { rgb(UNREAD) })),
+            Delivery::Received => None,
+        };
+        let faint = if bare { p.muted } else { quiet };
+        let mut inside = div().flex().flex_col();
+        if (named && !m.outgoing) || m.forwarded.is_some() || m.reply.is_some() {
+            inside = inside.child(
+                div()
+                    .px(px(14.))
+                    .pt(px(8.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .when(named && !m.outgoing, |d| d.child(div().text_size(self.t(13.)).font_weight(FontWeight::SEMIBOLD).text_color(p.accent).child(m.sender.clone())))
+                    .when_some(m.forwarded.clone(), |d, from| d.child(div().text_size(self.t(13.)).font_weight(FontWeight::MEDIUM).text_color(faint).child(format!("Forwarded from {from}"))))
+                    .when_some(m.reply.clone(), |d, r| {
+                        let to = r.message_id;
+                        d.child(
+                            self.tap(("answered", m.id as u64), "Go to the answered message")
+                                .px(px(10.))
+                                .py(px(5.))
+                                .rounded(px(12.))
+                                .bg(alpha(faint, 0.18))
+                                .child(div().text_size(self.t(13.)).font_weight(FontWeight::SEMIBOLD).truncate().child(if r.sender.trim().is_empty() { "Reply".into() } else { r.sender }))
+                                .child(div().text_size(self.t(14.)).text_color(faint).truncate().child(r.text.replace('\n', " ")))
+                                .on_click(cx.listener(move |this, _, _, cx| this.jump(to, cx))),
+                        )
+                    }),
+            );
+        }
+        inside = match m.body {
+            Body::Photo | Body::Video | Body::Gif => inside.child(self.preview(m, cx)),
+            Body::Sticker | Body::VideoNote => inside.child(self.sticker(m, cx)),
+            Body::Voice => inside.child(div().px(px(14.)).pt(px(9.)).child(self.voice(m, ink, quiet, cx))),
+            Body::Audio | Body::File => inside.child(div().px(px(14.)).pt(px(10.)).child(self.file(m, ink, quiet, cx))),
+            Body::Location => inside.child(div().px(px(14.)).pt(px(10.)).child(self.place(m, ink, quiet, cx))),
+            Body::Contact => inside.children(m.media.as_ref().map(|c| {
+                let user = c.user_id;
+                self.tap(("contact", m.id as u64), format!("Open {}", c.name))
+                    .px(px(14.))
+                    .pt(px(10.))
+                    .flex()
+                    .items_center()
+                    .gap(px(11.))
+                    .child(face(&p, c.user_id, &c.name, None, 44., false))
+                    .child(div().child(div().font_weight(FontWeight::SEMIBOLD).child(c.name.clone())).child(div().text_size(self.t(14.)).text_color(quiet).child(c.detail.clone())))
+                    .on_click(cx.listener(move |this, _, _, _| {
+                        if let (Some(e), true) = (&this.engine, user != 0) {
+                            e.open_person(user);
+                        }
+                    }))
+            })),
+            Body::Poll => inside.child(div().px(px(14.)).pt(px(10.)).child(self.ballot(m, ink, quiet, cx))),
+            Body::Call => inside.child(
+                div()
+                    .px(px(14.))
+                    .pt(px(10.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(icon(if m.text.to_lowercase().contains("video") { "video-camera-fill" } else { "phone-fill" }, ink, 20.))
+                    .child(if m.seconds > 0 { format!("{}, {}", m.text, length(m.seconds)) } else { m.text.clone() }),
+            ),
+            _ => inside,
+        };
+        if !m.text.trim().is_empty() && !matches!(m.body, Body::Poll | Body::Call) {
+            let large = m.body == Body::Text && only_emoji(&m.text);
+            inside = inside.child(div().px(px(14.)).pt(px(8.)).when(large, |d| d.text_size(self.t(38.)).line_height(self.t(48.))).child(self.linked(("text", m.id as u64), &m.text, cx)));
+        }
+        if let Some(l) = m.link.as_ref().filter(|l| !l.title.is_empty() || !l.text.is_empty()) {
+            let url = l.url.clone();
+            inside = inside.child(
+                div().px(px(14.)).pt(px(7.)).child(
+                    self.tap(("card", m.id as u64), format!("Open {}", l.url))
+                        .px(px(12.))
+                        .py(px(8.))
+                        .rounded(px(14.))
+                        .bg(alpha(quiet, 0.16))
+                        .hover(|s| s.bg(alpha(quiet, 0.26)))
+                        .when(!l.site.is_empty(), |d| d.child(div().text_size(self.t(13.)).font_weight(FontWeight::SEMIBOLD).text_color(quiet).child(l.site.clone())))
+                        .when(!l.title.is_empty(), |d| d.child(div().font_weight(FontWeight::SEMIBOLD).child(l.title.clone())))
+                        .when(!l.text.is_empty(), |d| d.child(div().text_size(self.t(14.)).max_h(px(80.)).overflow_hidden().child(l.text.clone())))
+                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                ),
+            );
+        }
+        inside = inside.child(
+            div().flex().justify_end().child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .pl(px(14.))
+                    .pr(px(12.))
+                    .pt(px(2.))
+                    .pb(px(7.))
+                    .when(bare, |d| d.px(px(9.)).py(px(3.)).rounded_full().bg(p.solid))
+                    .text_size(self.t(12.))
+                    .text_color(faint)
+                    .when(m.edited, |d| d.child("Edited"))
+                    .child(clock(m.time))
+                    .when_some(mark, |d, (name, color)| d.child(icon(name, color, 14.))),
+            ),
+        );
+        let row = m.clone();
+        let heart = m.clone();
+        let body = inside
+            .id(("message", m.id as u64))
+            .max_w(px(500.))
+            .when(picture, |d| d.w(px(340.)))
+            .when(!bare, |d| d.bg(if m.outgoing { p.mine } else { p.theirs }))
+            .map(|d| {
+                if m.outgoing {
+                    d.rounded_l(big).rounded_tr(near).rounded_br(tight)
+                } else {
+                    d.rounded_r(big).rounded_tl(near).rounded_bl(tight)
+                }
+            })
+            .overflow_hidden()
+            .text_color(if bare { p.text } else { ink })
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    (this.sheet, this.at) = (Some(Sheet::Message(Box::new(row.clone()))), Some(e.position));
+                    cx.notify();
+                }),
+            )
+            .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
+                if e.click_count() == 2 {
+                    this.react(&heart, "❤", cx);
+                }
+            }));
+        div()
+            .flex()
+            .flex_col()
+            .map(|d| if m.outgoing { d.items_end() } else { d.items_start() })
+            .mt(px(if follows { 3. } else { 9. }))
+            .child(body)
+            .children(m.buttons.iter().enumerate().map(|(r, row)| {
+                div().w_full().max_w(px(400.)).pt(px(5.)).flex().gap(px(5.)).children(row.iter().enumerate().map(|(i, b)| {
+                    let (id, press) = (m.id, b.clone());
+                    self.tap(SharedString::from(format!("button-{id}-{r}-{i}")), b.text.clone())
+                        .flex_1()
+                        .min_h(px(40.))
+                        .px(px(10.))
+                        .py(px(8.))
+                        .rounded(px(14.))
+                        .bg(p.solid)
+                        .hover(|s| s.bg(mix(p.solid, p.accent, 0.16)))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_center()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.accent)
+                        .child(b.text.clone())
+                        .on_click(cx.listener(move |this, _, _, _| this.with_chat(|e, chat| e.press_button(chat, id, press.clone()))))
+                }))
+            }))
+            .when(!m.reactions.is_empty(), |d| {
+                d.child(div().relative().flex().flex_wrap().gap(px(5.)).pt(px(4.)).children(m.reactions.iter().enumerate().map(|(i, r)| {
+                    let (row, emoji) = (m.clone(), r.emoji.clone());
+                    let flying = self.bursts.iter().filter(|b| b.1 == m.id && b.2 == r.emoji).map(|b| burst(b.0, &r.emoji)).collect::<Vec<_>>();
+                    self.tap(SharedString::from(format!("reaction-{}-{i}", m.id)), format!("{} {}", r.emoji, r.count))
+                        .relative()
+                        .px(px(10.))
+                        .py(px(3.))
+                        .rounded_full()
+                        .bg(if r.mine { p.accent } else { p.solid })
+                        .text_color(if r.mine { p.on_accent } else { p.text })
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .text_size(self.t(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(r.emoji.clone())
+                        .child(r.count.to_string())
+                        .children(flying.into_iter().map(deferred))
+                        .on_click(cx.listener(move |this, _, _, cx| this.react(&row, &emoji, cx)))
+                })))
+            })
+            .into_any_element()
+    }
+
+    pub fn react(&mut self, m: &MessageRow, emoji: &str, cx: &mut Context<Self>) {
+        let on = !m.reactions.iter().any(|r| r.mine && r.emoji == emoji);
+        if let Some(e) = &self.engine {
+            e.react(m.chat_id, m.id, emoji.into(), on);
+        }
+        if on && self.motion {
+            self.bursting += 1;
+            let n = self.bursting;
+            self.bursts.push((n, m.id, emoji.into()));
+            self.later(1400, cx, move |this, _| this.bursts.retain(|b| b.0 != n));
+        }
+        cx.notify();
+    }
+
+    /// Text whose addresses can be clicked.
+    fn linked(&self, id: impl Into<ElementId>, text: &str, cx: &mut Context<Self>) -> AnyElement {
+        let mut found = links(text);
+        // In a chat with bots a "/word" can be pressed, as in Telegram.
+        if !self.commands.is_empty() {
+            found.extend(slashes(text).into_iter().map(|r| (r.clone(), text[r].to_owned())));
+            found.sort_by_key(|f| f.0.start);
+        }
+        if found.is_empty() {
+            return SharedString::from(text.to_owned()).into_any_element();
+        }
+        let line = HighlightStyle { underline: Some(UnderlineStyle { thickness: px(1.), color: None, wavy: false }), ..Default::default() };
+        let (places, urls): (Vec<_>, Vec<_>) = found.into_iter().unzip();
+        InteractiveText::new(id, StyledText::new(text.to_owned()).with_highlights(places.iter().cloned().map(|r| (r, line))))
+            .on_click(places, {
+                let here = cx.entity().downgrade();
+                move |i, window, cx| {
+                    if urls[i].starts_with('/') {
+                        let _ = here.update(cx, |this, cx| this.say(urls[i].clone(), window, cx));
+                    } else {
+                        cx.open_url(&urls[i]);
+                    }
+                }
+            })
+            .into_any_element()
+    }
+
+    fn disc(&self, name: &str, size: f32) -> Div {
+        div().size(px(size)).rounded_full().bg(rgba(0x00000099)).flex().items_center().justify_center().child(icon(name, white(), size * 0.46))
+    }
+
+    fn moving(&self, media: &Media) -> Div {
+        let part = if media.size > 0 { (media.moved * 100 / media.size).clamp(0, 100) } else { 0 };
+        div().px(px(12.)).py(px(6.)).rounded_full().bg(rgba(0x00000099)).text_color(white()).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(format!("{part}%"))
+    }
+
+    fn preview(&self, m: &MessageRow, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let media = m.media.clone().unwrap_or_default();
+        let ratio = if media.width > 0 && media.height > 0 { (media.width as f32 / media.height as f32).clamp(0.62, 1.9) } else { 1.25 };
+        let size = size(px(340.), px(340. / ratio));
+        let row = m.clone();
+        let frame = self
+            .tap(("picture", m.id as u64), if m.body == Body::Photo { "Photo" } else { "Video" })
+            .relative()
+            .w(size.width)
+            .h(size.height)
+            .bg(alpha(p.muted, 0.22))
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_click(cx.listener(move |this, _, window, cx| this.view(&row, window, cx)));
+        if m.once {
+            return frame
+                .bg(linear_gradient(135., linear_color_stop(p.sea, 0.), linear_color_stop(p.sand, 1.)))
+                .flex_col()
+                .gap(px(9.))
+                .child(self.disc("fire-fill", 56.))
+                .child(div().px(px(12.)).py(px(4.)).rounded_full().bg(rgba(0x00000099)).text_color(white()).text_size(px(13.)).child(if m.outgoing { "Sent to be seen once" } else { "Click to see it once" }))
+                .into_any_element();
+        }
+        let shown = if m.body == Body::Photo { media.path.clone().or(media.thumb.clone()) } else { media.thumb.clone() };
+        frame
+            .children(shown.map(|f| img(PathBuf::from(f)).absolute().inset_0().size_full().object_fit(ObjectFit::Cover)))
+            .map(|d| {
+                if media.active && media.path.is_none() {
+                    d.child(self.moving(&media))
+                } else if m.body != Body::Photo {
+                    d.child(self.disc("play-fill", 56.))
+                } else if media.file == 0 && media.path.is_none() {
+                    d.child(icon("image-fill", p.muted, 40.))
+                } else if media.path.is_none() {
+                    d.child(self.disc("download-simple", 56.))
+                } else {
+                    d
+                }
+            })
+            .when(m.body == Body::Video, |d| {
+                d.child(div().absolute().top(px(9.)).left(px(9.)).px(px(8.)).py(px(2.)).rounded_full().bg(rgba(0x00000099)).text_color(white()).text_size(px(12.)).child(length(m.seconds)))
+            })
+            .into_any_element()
+    }
+
+    fn sticker(&self, m: &MessageRow, cx: &mut Context<Self>) -> AnyElement {
+        let Some(media) = m.media.clone() else { return div().into_any_element() };
+        let note = m.body == Body::VideoNote;
+        // Moving stickers show their still picture here.
+        let still = if !note && media.path.as_ref().is_some_and(|f| f.ends_with(".webp")) { media.path.clone() } else { media.thumb.clone() };
+        let row = m.clone();
+        self.tap(("sticker", m.id as u64), if note { "Video message" } else { "Sticker" })
+            .size(px(180.))
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .children(still.map(|f| {
+                let i = img(PathBuf::from(f)).size_full();
+                if note { i.rounded_full().object_fit(ObjectFit::Cover) } else { i.object_fit(ObjectFit::Contain) }
+            }))
+            .when(note, |d| d.child(div().absolute().inset_0().flex().items_center().justify_center().child(if media.active { self.moving(&media) } else { self.disc("play-fill", 54.) })))
+            .when(note, |d| d.on_click(cx.listener(move |this, _, window, cx| this.view(&row, window, cx))))
+            .into_any_element()
+    }
+
+    fn handle(&self, m: &MessageRow, picture: &str, label: &'static str, ink: Rgba) -> Tap {
+        let (back, tone) = if m.outgoing { (alpha(ink, 0.2), ink) } else { (alpha(self.p.accent, 0.16), self.p.accent) };
+        let media = m.media.clone().unwrap_or_default();
+        let base = self.tap(("handle", m.id as u64), label).size(px(46.)).flex_none().rounded_full().bg(back).flex().items_center().justify_center();
+        if media.active {
+            let part = if media.size > 0 { media.moved * 100 / media.size } else { 0 };
+            base.child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(tone).child(format!("{part}%")))
+        } else {
+            base.child(icon(picture, tone, 21.))
+        }
+    }
+
+    pub fn play(&mut self, m: &MessageRow, cx: &mut Context<Self>) {
+        let media = m.media.clone().unwrap_or_default();
+        let Some(path) = media.path else {
+            if let (Some(e), true) = (&self.engine, media.file != 0) {
+                e.download(media.file);
+            }
+            return;
+        };
+        let new = self.player.path.as_deref() != Some(&path);
+        if let Err(e) = self.player.toggle(&path) {
+            return self.tell(format!("That could not be played: {e}"), cx);
+        }
+        if new {
+            // Tells the sender it was heard. Anything that disappears starts its time now.
+            if let (Some(e), false) = (&self.engine, m.outgoing) {
+                e.open_content(m.chat_id, m.id);
+            }
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_millis(90)).await;
+                    let more = this.update(cx, |this, cx| {
+                        cx.notify();
+                        if this.player.ended() {
+                            this.player.stop();
+                        }
+                        this.player.path.as_deref() == Some(&path)
+                    });
+                    if !more.unwrap_or(false) {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    fn voice(&self, m: &MessageRow, ink: Rgba, quiet: Rgba, cx: &mut Context<Self>) -> AnyElement {
+        let media = m.media.clone().unwrap_or_default();
+        let mine = media.path.is_some() && self.player.path == media.path;
+        let playing = mine && self.player.playing();
+        let place = if mine { self.player.place() } else { 0. };
+        let most = media.waveform.iter().copied().max().unwrap_or(1).max(1) as f32;
+        const N: usize = 38;
+        let row = m.clone();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(11.))
+            .child(self.handle(m, if playing { "pause-fill" } else { "play-fill" }, if playing { "Pause" } else { "Play voice message" }, ink).on_click(cx.listener(move |this, _, _, cx| this.play(&row, cx))))
+            .child(
+                div()
+                    .child(div().h(px(28.)).flex().items_center().children((0..N).map(|i| {
+                        let v = if media.waveform.is_empty() { 0.2 } else { media.waveform[i * media.waveform.len() / N] as f32 / most };
+                        let on = mine && i as f32 / N as f32 <= place;
+                        div()
+                            .id(("bar", i))
+                            .h_full()
+                            .w(px(5.))
+                            .flex()
+                            .items_center()
+                            .child(div().w(px(3.)).h(px(3.5 + 24. * v)).rounded_full().bg(if on { ink } else { alpha(quiet, 0.6) }))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if mine {
+                                    this.player.seek(i as f32 / N as f32);
+                                    cx.notify();
+                                }
+                            }))
+                    })))
+                    .child(div().text_size(self.t(13.)).text_color(quiet).child(length(if mine { (m.seconds as f32 * place) as u32 } else { m.seconds }))),
+            )
+            .when(mine, |d| {
+                let speed = if self.player.speed == 1.5 { "1.5x".into() } else { format!("{}x", self.player.speed as u32) };
+                d.child(self.tap(("speed", m.id as u64), "Playback speed").px(px(9.)).py(px(4.)).rounded_full().bg(alpha(quiet, 0.25)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(speed).on_click(cx.listener(|this, _, _, cx| {
+                    this.player.faster();
+                    cx.notify();
+                })))
+            })
+            .into_any_element()
+    }
+
+    fn file(&self, m: &MessageRow, ink: Rgba, quiet: Rgba, cx: &mut Context<Self>) -> AnyElement {
+        let media = m.media.clone().unwrap_or_default();
+        let song = m.body == Body::Audio;
+        let playing = song && media.path.is_some() && self.player.path == media.path && self.player.playing();
+        let (picture, label) = match (&media.path, song) {
+            _ if playing => ("pause-fill", "Pause"),
+            (_, true) => ("play-fill", "Play"),
+            (None, _) => ("download-simple", "Download"),
+            _ => ("file-fill", "Open"),
+        };
+        let mut detail: Vec<String> = Vec::new();
+        if !media.detail.trim().is_empty() {
+            detail.push(media.detail.clone());
+        }
+        if song {
+            detail.push(length(m.seconds));
+        }
+        if media.size > 0 {
+            detail.push(size_name(media.size));
+        }
+        let row = m.clone();
+        let path = media.path.clone();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(11.))
+            .child(self.handle(m, picture, label, ink).on_click(cx.listener(move |this, _, _, cx| match &path {
+                Some(path) if !song => this.open_file(PathBuf::from(path), cx),
+                _ => this.play(&row, cx),
+            })))
+            .child(
+                div()
+                    .min_w_0()
+                    .max_w(px(300.))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(if media.name.is_empty() { "File".into() } else { media.name }))
+                    .child(div().text_size(self.t(13.)).text_color(quiet).truncate().child(detail.join(", "))),
+            )
+            .into_any_element()
+    }
+
+    /// Programs that arrive in a chat are only shown in their folder, never started from here.
+    fn open_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        const RUNS: [&str; 21] =
+            ["exe", "msi", "bat", "cmd", "com", "scr", "ps1", "vbs", "vbe", "js", "jse", "wsf", "hta", "lnk", "reg", "jar", "msix", "appx", "url", "pif", "cpl"];
+        let end = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if RUNS.contains(&end.as_str()) {
+            cx.reveal_path(&path);
+            self.tell("This file can run a program, so it is only shown in its folder. Start it there if you trust the sender.", cx);
+        } else {
+            cx.open_with_system(&path);
+        }
+    }
+
+    fn place(&self, m: &MessageRow, ink: Rgba, quiet: Rgba, _: &mut Context<Self>) -> AnyElement {
+        let at = m.media.clone().unwrap_or_default();
+        let (back, tone) = if m.outgoing { (alpha(ink, 0.2), ink) } else { (alpha(self.p.accent, 0.16), self.p.accent) };
+        let url = format!("https://www.openstreetmap.org/?mlat={0}&mlon={1}#map=16/{0}/{1}", at.latitude, at.longitude);
+        self.tap(("place", m.id as u64), "Open in maps")
+            .flex()
+            .items_center()
+            .gap(px(11.))
+            .child(div().size(px(46.)).rounded_full().bg(back).flex().items_center().justify_center().child(icon("map-pin-fill", tone, 23.)))
+            .child(
+                div()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(if at.name.is_empty() { "Location".into() } else { at.name }))
+                    .child(div().text_size(self.t(13.)).text_color(quiet).child(if at.detail.is_empty() { "Open in maps".into() } else { at.detail })),
+            )
+            .on_click(move |_, _, cx| cx.open_url(&url))
+            .into_any_element()
+    }
+
+    fn ballot(&self, m: &MessageRow, ink: Rgba, quiet: Rgba, cx: &mut Context<Self>) -> AnyElement {
+        let Some(poll) = m.poll.clone() else { return div().into_any_element() };
+        let voted = poll.options.iter().any(|o| o.chosen);
+        let open = !voted && !poll.closed;
+        let id = m.id;
+        let picks = self.votes.get(&id).cloned().unwrap_or_default();
+        let count = if poll.voters == 1 { "1 vote".into() } else { format!("{} votes", poll.voters) };
+        let link = |name: &'static str, text: String| self.tap((name, id as u64), text.clone()).text_size(self.t(14.)).font_weight(FontWeight::SEMIBOLD).child(text);
+        div()
+            .min_w(px(250.))
+            .flex()
+            .flex_col()
+            .gap(px(7.))
+            .child(div().text_size(self.t(16.)).font_weight(FontWeight::SEMIBOLD).child(poll.question.clone()))
+            .children(poll.options.iter().enumerate().map(|(i, o)| {
+                let many = poll.multiple;
+                let on = o.chosen || picks.contains(&(i as i32));
+                let fill = div().absolute().left_0().top_0().bottom_0().rounded(px(13.)).bg(alpha(quiet, 0.3));
+                let part = o.percent as f32 / 100.;
+                self.tap(SharedString::from(format!("vote-{id}-{i}")), o.text.clone())
+                    .relative()
+                    .rounded(px(13.))
+                    .overflow_hidden()
+                    .bg(alpha(quiet, 0.16))
+                    .when(!open, |d| {
+                        d.child(if self.motion {
+                            fill.with_animation(SharedString::from(format!("fill-{id}-{i}-{part}")), Animation::new(Duration::from_millis(450)), move |f, t| f.w(relative(part * out(t)))).into_any_element()
+                        } else {
+                            fill.w(relative(part)).into_any_element()
+                        })
+                    })
+                    .child(
+                        div()
+                            .relative()
+                            .px(px(12.))
+                            .py(px(8.))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .when(on, |d| d.child(icon("check-bold", ink, 14.)))
+                            .child(div().flex_1().child(o.text.clone()))
+                            .when(!open, |d| d.child(div().text_size(self.t(14.)).font_weight(FontWeight::SEMIBOLD).child(format!("{}%", o.percent)))),
+                    )
+                    .when(open, |d| {
+                        d.on_click(cx.listener(move |this, _, _, cx| {
+                            if many {
+                                let picks = this.votes.entry(id).or_default();
+                                match picks.iter().position(|v| *v == i as i32) {
+                                    Some(at) => drop(picks.remove(at)),
+                                    None => picks.push(i as i32),
+                                }
+                            } else {
+                                this.with_chat(|e, chat| e.vote(chat, id, vec![i as i32]));
+                            }
+                            cx.notify();
+                        }))
+                    })
+            }))
+            .child(if open && !picks.is_empty() {
+                link("vote", "Vote".into())
+                    .on_click(cx.listener(move |this, _, _, _| {
+                        let picks = this.votes.remove(&id).unwrap_or_default();
+                        this.with_chat(|e, chat| e.vote(chat, id, picks));
+                    }))
+                    .into_any_element()
+            } else if voted && !poll.closed {
+                link("unvote", format!("{count}. Take back my vote")).text_color(quiet).on_click(cx.listener(move |this, _, _, _| this.with_chat(|e, chat| e.vote(chat, id, vec![])))).into_any_element()
+            } else {
+                div().text_size(self.t(13.)).text_color(quiet).child(if poll.closed { format!("{count}, closed") } else { count }).into_any_element()
+            })
+            .into_any_element()
+    }
+
+    // Writing
+
+    fn foot(&mut self, chat: &ChatRow, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = self.p;
+        if !chat.can_send {
+            let state = chat.secret?;
+            let waiting = state == Secret::Pending;
+            return Some(
+                glass(&p)
+                    .m(px(8.))
+                    .px(px(18.))
+                    .py(px(14.))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(icon(if waiting { "hourglass" } else { "lock-open" }, p.accent, 21.))
+                    .child(if waiting { format!("Waiting for {} to come online", first_name(&chat.title)) } else { "This secret chat has ended".into() })
+                    .when(waiting, |d| d.child(dots(self.motion, "waiting", p.accent)))
+                    .into_any_element(),
+            );
+        }
+        let about = self.edit.as_ref().map(|m| ("pencil-simple-bold", "Editing".to_owned(), in_short(m))).or_else(|| {
+            self.reply.as_ref().map(|m| ("arrow-bend-up-left", format!("Replying to {}", if m.outgoing { "yourself" } else { &m.sender }), in_short(m)))
+        });
+        let typed = !self.draft.read(cx).value().trim().is_empty();
+        let main = |id: &'static str, picture: &str, label: &'static str| {
+            let mark = icon(picture, p.on_accent, 20.);
+            let mark = if self.motion {
+                mark.with_animation((id, 1usize), Animation::new(Duration::from_millis(260)), |m, t| m.size(px(20. * over(t).max(0.1)))).into_any_element()
+            } else {
+                mark.into_any_element()
+            };
+            self.tap(id, label).size(px(44.)).flex_none().rounded_full().bg(p.accent).hover(|s| s.opacity(0.88)).flex().items_center().justify_center().child(mark)
+        };
+        let bar = glass(&p).rounded(px(28.)).p(px(5.)).flex().items_end().gap(px(4.));
+        let bar = if let Some(r) = &self.recorder {
+            let bars = r.bars.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let from = bars.len().saturating_sub(70);
+            bar.items_center()
+                .child(self.round("record-stop", "trash", "Throw away", 44.).on_click(cx.listener(|this, _, _, cx| {
+                    this.recorder = None;
+                    cx.notify();
+                })))
+                .child(self.pulse())
+                .child(div().w(px(46.)).font_weight(FontWeight::SEMIBOLD).child(length(r.since.elapsed().as_secs() as u32)))
+                .child(div().flex_1().min_w_0().h(px(28.)).overflow_hidden().flex().items_center().gap(px(2.)).children(bars[from..].iter().map(|v| div().w(px(3.)).flex_none().h(px(3. + *v as f32 * 0.8)).rounded_full().bg(p.accent))))
+                .child(main("record-send", "paper-plane-tilt-fill", "Send voice message").on_click(cx.listener(|this, _, _, cx| {
+                    match this.recorder.take().and_then(Recorder::finish) {
+                        Some(voice) => this.give(voice, SendOptions::default()),
+                        None => this.tell("That was too short to send.", cx),
+                    }
+                    cx.notify();
+                })))
+        } else {
+            // Also next to the text, not only right on it.
+            let draft = self.draft.clone();
+            bar.on_mouse_down(MouseButton::Left, move |_, window, cx| draft.update(cx, |d, cx| d.focus(window, cx)))
+                .child(self.round("attach", "paperclip", "Attach", 44.).on_click(cx.listener(|this, _, window, cx| this.open_sheet(Sheet::Attach, window, cx))))
+                .child(div().flex_1().min_w_0().py(px(6.)).child(Textarea::new(&self.draft).appearance(false).on_paste({
+                    let this = cx.entity().downgrade();
+                    move |item, window, cx| this.update(cx, |this, cx| this.paste(item, window, cx)).unwrap_or(false)
+                })))
+                .when(!self.commands.is_empty() && matches!(self.draft.read(cx).value().as_ref(), "" | "/"), |d| {
+                    let on = !self.draft.read(cx).value().is_empty();
+                    d.child(
+                        self.tap("slash", "Bot commands")
+                            .size(px(44.))
+                            .flex_none()
+                            .rounded_full()
+                            .hover(|s| s.bg(alpha(p.accent, 0.18)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(20.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(if on { p.accent } else { p.muted })
+                            .child("/")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.draft.update(cx, |d, cx| {
+                                    d.set_value(if on { "" } else { "/" }, window, cx);
+                                    d.focus(window, cx);
+                                });
+                                cx.notify();
+                            })),
+                    )
+                })
+                .child(self.round("stickers", "sticker", "Stickers", 44.).when(self.stickers, |d| d.bg(alpha(p.accent, 0.2))).on_click(cx.listener(|this, _, _, cx| {
+                    this.stickers = !this.stickers;
+                    if let (Some(e), true) = (&this.engine, this.stickers) {
+                        e.load_stickers();
+                    }
+                    cx.notify();
+                })))
+                .child(if typed {
+                    main("send", "paper-plane-tilt-fill", "Send")
+                        .on_click(cx.listener(|this, _, window, cx| this.send(SendOptions::default(), window, cx)))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                                this.open_sheet(Sheet::When, window, cx);
+                                this.at = Some(e.position);
+                            }),
+                        )
+                } else {
+                    main("record", "microphone-fill", "Record a voice message").on_click(cx.listener(|this, _, _, cx| this.record(cx)))
+                })
+        };
+        let panel = self.stickers.then(|| self.sticker_panel(cx));
+        let commands = self.command_list(cx);
+        Some(
+            div()
+                .m(px(8.))
+                .flex_none()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .when_some(about, |d, (picture, title, text)| {
+                    d.child(arrive(
+                        self.motion,
+                        "about",
+                        0.,
+                        glass(&p)
+                            .relative()
+                            .pl(px(16.))
+                            .pr(px(6.))
+                            .py(px(5.))
+                            .rounded(px(20.))
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(icon(picture, p.accent, 18.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(div().text_size(self.t(13.)).font_weight(FontWeight::SEMIBOLD).text_color(p.accent).child(title))
+                                    .child(div().text_size(self.t(14.)).truncate().child(text)),
+                            )
+                            .child(self.round("about-close", "x", "Cancel", 34.).on_click(cx.listener(|this, _, window, cx| {
+                                if this.edit.is_some() {
+                                    this.draft.update(cx, |d, cx| d.set_value("", window, cx));
+                                }
+                                (this.edit, this.reply) = (None, None);
+                                cx.notify();
+                            }))),
+                    ))
+                })
+                .children(panel)
+                .children(commands)
+                .child(bar)
+                .into_any_element(),
+        )
+    }
+
+    fn pulse(&self) -> AnyElement {
+        let dot = div().size(px(10.)).flex_none().rounded_full().bg(self.p.danger);
+        if !self.motion {
+            return dot.into_any_element();
+        }
+        dot.with_animation("pulse", Animation::new(Duration::from_millis(1100)).repeat().with_easing(pulsating_between(0.3, 1.)), |d, t| d.opacity(t)).into_any_element()
+    }
+
+    fn record(&mut self, cx: &mut Context<Self>) {
+        self.player.stop();
+        match Recorder::start() {
+            Ok(r) => {
+                let since = r.since;
+                self.recorder = Some(r);
+                cx.spawn(async move |this, cx| {
+                    loop {
+                        cx.background_executor().timer(Duration::from_millis(100)).await;
+                        let more = this.update(cx, |this, cx| {
+                            cx.notify();
+                            this.recorder.as_ref().is_some_and(|r| r.since == since)
+                        });
+                        if !more.unwrap_or(false) {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+            }
+            Err(e) => self.tell(format!("The microphone could not be used: {e}"), cx),
+        }
+        cx.notify();
+    }
+
+    /// Pictures and files from the clipboard are sent, text goes into the field.
+    fn paste(&mut self, item: &ClipboardItem, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let mut all = Vec::new();
+        for e in item.entries() {
+            match e {
+                ClipboardEntry::ExternalPaths(p) => all.extend(p.paths().iter().filter(|p| p.is_file()).cloned()),
+                ClipboardEntry::Image(i) => {
+                    let to = store::outbox().join(format!("picture-{}.png", chrono::Local::now().timestamp_millis()));
+                    // Screenshots can arrive in formats Telegram does not take.
+                    if image::load_from_memory(i.bytes()).is_ok_and(|p| p.to_rgb8().save(&to).is_ok()) {
+                        all.push(to);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let any = !all.is_empty();
+        if any {
+            self.open_sheet(Sheet::Files(all), window, cx);
+        }
+        any
+    }
+
+    fn sticker_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let Some(e) = self.engine.clone() else { return div().into_any_element() };
+        let shelf = e.stickers();
+        if self.set == 0 && shelf.recent.is_empty() && shelf.favourites.is_empty() {
+            self.set = shelf.sets.first().map_or(0, |s| s.id);
+        }
+        let shown = match self.set {
+            0 if shelf.recent.is_empty() => shelf.favourites.clone(),
+            0 => shelf.recent.clone(),
+            1 => shelf.favourites.clone(),
+            id => shelf.sets.iter().find(|s| s.id == id).map(|s| s.stickers.clone()).unwrap_or_default(),
+        };
+        e.want_files(shown.iter().take(80).flat_map(|s| [s.thumb_file, s.file]).filter(|f| *f != 0).collect());
+        let mut tabs = vec![(0, "Recent".to_owned())];
+        if !shelf.favourites.is_empty() {
+            tabs.push((1, "Favourites".into()));
+        }
+        tabs.extend(shelf.sets.iter().map(|s| (s.id, s.title.clone())));
+        let empty = if self.choices.demo { "Your own stickers show up here after you log in." } else if shelf.sets.is_empty() { "No stickers on this account yet." } else { "Loading" };
+        arrive(
+            self.motion,
+            "sticker-panel",
+            0.,
+            div()
+                .relative()
+                .h(px(280.))
+                .rounded(px(26.))
+                .bg(p.solid)
+                .flex()
+                .flex_col()
+                .child(div().id("sets").flex_none().overflow_x_scroll().p(px(8.)).flex().gap(px(5.)).children(tabs.into_iter().map(|(id, name)| {
+                    let on = self.set == id;
+                    self.tap(("set", id as u64), name.clone())
+                        .flex_none()
+                        .px(px(13.))
+                        .py(px(6.))
+                        .rounded_full()
+                        .bg(if on { p.accent } else { alpha(p.muted, 0.14) })
+                        .text_color(if on { p.on_accent } else { p.text })
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(name)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set = id;
+                            if let (Some(e), true) = (&this.engine, !(0..=1).contains(&id)) {
+                                e.load_sticker_set(id);
+                            }
+                            cx.notify();
+                        }))
+                })))
+                .child(if shown.is_empty() {
+                    div().flex_1().flex().items_center().justify_center().text_color(p.muted).child(empty).into_any_element()
+                } else {
+                    div()
+                        .id(("shelf", self.set as u64))
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .p(px(8.))
+                        .child(div().flex().flex_wrap().children(shown.into_iter().map(|s| {
+                            let still = if s.format == "webp" { s.path.clone().or(s.thumb.clone()) } else { s.thumb.clone() };
+                            let (file, width, height, emoji) = (s.file, s.width, s.height, s.emoji.clone());
+                            self.tap(("pick", s.file as u64), format!("{} Sticker", s.emoji))
+                                .size(px(78.))
+                                .p(px(5.))
+                                .rounded(px(14.))
+                                .hover(|s| s.bg(p.card))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .map(|d| match still {
+                                    Some(f) => d.child(img(PathBuf::from(f)).size_full().object_fit(ObjectFit::Contain)),
+                                    None => d.text_size(px(30.)).child(s.emoji.clone()),
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.give(Outgoing::Sticker { file, width, height, emoji: emoji.clone() }, SendOptions::default());
+                                    cx.notify();
+                                }))
+                        })))
+                        .into_any_element()
+                }),
+        )
+    }
+
+    // Looking at pictures
+
+    pub fn view(&mut self, m: &MessageRow, window: &mut Window, cx: &mut Context<Self>) {
+        let media = m.media.clone().unwrap_or_default();
+        // Your own disappearing picture is not shown again, like in every Telegram app.
+        if m.once && m.outgoing {
+            return;
+        }
+        if media.path.is_none() {
+            if let (Some(e), true) = (&self.engine, media.file != 0) {
+                e.download(media.file);
+            }
+            if m.body == Body::Photo {
+                self.viewing = Some(m.clone());
+            }
+        } else if m.body == Body::Photo {
+            self.viewing = Some(m.clone());
+        } else if m.once {
+            // Handing it to another program would leave a copy behind.
+            return self.tell("Videos to be seen once can only be opened on your phone.", cx);
+        } else if let Some(path) = media.path {
+            self.open_file(PathBuf::from(path), cx);
+        }
+        if m.once && self.viewing.is_some() && media_ready(m) {
+            self.opened(m);
+        }
+        self.guard(window);
+        cx.notify();
+    }
+
+    fn opened(&self, m: &MessageRow) {
+        if let (Some(e), false) = (&self.engine, m.outgoing) {
+            e.open_content(m.chat_id, m.id);
+        }
+    }
+
+    pub fn viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let kept = self.viewing.clone()?;
+        // The file may have arrived since it was opened. A picture seen once stays until it is closed.
+        let m = self.messages.iter().find(|m| m.id == kept.id && m.media.is_some()).cloned().unwrap_or(kept.clone());
+        if kept.once && !media_ready(&kept) && media_ready(&m) {
+            self.opened(&m);
+            self.viewing = Some(m.clone());
+        }
+        let media = m.media.clone().unwrap_or_default();
+        let protected = m.once || self.chat().is_some_and(|c| c.protected);
+        let photos: Vec<&MessageRow> = self.messages.iter().filter(|x| x.body == Body::Photo && !x.once && x.media.is_some()).collect();
+        let at = photos.iter().position(|x| x.id == m.id);
+        let step = |by: isize| at.and_then(|i| photos.get(i.checked_add_signed(by)?)).map(|x| (*x).clone());
+        let room = window.viewport_size();
+        let (path, thumb) = (media.path.clone(), media.thumb.clone());
+        let show = img(PathBuf::from(path.clone().or(thumb).unwrap_or_default())).max_w(room.width - px(180.)).max_h(room.height - px(170.)).rounded(px(14.)).object_fit(ObjectFit::ScaleDown);
+        let show = if self.motion {
+            show.with_animation(("view", m.id as u64), Animation::new(Duration::from_millis(220)), |d, t| d.opacity(out(t))).into_any_element()
+        } else {
+            show.into_any_element()
+        };
+        let button = |id: &'static str, picture: &str, label: &'static str| {
+            self.tap(id, label).size(px(48.)).flex_none().rounded_full().bg(rgba(0xFFFFFF26)).hover(|s| s.bg(rgba(0xFFFFFF45))).flex().items_center().justify_center().child(icon(picture, white(), 22.))
+        };
+        let go = |id: &'static str, picture: &str, label, to: Option<MessageRow>, cx: &mut Context<Self>| match to {
+            Some(to) => button(id, picture, label).on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.view(&to, window, cx)
+            })).into_any_element(),
+            None => div().size(px(48.)).flex_none().into_any_element(),
+        };
+        let (saved, shown) = (path.clone(), path.clone());
+        Some(
+            div()
+                .id("viewer")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(rgba(0x000000E6))
+                .text_color(white())
+                .flex()
+                .flex_col()
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.viewing = None;
+                    this.guard(window);
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .pt(px(44.))
+                        .px(px(20.))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(div().font_weight(FontWeight::SEMIBOLD).child(if m.outgoing { "You".into() } else { m.sender.clone() }))
+                                .child(div().text_size(px(13.)).text_color(rgba(0xFFFFFFB3)).child(format!("{}, {}", day_name(m.time), clock(m.time)))),
+                        )
+                        .when(!protected && saved.is_some(), |d| {
+                            d.child(button("save", "download-simple", "Save a copy").on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.save_copy(PathBuf::from(saved.clone().unwrap_or_default()), window, cx);
+                            })))
+                            .child(button("reveal", "folder", "Show in its folder").on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                cx.reveal_path(&PathBuf::from(shown.clone().unwrap_or_default()));
+                            }))
+                        })
+                        .child(button("close", "x", "Close")),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .px(px(20.))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(go("before", "caret-left", "Previous photo", step(-1), cx))
+                        .child(if path.is_none() { div().relative().child(show).child(div().absolute().inset_0().flex().items_center().justify_center().child(self.moving(&media))).into_any_element() } else { show })
+                        .child(go("after", "caret-right", "Next photo", step(1), cx)),
+                )
+                .child(div().h(px(60.)).px(px(30.)).flex().items_center().justify_center().child(m.text.clone()))
+                .into_any_element(),
+        )
+    }
+
+    fn save_copy(&mut self, from: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let folder = dirs::download_dir().unwrap_or_else(store::folder);
+        let name = from.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "photo.jpg".into());
+        let to = cx.prompt_for_new_path(&folder, Some(&name));
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(to))) = to.await {
+                let done = std::fs::copy(&from, &to);
+                let _ = this.update(cx, |this, cx| match done {
+                    Ok(_) => this.tell("Saved", cx),
+                    Err(e) => this.tell(format!("It could not be saved: {e}"), cx),
+                });
+            }
+        })
+        .detach();
+    }
+
+    // About a person or group
+
+    pub fn open_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(chat) = self.chat() else { return };
+        self.profile = true;
+        self.about = (chat.id, String::new(), String::new());
+        self.load_shared(Shared::PhotosAndVideos);
+        if chat.user_id != 0 {
+            let id = chat.id;
+            self.ask(json!({"@type": "getUserFullInfo", "user_id": chat.user_id}), window, cx, move |this, v, _, _| {
+                if this.about.0 == id {
+                    this.about.1 = v["bio"]["text"].as_str().unwrap_or_default().into();
+                }
+            });
+            self.ask(json!({"@type": "getUser", "user_id": chat.user_id}), window, cx, move |this, v, _, _| {
+                if this.about.0 == id {
+                    let part = |v: &serde_json::Value, sign: &str| v.as_str().filter(|s| !s.is_empty()).map(|s| format!("{sign}{s}"));
+                    this.about.2 = [part(&v["usernames"]["editable_username"], "@"), part(&v["phone_number"], "+")].into_iter().flatten().collect::<Vec<_>>().join(", ");
+                }
+            });
+        }
+        cx.notify();
+    }
+
+    pub fn close_profile(&mut self) {
+        self.profile = false;
+        if let Some(e) = &self.engine {
+            e.close_shared();
+        }
+    }
+
+    fn load_shared(&mut self, what: Shared) {
+        self.shared = what;
+        self.with_chat(|e, id| e.load_shared(id, what, false));
+    }
+
+    fn profile_panel(&mut self, e: &Engine, chat: &ChatRow, wide: bool, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let (id, user, name) = (chat.id, chat.user_id, chat.title.clone());
+        let group = matches!(chat.kind, ChatKind::Group | ChatKind::Channel);
+        let deed = |key: &'static str, picture: &str, text: &'static str| {
+            self.tap(key, text)
+                .flex_1()
+                .py(px(10.))
+                .rounded(px(18.))
+                .bg(p.card)
+                .hover(|s| s.bg(alpha(p.accent, 0.14)))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(5.))
+                .text_size(px(12.))
+                .font_weight(FontWeight::MEDIUM)
+                .child(icon(picture, p.accent, 21.))
+                .child(text)
+        };
+        let muted = chat.muted;
+        let row = chat.clone();
+        let found = e.shared();
+        let (spam, unsaved) = (chat.spam, chat.unsaved);
+        let sheet = |to: Sheet, cx: &mut Context<Self>| -> crate::sheet::Click { Box::new(cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| this.open_sheet(to.clone(), window, cx))) };
+        let mut lines: Vec<AnyElement> = vec![
+            self.line("profile-tags", "tag", if chat.tags.is_empty() { "Add tags" } else { "Tags" }, false).children(self.tag_marks(&chat.tags)).on_click(sheet(Sheet::Tags(id), cx)).into_any_element(),
+        ];
+        if unsaved {
+            lines.push(self.line("save-person", "user", "Save to contacts", false).on_click(sheet(Sheet::Save(id), cx)).into_any_element());
+        }
+        if spam || (unsaved && self.on("spam-tags")) {
+            let (picture, text) = if spam { ("shield-check", "Not spam") } else { ("warning-circle-bold", "Mark as spam") };
+            lines.push(self.line("spam", picture, text, false).on_click(cx.listener(move |this, _, _, _| this.with_chat(|e, id| e.set_spam(id, !spam)))).into_any_element());
+        }
+        if chat.kind == ChatKind::Person || chat.can_send {
+            match chat.secret {
+                Some(state) => {
+                    if state == Secret::Ready {
+                        lines.push(self.line("key", "key", "Compare the encryption key", false).on_click(sheet(Sheet::Key(id), cx)).into_any_element());
+                    }
+                    if state != Secret::Closed {
+                        lines.push(self.line("end-secret", "lock-open", "End this secret chat", true).on_click(sheet(Sheet::EndSecret(id), cx)).into_any_element());
+                    }
+                }
+                None if chat.kind == ChatKind::Person => lines.push(self.line("secret", "lock", "Start a secret chat", false).on_click(sheet(Sheet::StartSecret(user, name.clone()), cx)).into_any_element()),
+                None => {}
+            }
+            if chat.secret.is_none_or(|s| s == Secret::Ready) {
+                lines.push(self.line("timer", "timer", format!("Delete new messages after: {}", timer_name(chat.timer)), false).on_click(sheet(Sheet::Timer(id), cx)).into_any_element());
+            }
+        }
+        if user != 0 {
+            lines.push(self.line("block", "prohibit", "Block", true).on_click(sheet(Sheet::Block(user, name.clone()), cx)).into_any_element());
+        }
+        lines.push(self.line("leave", "trash", if group { "Leave" } else { "Delete this chat" }, true).on_click(sheet(Sheet::Leave(id), cx)).into_any_element());
+        let line = if self.about.2.is_empty() { if chat.online { "Online".into() } else { String::new() } } else { self.about.2.clone() };
+        let tabs = [(Shared::PhotosAndVideos, "Photos"), (Shared::Files, "Files"), (Shared::Links, "Links"), (Shared::Voice, "Voice"), (Shared::Music, "Music"), (Shared::Gifs, "GIFs")];
+        let shared: AnyElement = if found.is_empty() {
+            self.nothing("art_media", "Nothing here yet", "What you share in this chat is collected here.")
+        } else if matches!(self.shared, Shared::PhotosAndVideos | Shared::Gifs) {
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(5.))
+                .children(found.into_iter().map(|m| {
+                    let media = m.media.clone().unwrap_or_default();
+                    let still = media.thumb.or(media.path.filter(|_| m.body == Body::Photo));
+                    self.tap(("shared", m.id as u64), if m.body == Body::Photo { "Photo" } else { "Video" })
+                        .relative()
+                        .size(px(if wide { 98. } else { 120. }))
+                        .rounded(px(14.))
+                        .bg(p.card)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon("image-fill", p.muted, 26.))
+                        .children(still.map(|f| img(PathBuf::from(f)).absolute().inset_0().size_full().rounded(px(14.)).object_fit(ObjectFit::Cover)))
+                        .on_click(cx.listener(move |this, _, window, cx| this.view(&m, window, cx)))
+                }))
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .children(found.into_iter().map(|mut m| {
+                    // The rows are the bubbles' own, so playing, downloading and opening work the same here.
+                    m.outgoing = false;
+                    let what = match self.shared {
+                        Shared::Voice => self.voice(&m, p.text, p.muted, cx),
+                        Shared::Links => {
+                            let url = m.link.as_ref().map(|l| l.url.clone()).or_else(|| links(&m.text).first().map(|l| l.1.clone())).unwrap_or_default();
+                            let title = m.link.as_ref().map(|l| l.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| m.text.clone());
+                            let open = url.clone();
+                            self.tap(("shared-link", m.id as u64), title.clone())
+                                .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(title.replace('\n', " ")))
+                                .child(div().text_size(self.t(13.)).text_color(p.muted).truncate().child(url))
+                                .on_click(move |_, _, cx| cx.open_url(&open))
+                                .into_any_element()
+                        }
+                        _ => self.file(&m, p.text, p.muted, cx),
+                    };
+                    div().p(px(12.)).rounded(px(18.)).bg(p.card).overflow_hidden().child(what)
+                }))
+                .into_any_element()
+        };
+        let panel = glass(&p)
+            .h_full()
+            .rounded(px(28.))
+            .overflow_hidden()
+            .relative()
+            .map(|d| if wide { d.w(px(340.)).flex_none() } else { d.flex_1().min_w_0() })
+            .child(
+                div().id(("profile", id as u64)).size_full().overflow_y_scroll().p(px(14.)).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.))
+                        .child(div().flex().justify_end().child(self.round("profile-close", "x", "Close", 36.).on_click(cx.listener(|this, _, _, cx| {
+                            this.close_profile();
+                            cx.notify();
+                        }))))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .text_center()
+                                .gap(px(3.))
+                                .child(face(&p, id, &chat.title, chat.avatar.as_deref(), 104., chat.online))
+                                .when(spam, |d| d.child(div().pt(px(8.)).child(spam_mark())))
+                                .child(div().pt(px(8.)).text_size(self.t(23.)).line_height(self.t(30.)).font_weight(FontWeight::BOLD).child(chat.title.clone()))
+                                .when(!line.is_empty(), |d| d.child(div().text_color(p.muted).child(line)))
+                                .when(!self.about.1.is_empty(), |d| d.child(self.about.1.clone())),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(8.))
+                                .when(chat.kind == ChatKind::Person, |d| d.child(deed("profile-call", "phone-fill", "Call").on_click(sheet(Sheet::Call(user, name.clone()), cx))))
+                                .child(deed("mute", if muted { "bell-fill" } else { "bell-slash-fill" }, if muted { "Unmute" } else { "Mute" }).on_click(cx.listener(move |this, _, _, _| this.mute(&row))))
+                                .child(deed("wallpaper", "image-fill", "Wallpaper").on_click(cx.listener(move |this, _, _, cx| {
+                                    this.tab = Tab::Settings;
+                                    this.go(format!("wallpaper/{id}"));
+                                    cx.notify();
+                                }))),
+                        )
+                        .child(div().rounded(px(20.)).bg(p.card).p(px(4.)).children(lines))
+                        .child(div().id("shared-tabs").overflow_x_scroll().flex().gap(px(5.)).children(tabs.map(|(what, name)| {
+                            let on = what == self.shared;
+                            self.tap(name, name)
+                                .flex_none()
+                                .px(px(13.))
+                                .py(px(7.))
+                                .rounded_full()
+                                .bg(if on { p.accent } else { p.card })
+                                .text_color(if on { p.on_accent } else { p.text })
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(name)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.load_shared(what);
+                                    cx.notify();
+                                }))
+                        })))
+                        .child(shared),
+                ),
+            );
+        arrive(self.motion, ("profile-in", id as u64), 0., panel)
+    }
+
+    pub fn mute(&self, c: &ChatRow) {
+        if let Some(e) = &self.engine {
+            e.mute_chat(c.id, if c.muted { 0 } else { 2_000_000_000 });
+        }
+    }
+
+    /// Asks for files and shows them before they are sent.
+    pub fn choose_files(&mut self, whole: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let asked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Send".into()) });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(all))) = asked.await {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.open_sheet(Sheet::Files(all), window, cx);
+                    this.flag = whole;
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn send_files(&mut self, all: Vec<PathBuf>, caption: String, whole: bool, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            let count = all.len();
+            let made: Vec<Outgoing> = cx
+                .background_executor()
+                // The words go with the first one, as in other apps.
+                .spawn(async move { all.iter().enumerate().filter_map(|(i, f)| files::outgoing(f, if i == 0 { &caption } else { "" }, whole)).collect() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if made.len() < count {
+                    this.tell("Some files could not be read.", cx);
+                }
+                made.into_iter().for_each(|m| this.give(m, SendOptions::default()));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+fn media_ready(m: &MessageRow) -> bool {
+    m.media.as_ref().is_some_and(|m| m.path.is_some())
+}
+
+/// Small copies of a reaction flying up and apart.
+fn burst(n: usize, emoji: &str) -> AnyElement {
+    div()
+        .absolute()
+        .left(px(8.))
+        .top(px(-4.))
+        .children((0..9).map(|i| {
+            let side = (i as f32 - 4.) * 13. + ((n * 7 + i * 5) % 9) as f32;
+            let (late, high, big) = ((i % 3) as f32 * 0.09, 70. + ((i * 37) % 50) as f32, 14. + ((i * 11) % 13) as f32);
+            div().absolute().text_size(px(big)).child(emoji.to_owned()).with_animation(("burst", n * 100 + i), Animation::new(Duration::from_millis(1250)), move |d, t| {
+                let t = ((t - late) / (1. - late)).clamp(0., 1.);
+                d.left(px(side * out(t))).top(px(-high * out(t))).opacity(if t == 0. { 0. } else { ((1. - t) * 2.2).min(1.) })
+            })
+        }))
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{links, only_emoji, size_name, slashes};
+    use core::prelude::v1::test;
+
+    #[test]
+    fn finds_links() {
+        let of = |t: &str| links(t).into_iter().map(|(r, u)| (t[r].to_owned(), u)).collect::<Vec<_>>();
+        assert_eq!(of("see (https://a.lk/x), ok"), [("https://a.lk/x".into(), "https://a.lk/x".into())]);
+        assert_eq!(of("හරි www.a.lk/ගම. t.me/abc"), [("www.a.lk/ගම".to_owned(), "https://www.a.lk/ගම".to_owned()), ("t.me/abc".into(), "https://t.me/abc".into())]);
+        assert!(of("http:// www. ( ").is_empty());
+        assert!(of("").is_empty());
+    }
+
+    #[test]
+    fn finds_commands() {
+        let of = |t: &str| slashes(t).into_iter().map(|r| t[r].to_owned()).collect::<Vec<_>>();
+        assert_eq!(of("Try /route, or /help@trip_bot."), ["/route", "/help@trip_bot"]);
+        assert!(of("1/2 and/or / //x /5 /usr/bin").is_empty());
+    }
+
+    #[test]
+    fn names_sizes_and_emoji() {
+        assert_eq!((size_name(900).as_str(), size_name(12_400).as_str(), size_name(3_250_000).as_str()), ("900 B", "12 kB", "3.2 MB"));
+        assert!(only_emoji("❤") && only_emoji("👍🏽🔥") && !only_emoji("ok") && !only_emoji("සු") && !only_emoji(""));
+    }
+}

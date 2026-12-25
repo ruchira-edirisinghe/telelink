@@ -1,0 +1,1679 @@
+//! The window: what it remembers, what happens when something changes, and the panel on the left.
+
+use crate::call::Talk;
+use crate::line::Heard;
+use crate::sheet::Sheet;
+use crate::sound::{Player, Recorder};
+use crate::store::{self, Choices, News};
+use crate::style::*;
+use crate::wall;
+use chrono::{DateTime, Local};
+use futures::StreamExt;
+use futures::channel::{mpsc, oneshot};
+use gpui_kit::accesskit::Role;
+use gpui_kit::component::input::{Input, InputEvent, InputState, TextareaState};
+use gpui_kit::component::{Theme, ThemeMode, TitleBar};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use telelink_core::*;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Chats,
+    Calls,
+    People,
+    Settings,
+}
+
+/// The connections stay with their own account; everything else here belongs to the one on the screen.
+pub struct TeleLink {
+    engines: BTreeMap<u8, Arc<Engine>>,
+    pub engine: Option<Arc<Engine>>,
+    news: mpsc::UnboundedSender<News>,
+    /// Goes up when all engines are replaced, so late news from the old ones is ignored.
+    run: u32,
+    pub choices: Choices,
+
+    pub p: Palette,
+    pub motion: bool,
+    pub scale: f32,
+    pub corners: f32,
+
+    pub tab: Tab,
+    pub filter: Filter,
+    pub pages: Vec<String>,
+    pub open: Option<i64>,
+    pub chats: Vec<ChatRow>,
+    pub messages: Vec<MessageRow>,
+    pub tags: Vec<Tag>,
+    pub people: Vec<Person>,
+    /// What the search field over the chats found.
+    pub found: Option<Findings>,
+    choosing: bool,
+
+    pub search: Entity<InputState>,
+    pub draft: Entity<TextareaState>,
+    pub answer: Entity<InputState>,
+    pub finder: Entity<InputState>,
+    /// Counts typing in a search field; only the last one is looked up.
+    pub asked: usize,
+    pub finds: mpsc::UnboundedSender<(usize, Findings)>,
+
+    pub history: ListState,
+    /// A message to go to as soon as it is loaded, and the one that is lit for a moment.
+    pub target: Option<i64>,
+    pub lit: Option<i64>,
+    /// An older part of the chat is shown, without the newest messages.
+    pub apart: bool,
+    pub commands: Vec<Command>,
+    pub command_at: usize,
+    pub command_scroll: ScrollHandle,
+    /// The newest message when the chat was opened. Only what comes after it moves.
+    pub known: i64,
+    pub reply: Option<MessageRow>,
+    pub edit: Option<MessageRow>,
+    typed: Option<Instant>,
+    pub stickers: bool,
+    pub set: i64,
+    pub finding: Option<Findings>,
+    pub profile: bool,
+    /// Whose details these are, the bio, and the user name with the number.
+    pub about: (i64, String, String),
+    pub shared: Shared,
+    pub viewing: Option<MessageRow>,
+    pub votes: HashMap<i64, Vec<i32>>,
+    /// Reactions flying up: number, message and emoji.
+    pub bursts: Vec<(usize, i64, String)>,
+    pub bursting: usize,
+
+    pub sheet: Option<Sheet>,
+    /// Where a right-click menu belongs; nothing for sheets in the middle.
+    pub at: Option<Point<Pixels>>,
+    pub fields: Vec<Entity<InputState>>,
+    pub picked: Vec<i64>,
+    pub flag: bool,
+    pub tint: u8,
+    pub pixels: Vec<u32>,
+    pub key_image: Option<Arc<RenderImage>>,
+    /// Logging out only to begin the login again.
+    pub over_again: bool,
+
+    pub player: Player,
+    pub recorder: Option<Recorder>,
+    walls: HashMap<String, Option<Arc<RenderImage>>>,
+    pub qr: Option<(String, Arc<RenderImage>)>,
+    pub talk: Option<Talk>,
+    pub calls: usize,
+    /// The camera was asked for when this call was started.
+    pub wants_camera: bool,
+    /// Connection data that came before the call was ready.
+    pub early: Vec<Vec<u8>>,
+    pub heard: mpsc::UnboundedSender<(i32, Heard)>,
+
+    pub problem: Option<SharedString>,
+    problem_count: usize,
+    pub launch: Option<Instant>,
+    pub step: usize,
+    /// Counts presses of the picture, to tell a long one from a click.
+    pressed: usize,
+    held: bool,
+}
+
+/// Brings one answer from the engine's thread back to the window.
+struct Back<T>(Mutex<Option<oneshot::Sender<T>>>);
+
+impl<T> Back<T> {
+    fn give(&self, v: T) {
+        if let Some(to) = self.0.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = to.send(v);
+        }
+    }
+}
+impl Answer for Back<String> {
+    fn done(&self, json: String) {
+        self.give(json);
+    }
+}
+impl Pixels_ for Back<Vec<u32>> {
+    fn done(&self, colors: Vec<u32>) {
+        self.give(colors);
+    }
+}
+use telelink_core::Pixels as Pixels_;
+type Pixels = gpui_kit::Pixels;
+
+impl TeleLink {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (news, mut from) = mpsc::unbounded::<News>();
+        cx.spawn_in(window, async move |this, cx| {
+            while let Some(n) = from.next().await {
+                if this.update_in(cx, |this, window, cx| this.arrived(n, window, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let (heard, mut from) = mpsc::unbounded::<(i32, Heard)>();
+        cx.spawn_in(window, async move |this, cx| {
+            while let Some((call, h)) = from.next().await {
+                if this.update_in(cx, |this, window, cx| this.heard(call, h, window, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        let (finds, mut from) = mpsc::unbounded::<(usize, Findings)>();
+        cx.spawn(async move |this, cx| {
+            while let Some((number, f)) = from.next().await {
+                if this.update(cx, |this, cx| this.answered(number, f, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let finder = cx.new(|cx| InputState::new(window, cx).placeholder("Search in this chat"));
+        let draft = cx.new(|cx| TextareaState::new(window, cx).placeholder("Message").auto_grow(1, 7).submit_on_enter(true));
+        let answer = cx.new(|cx| InputState::new(window, cx));
+        cx.subscribe_in(&search, window, |this, _, e: &InputEvent, window, cx| {
+            match e {
+                InputEvent::Change => this.look_outside(window, cx),
+                InputEvent::Focus => {
+                    if let Some(e) = &this.engine {
+                        e.prepare_search();
+                    }
+                }
+                _ => {}
+            }
+        })
+        .detach();
+        cx.subscribe_in(&finder, window, |this, _, e: &InputEvent, window, cx| {
+            if matches!(e, InputEvent::Change) {
+                this.look_inside(window, cx);
+            }
+        })
+        .detach();
+        cx.subscribe_in(&draft, window, |this, _, e: &InputEvent, window, cx| match e {
+            InputEvent::PressEnter { secondary, shift } => {
+                if !shift && this.command_key("enter", window, cx) {
+                    return;
+                }
+                if *secondary || (!shift && this.on("enter")) {
+                    this.send(SendOptions::default(), window, cx);
+                }
+            }
+            InputEvent::Change => {
+                this.command_at = 0;
+                let empty = this.draft.read(cx).value().is_empty();
+                if !empty && this.typed.is_none_or(|t| t.elapsed() > Duration::from_secs(4)) {
+                    this.typed = Some(Instant::now());
+                    this.with_chat(|e, id| e.typing(id));
+                }
+                cx.notify();
+            }
+            _ => {}
+        })
+        .detach();
+        cx.subscribe_in(&answer, window, |this, _, e: &InputEvent, window, cx| {
+            if matches!(e, InputEvent::PressEnter { .. }) {
+                this.log_in(window, cx);
+            }
+        })
+        .detach();
+        cx.observe_window_activation(window, |this, window, cx| {
+            let front = window.is_window_active();
+            if let Some(e) = &this.engine {
+                e.set_foreground(front);
+            }
+            if front {
+                this.read(window);
+            }
+            cx.notify();
+        })
+        .detach();
+        cx.observe_window_appearance(window, |this, window, cx| this.paint(window, cx)).detach();
+        cx.observe_keystrokes(|this, e, window, cx| {
+            match e.keystroke.key.as_str() {
+                "escape" if this.draft.focus_handle(cx).is_focused(window) && this.command_key("escape", window, cx) => {}
+                "escape" => this.back(window, cx),
+                key @ ("up" | "down" | "tab") if this.draft.focus_handle(cx).is_focused(window) => drop(this.command_key(key, window, cx)),
+                _ => {}
+            }
+        })
+        .detach();
+
+        let mut this = Self {
+            engines: BTreeMap::new(),
+            engine: None,
+            news,
+            run: 0,
+            choices: Choices::load(),
+            p: palette("lagoon", false, true),
+            motion: true,
+            scale: 1.,
+            corners: 20.,
+            tab: Tab::Chats,
+            filter: Filter::All,
+            pages: vec![],
+            open: None,
+            chats: vec![],
+            messages: vec![],
+            tags: vec![],
+            people: vec![],
+            found: None,
+            choosing: false,
+            search,
+            draft,
+            answer,
+            finder,
+            asked: 0,
+            finds,
+            history: ListState::new(0, ListAlignment::Bottom, px(600.)),
+            target: None,
+            lit: None,
+            apart: false,
+            commands: vec![],
+            command_at: 0,
+            command_scroll: ScrollHandle::new(),
+            known: 0,
+            reply: None,
+            edit: None,
+            typed: None,
+            stickers: false,
+            set: 0,
+            finding: None,
+            profile: false,
+            about: Default::default(),
+            shared: Shared::PhotosAndVideos,
+            viewing: None,
+            votes: HashMap::new(),
+            bursts: vec![],
+            bursting: 0,
+            sheet: None,
+            at: None,
+            fields: vec![],
+            picked: vec![],
+            flag: false,
+            tint: 0,
+            pixels: vec![],
+            key_image: None,
+            over_again: false,
+            player: Player::default(),
+            recorder: None,
+            walls: HashMap::new(),
+            qr: None,
+            talk: None,
+            calls: 0,
+            wants_camera: false,
+            early: vec![],
+            heard,
+            problem: None,
+            problem_count: 0,
+            launch: None,
+            step: 0,
+            pressed: 0,
+            held: false,
+        };
+        if this.choices.demo || store::has_keys() {
+            this.start(this.choices.demo, window, cx);
+        }
+        this.paint(window, cx);
+        if this.motion {
+            this.launch = Some(Instant::now());
+        }
+        this
+    }
+
+    // Accounts
+
+    /// Closes every connection and opens the saved accounts, or one with samples.
+    pub fn start(&mut self, demo: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.shut();
+        self.choices.demo = demo;
+        if demo {
+            (self.choices.accounts, self.choices.now) = (vec![0], 0);
+        }
+        self.choices.save();
+        for slot in self.choices.accounts.clone() {
+            self.engine_for(slot, cx);
+        }
+        self.show(self.choices.now, window, cx);
+        if demo && let Some(first) = self.chats.iter().find(|c| c.kind == ChatKind::Person).map(|c| c.id) {
+            self.open_chat(first, window, cx);
+        }
+    }
+
+    fn shut(&mut self) {
+        self.run += 1;
+        self.engine = None;
+        std::mem::take(&mut self.engines).values().for_each(|e| e.shut_down());
+    }
+
+    fn engine_for(&mut self, slot: u8, cx: &mut Context<Self>) -> Option<Arc<Engine>> {
+        if let Some(e) = self.engines.get(&slot) {
+            return Some(e.clone());
+        }
+        match store::start(slot, self.choices.demo, self.run, self.news.clone()) {
+            Ok(e) => {
+                self.engines.insert(slot, e.clone());
+                Some(e)
+            }
+            Err(e) => {
+                self.tell(format!("The chat database could not be opened: {e}"), cx);
+                None
+            }
+        }
+    }
+
+    fn show(&mut self, slot: u8, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_chat(cx);
+        if let Some(e) = &self.engine {
+            e.set_foreground(false);
+        }
+        self.engine = self.engine_for(slot, cx);
+        self.choices.now = slot;
+        self.choices.save();
+        (self.filter, self.tab) = (Filter::All, Tab::Chats);
+        self.pages.clear();
+        self.found = None;
+        self.search.update(cx, |s, cx| s.set_value("", window, cx));
+        self.sheet = None;
+        self.answer.update(cx, |a, cx| a.set_value("", window, cx));
+        if let Some(e) = &self.engine {
+            e.set_foreground(window.is_window_active());
+        }
+        self.fresh();
+        self.paint(window, cx);
+        self.call_changed(window, cx);
+    }
+
+    pub fn switch_to(&mut self, slot: u8, window: &mut Window, cx: &mut Context<Self>) {
+        if self.talk.is_some() {
+            return self.tell("Finish the call first.", cx);
+        }
+        self.sheet = None;
+        if slot != self.choices.now {
+            if !self.choices.accounts.contains(&slot) {
+                self.choices.accounts.push(slot);
+            }
+            self.show(slot, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// As many as Telegram's own apps give everybody.
+    pub fn free_slot(&self) -> Option<u8> {
+        (0..3).find(|s| !self.choices.accounts.contains(s))
+    }
+
+    /// Leaves a login that was only started. The account can be added again later.
+    pub fn drop_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let gone = self.choices.now;
+        self.choices.accounts.retain(|s| *s != gone);
+        if self.choices.accounts.is_empty() {
+            self.choices.accounts.push(0);
+        }
+        self.show(self.choices.accounts[0], window, cx);
+    }
+
+    pub fn leave_demo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shut();
+        (self.choices.accounts, self.choices.now, self.choices.demo) = (vec![0], 0, false);
+        self.choices.save();
+        self.leave_chat(cx);
+        self.pages.clear();
+        if store::has_keys() {
+            self.start(false, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Slot, number, name, picture and unread messages.
+    pub fn every_account(&self) -> Vec<(u8, i64, String, Option<String>, u32)> {
+        let list = self.choices.accounts.iter().filter_map(|s| {
+            let e = self.engines.get(s)?;
+            let me = e.my_id();
+            let name = Some(e.my_name()).filter(|n| !n.is_empty()).unwrap_or_else(|| if e.login() == Login::Ready { "You" } else { "Not logged in" }.into());
+            Some((*s, me, name, e.chat(me).and_then(|c| c.avatar), e.catch_up().messages))
+        });
+        list.collect()
+    }
+
+    // News
+
+    fn arrived(&mut self, n: News, window: &mut Window, cx: &mut Context<Self>) {
+        if n.run != self.run {
+            return;
+        }
+        if n.slot != self.choices.now {
+            self.elsewhere(n.slot, n.change, window, cx);
+            return cx.notify();
+        }
+        let Some(e) = self.engine.clone() else { return };
+        match n.change {
+            Change::Problem { text } => self.tell(text, cx),
+            Change::Login => {
+                self.answer.update(cx, |a, cx| {
+                    a.set_value("", window, cx);
+                    if e.login() != Login::Ready {
+                        a.focus(window, cx);
+                    }
+                });
+                if e.login() == Login::LoggedOut {
+                    self.leave_chat(cx);
+                    self.pages.clear();
+                    // The engine opens a fresh login by itself.
+                    if std::mem::take(&mut self.over_again) {
+                        return cx.notify();
+                    }
+                    // The others go on; only the last one leads back to the login screen.
+                    if self.choices.accounts.len() > 1 {
+                        self.drop_account(window, cx);
+                    }
+                }
+            }
+            Change::Messages { chat_id } if self.open == Some(chat_id) => {
+                self.load(&e, chat_id);
+                self.read(window);
+                if let Some(id) = self.target {
+                    self.jump(id, cx);
+                }
+            }
+            Change::Chats | Change::Folders => self.fresh(),
+            Change::Settings => {
+                self.fresh();
+                self.paint(window, cx);
+            }
+            Change::Opened { chat_id } => self.open_chat(chat_id, window, cx),
+            Change::Commands { chat_id } if self.open == Some(chat_id) => self.commands = e.commands(chat_id),
+            Change::Web { url } => cx.open_url(&url),
+            Change::Call => self.call_changed(window, cx),
+            Change::CallSignal { call_id, data } => self.call_signal(call_id, data),
+            Change::Notify { chat_id, title, sender, text, silent, .. }
+                if (!window.is_window_active() || self.open != Some(chat_id)) => {
+                    let mine = (self.choices.accounts.len() > 1).then(|| e.my_name());
+                    self.alert(&e, chat_id, title, sender, text, silent, mine);
+                }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// News from an account that is not on the screen.
+    fn elsewhere(&mut self, slot: u8, change: Change, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(e) = self.engines.get(&slot).cloned() else { return };
+        match change {
+            Change::Notify { chat_id, title, sender, text, silent, .. } => self.alert(&e, chat_id, title, sender, text, silent, Some(e.my_name())),
+            Change::Call => {
+                if let Some(c) = e.live_call() {
+                    // One call at a time. A free window answers in the account that was called.
+                    if self.talk.is_none() {
+                        self.show(slot, window, cx);
+                    } else if c.stage == CallStage::Incoming {
+                        e.end_call(c.id, 0, false);
+                    }
+                }
+            }
+            Change::Login if e.login() == Login::LoggedOut => {
+                self.choices.accounts.retain(|s| *s != slot);
+                self.choices.save();
+            }
+            _ => {}
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn alert(&self, e: &Engine, chat: i64, title: String, sender: String, text: String, silent: bool, account: Option<String>) {
+        if self.choices.demo {
+            return;
+        }
+        let secret = e.chat(chat).is_some_and(|c| c.secret.is_some());
+        let text = if secret || !self.on("previews") { "New message".into() } else if sender.is_empty() || sender == title { text } else { format!("{sender}: {text}") };
+        let title = account.filter(|a| !a.is_empty()).map_or(title.clone(), |a| format!("{title} (to {a})"));
+        crate::alert::show(title, text, silent);
+    }
+
+    /// Reads the lists again.
+    pub fn fresh(&mut self) {
+        let Some(e) = &self.engine else { return };
+        self.tags = e.tags();
+        if let Filter::Tag { id } = self.filter
+            && !self.tags.iter().any(|t| t.id == id)
+        {
+            self.filter = Filter::All;
+        }
+        self.chats = e.chats(self.filter);
+        self.people = e.contacts();
+        self.people.sort_by_key(|p| p.name.to_lowercase());
+    }
+
+    /// Looks and habits from the settings.
+    fn paint(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dark = match self.pref("mode").as_str() {
+            "light" => false,
+            "dark" => true,
+            _ => matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark),
+        };
+        self.p = palette(&self.pref("theme"), dark, self.on("glass"));
+        self.motion = self.on("motion");
+        self.scale = self.pref("text").parse::<f32>().unwrap_or(100.) / 100.;
+        self.corners = self.pref("corners").parse().unwrap_or(20.);
+        let enter = self.on("enter");
+        self.draft.update(cx, |d, cx| d.set_submit_on_enter(enter, cx));
+        Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx);
+        let p = self.p;
+        let theme = Theme::global_mut(cx);
+        theme.font_family = "Onest".into();
+        theme.foreground = p.text.into();
+        theme.muted_foreground = p.muted.into();
+        theme.caret = p.accent.into();
+        cx.notify();
+    }
+
+    /// Without an account yet, what the core would answer for a new one.
+    pub fn pref(&self, name: &str) -> String {
+        match &self.engine {
+            Some(e) => e.pref(name.into()),
+            None => match name {
+                "mode" => "system",
+                "theme" => "lagoon",
+                "text" => "100",
+                "corners" => "20",
+                _ => "1",
+            }
+            .into(),
+        }
+    }
+
+    pub fn on(&self, name: &str) -> bool {
+        self.pref(name) == "1"
+    }
+
+    pub fn tell(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.problem = Some(text.into());
+        self.problem_count += 1;
+        let mine = self.problem_count;
+        self.later(5000, cx, move |this, _| {
+            if this.problem_count == mine {
+                this.problem = None;
+            }
+        });
+        cx.notify();
+    }
+
+    pub fn later(&self, ms: u64, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(ms)).await;
+            let _ = this.update(cx, |this, cx| {
+                then(this, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Waits for one answer from the engine.
+    fn wait<T: Send + 'static>(window: &Window, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static) -> Arc<Back<T>> {
+        let (to, from) = oneshot::channel();
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(v) = from.await {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    then(this, v, window, cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        Arc::new(Back(Mutex::new(Some(to))))
+    }
+
+    /// One request to TDLib.
+    pub fn ask(&self, request: Value, window: &Window, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, Value, &mut Window, &mut Context<Self>) + 'static) {
+        if let Some(e) = &self.engine {
+            let back = Self::wait(window, cx, move |this, json: String, window, cx| then(this, serde_json::from_str(&json).unwrap_or_default(), window, cx));
+            e.ask(request.to_string(), back);
+        }
+    }
+
+    pub fn key_picture(&self, chat: i64, window: &Window, cx: &mut Context<Self>) {
+        if let Some(e) = &self.engine {
+            e.secret_picture(chat, Self::wait(window, cx, |this, v, _, _| this.pixels = v));
+        }
+    }
+
+    /// Escape closes what is on top.
+    fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sheet.is_some() {
+            self.sheet = None;
+        } else if self.viewing.is_some() {
+            self.viewing = None;
+        } else if self.stickers {
+            self.stickers = false;
+        } else if self.finding.is_some() {
+            self.stop_finding();
+        } else if self.edit.is_some() || self.reply.is_some() {
+            if self.edit.is_some() {
+                self.draft.update(cx, |d, cx| d.set_value("", window, cx));
+            }
+            (self.edit, self.reply) = (None, None);
+        } else if self.profile {
+            self.close_profile();
+        } else if self.found.is_some() {
+            self.search.update(cx, |s, cx| s.set_value("", window, cx));
+            self.found = None;
+        } else if self.filter == Filter::CatchUp {
+            self.show_filter(Filter::All);
+        } else {
+            self.pages.pop();
+        }
+        cx.notify();
+    }
+
+    // The open chat
+
+    pub fn chat(&self) -> Option<ChatRow> {
+        self.engine.as_ref()?.chat(self.open?)
+    }
+
+    pub fn with_chat(&self, what: impl FnOnce(&Engine, i64)) {
+        if let (Some(e), Some(id)) = (&self.engine, self.open) {
+            what(e, id);
+        }
+    }
+
+    fn read(&self, window: &Window) {
+        if window.is_window_active()
+            && !self.apart
+            && let Some(last) = self.messages.iter().rev().find(|m| !m.outgoing)
+        {
+            self.with_chat(|e, id| e.mark_read(id, vec![last.id]));
+        }
+    }
+
+    pub fn open_chat(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(e) = self.engine.clone() else { return };
+        if self.open != Some(id) {
+            self.leave_chat(cx);
+            e.open_chat(id);
+            self.open = Some(id);
+            self.draft.update(cx, |d, cx| d.set_value("", window, cx));
+        }
+        self.target = None;
+        self.load(&e, id);
+        self.commands = e.commands(id);
+        self.known = self.messages.last().map_or(0, |m| m.id);
+        self.history.scroll_to_end();
+        self.draft.update(cx, |d, cx| d.focus(window, cx));
+        self.guard(window);
+        self.read(window);
+        cx.notify();
+    }
+
+    /// Reads the messages again. What is being read stays where it is when others come above or below it.
+    pub fn load(&mut self, e: &Engine, chat: i64) {
+        let new = e.messages(chat);
+        let old = &self.messages;
+        self.apart = e.is_apart(chat);
+        let first = old.iter().zip(&new).take_while(|(a, b)| a.id == b.id).count();
+        let last = old[first..].iter().rev().zip(new[first..].iter().rev()).take_while(|(a, b)| a.id == b.id).count();
+        let sent = new.last().is_some_and(|m| m.delivery == Delivery::Sending) && last == 0;
+        // The sponsored message, if there is one, keeps the last place.
+        if self.history.item_count() != old.len() + 1 {
+            self.history.reset(new.len() + 1);
+        } else {
+            self.history.splice(first..old.len() - last, new.len() - first - last);
+            // A changed text or picture can have another height, also where it is not on the screen now.
+            for (i, (a, b)) in old[..first].iter().zip(&new).enumerate() {
+                if a != b {
+                    self.history.remeasure_items(i..i + 1);
+                }
+            }
+        }
+        self.messages = new;
+        if sent {
+            self.history.scroll_to_end();
+        }
+    }
+
+    pub fn leave_chat(&mut self, _: &mut Context<Self>) {
+        self.with_chat(|e, id| e.close_chat(id));
+        if self.profile {
+            self.close_profile();
+        }
+        self.open = None;
+        self.messages.clear();
+        self.commands.clear();
+        self.history.reset(0);
+        (self.target, self.lit, self.apart) = (None, None, false);
+        (self.reply, self.edit, self.finding, self.viewing, self.recorder) = (None, None, None, None, None);
+        self.stickers = false;
+    }
+
+    /// Chats that may not be copied cannot be photographed by other programs either.
+    pub fn guard(&self, window: &Window) {
+        let once = self.viewing.as_ref().is_some_and(|m| m.once);
+        let on = !self.choices.demo && (once || self.chat().is_some_and(|c| c.protected));
+        crate::alert::hide_from_capture(window, on);
+    }
+
+    pub fn send(&mut self, how: SendOptions, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.draft.read(cx).value().trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        match self.edit.take() {
+            Some(m) => self.with_chat(|e, id| e.edit_text(id, m.id, text)),
+            None => self.give(Outgoing::Text { text }, how),
+        }
+        self.draft.update(cx, |d, cx| d.set_value("", window, cx));
+        cx.notify();
+    }
+
+    /// Sends anything, as an answer if one was started.
+    pub fn give(&mut self, what: Outgoing, mut how: SendOptions) {
+        how.reply_to = self.reply.take().map_or(0, |m| m.id);
+        self.with_chat(|e, id| e.send(id, what, how));
+        self.history.scroll_to_end();
+    }
+
+    pub fn log_in(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.answer.read(cx).value().to_string();
+        let text = typed.trim().to_owned();
+        let Some(e) = self.engine.as_ref().filter(|_| !text.is_empty()) else { return };
+        match e.login() {
+            Login::Phone => e.send_phone(text),
+            Login::Code { .. } => e.send_code(text),
+            Login::Password { .. } => e.send_password(typed),
+            Login::Email => e.send_email(text),
+            Login::EmailCode { .. } => e.send_email_code(text),
+            _ => {}
+        }
+    }
+
+    // Small parts everything is made of
+
+    pub fn toast(&self) -> Option<AnyElement> {
+        let (p, text) = (self.p, self.problem.clone()?);
+        Some(
+            div()
+                .absolute()
+                .top(px(46.))
+                .left_0()
+                .right_0()
+                .px(px(16.))
+                .flex()
+                .justify_center()
+                .child(arrive(
+                    self.motion,
+                    ("problem", self.problem_count),
+                    0.,
+                    div().relative().max_w(px(560.)).px(px(18.)).py(px(11.)).rounded(px(22.)).bg(p.text).text_color(p.base).font_weight(FontWeight::MEDIUM).child(text),
+                ))
+                .into_any_element(),
+        )
+    }
+
+    pub fn t(&self, size: f32) -> Pixels {
+        px(size * self.scale)
+    }
+
+    /// Something to press, with a name for people who cannot see it.
+    pub fn tap(&self, id: impl Into<ElementId>, label: impl Into<SharedString>) -> Tap {
+        let motion = self.motion;
+        tappable(div().id(id)).role(Role::Button).aria_label(label).cursor_pointer().active(move |s| if motion { s.opacity(0.65).top(px(1.)) } else { s.opacity(0.8) })
+    }
+
+    pub fn round(&self, id: impl Into<ElementId>, picture: &str, label: impl Into<SharedString>, size: f32) -> Tap {
+        let p = self.p;
+        self.tap(id, label)
+            .size(px(size))
+            .flex_none()
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .hover(|s| s.bg(alpha(p.accent, 0.18)))
+            .child(icon(picture, p.text, size * 0.48))
+    }
+
+    pub fn soft(&self, id: impl Into<ElementId>, picture: &str, label: impl Into<SharedString>) -> Tap {
+        let p = self.p;
+        self.tap(id, label)
+            .size(px(38.))
+            .flex_none()
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(alpha(p.accent, 0.15))
+            .hover(|s| s.bg(alpha(p.accent, 0.3)))
+            .child(icon(picture, p.accent, 18.))
+    }
+
+    pub fn pill(&self, id: impl Into<ElementId>, text: impl Into<SharedString>) -> Tap {
+        let (p, text) = (self.p, text.into());
+        self.tap(id, text.clone())
+            .h(px(44.))
+            .px(px(20.))
+            .rounded_full()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .bg(p.accent)
+            .text_color(p.on_accent)
+            .text_size(self.t(15.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .hover(|s| s.opacity(0.88))
+            .child(text)
+    }
+
+    pub fn row(&self, id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool) -> Tap {
+        let p = self.p;
+        self.tap(id, label)
+            .flex()
+            .items_center()
+            .gap(px(11.))
+            .p(px(9.))
+            .rounded(px(20.))
+            .bg(if on { alpha(p.accent, 0.2) } else { p.card })
+            .hover(|s| s.bg(alpha(p.accent, if on { 0.24 } else { 0.1 })))
+    }
+
+    pub fn section(&self, text: impl Into<SharedString>) -> AnyElement {
+        div().px(px(6.)).pt(px(10.)).text_size(self.t(13.)).font_weight(FontWeight::SEMIBOLD).text_color(self.p.muted).child(text.into()).into_any_element()
+    }
+
+    pub fn note(&self, text: impl Into<SharedString>) -> AnyElement {
+        div().px(px(6.)).text_size(self.t(13.)).text_color(self.p.muted).child(text.into()).into_any_element()
+    }
+
+    pub fn nothing(&self, picture: &str, title: &'static str, text: impl Into<SharedString>) -> AnyElement {
+        div()
+            .py(px(26.))
+            .px(px(20.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(4.))
+            .text_center()
+            .child(art(picture, 170.))
+            .child(div().text_size(self.t(17.)).font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(div().text_size(self.t(14.)).text_color(self.p.muted).child(text.into()))
+            .into_any_element()
+    }
+
+    pub fn field(&self, state: &Entity<InputState>, picture: Option<&str>) -> Div {
+        div()
+            .h(px(42.))
+            .px(px(14.))
+            .rounded_full()
+            .bg(self.p.card)
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .children(picture.map(|n| icon(n, self.p.muted, 17.)))
+            .child(div().flex_1().min_w_0().child(Input::new(state).appearance(false)))
+    }
+
+    /// A finished wallpaper, or nothing while it is being drawn.
+    pub fn wall(&mut self, w: &Wallpaper, small: bool, calm: bool, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+        let p = self.p;
+        let key = format!("{}|{:?}|{}|{:?}|{:?}|{small}|{calm}", w.id, p.base, p.dark, w.path, w.thumb);
+        if let Some(have) = self.walls.get(&key) {
+            return have.clone();
+        }
+        self.walls.insert(key.clone(), None);
+        let w = w.clone();
+        cx.spawn(async move |this, cx| {
+            let made = cx.background_executor().spawn(async move { wall::paint(&w, &p, if small { (220, 140) } else { (1600, 1000) }, small, calm) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.walls.insert(key, Some(wall::picture(made)));
+                cx.notify();
+            });
+        })
+        .detach();
+        None
+    }
+
+    pub fn behind(&mut self, place: &str, round: f32, cx: &mut Context<Self>) -> AnyElement {
+        let mut w = self.engine.as_ref().map(|e| e.wallpaper(place.into())).unwrap_or_default();
+        if w.id.is_empty() {
+            w.id = "water".into();
+        }
+        let made = self.wall(&w, false, place == "home", cx);
+        div()
+            .absolute()
+            .inset_0()
+            .rounded(px(round))
+            .bg(self.p.base)
+            .children(made.map(|i| img(i).size_full().rounded(px(round)).object_fit(ObjectFit::Cover)))
+            .into_any_element()
+    }
+
+    // Side panel
+
+    fn side(&mut self, e: &Engine, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let sub = self.pages.last().cloned().filter(|_| self.tab == Tab::Settings);
+        let rows: Vec<AnyElement> = match self.tab {
+            Tab::Chats => self.chat_rows(e, cx),
+            Tab::Calls => self.call_rows(e, cx),
+            Tab::People => self.people_rows(cx),
+            Tab::Settings => self.settings(e, cx),
+        };
+        let catching = self.tab == Tab::Chats && self.filter == Filter::CatchUp;
+        let title: SharedString = match (&sub, self.tab) {
+            (Some(id), _) => e.settings_page(id.clone()).title.into(),
+            (_, Tab::Chats) => if catching { "New messages" } else { "Chats" }.into(),
+            (_, Tab::Calls) => "Calls".into(),
+            (_, Tab::People) => "People".into(),
+            (_, Tab::Settings) => "Settings".into(),
+        };
+        let note = if e.link_is_slow() {
+            Some(("wifi-high", "Getting new messages"))
+        } else if self.choices.demo {
+            Some(("sparkle", "Sample chats. Nothing here is sent."))
+        } else {
+            None
+        };
+        let me = e.my_id();
+        let name = Some(e.my_name()).filter(|n| !n.is_empty()).unwrap_or("You".into());
+        let photo = e.chat(me).and_then(|c| c.avatar);
+        let waiting: u32 = self.every_account().iter().filter(|a| a.0 != self.choices.now).map(|a| a.4).sum();
+        let picture = self
+            .tap("me", "Settings. Hold or right-click for your accounts")
+            .relative()
+            .rounded_full()
+            .child(face(&p, me, &name, photo.as_deref(), 40., false))
+            .when(waiting > 0, |d| d.child(div().absolute().top(px(-2.)).right(px(-2.)).size(px(13.)).rounded_full().border_2().border_color(p.solid).bg(rgb(UNREAD))))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.pressed += 1;
+                    this.held = false;
+                    let mine = this.pressed;
+                    this.later(450, cx, move |this, _| {
+                        if this.pressed == mine {
+                            this.held = true;
+                            (this.sheet, this.at) = (Some(Sheet::Accounts), None);
+                        }
+                    });
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _, _, cx| {
+                    (this.sheet, this.at) = (Some(Sheet::Accounts), None);
+                    cx.notify();
+                }),
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.pressed += 1;
+                if !std::mem::take(&mut this.held) {
+                    this.tab = Tab::Settings;
+                    this.pages.clear();
+                    cx.notify();
+                }
+            }));
+        let key = (self.tab as usize) * 1000 + self.pages.len() * 100 + self.filter_number();
+        glass(&p)
+            .w(px(362.))
+            .flex_none()
+            .h_full()
+            .rounded(px(28.))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(
+                div()
+                    .px(px(16.))
+                    .pt(px(14.))
+                    .pb(px(10.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .when(catching, |d| {
+                        d.child(self.round("catch-back", "caret-left", "All chats", 38.).on_click(cx.listener(|this, _, _, cx| {
+                            this.show_filter(Filter::All);
+                            cx.notify();
+                        })))
+                    })
+                    .when(sub.is_some(), |d| {
+                        d.child(self.round("page-back", "caret-left", "Back", 38.).on_click(cx.listener(|this, _, _, cx| {
+                            this.pages.pop();
+                            cx.notify();
+                        })))
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_size(px(if sub.is_some() { 22. } else if catching { 26. } else { 30. })).line_height(px(38.)).font_weight(FontWeight::BOLD).truncate().child(title))
+                            .when_some(note, |d, (name, text)| {
+                                d.child(div().flex().items_center().gap(px(6.)).text_size(px(13.)).text_color(p.muted).child(icon(name, p.muted, 15.)).child(text))
+                            }),
+                    )
+                    .child(picture),
+            )
+            .when(matches!(self.tab, Tab::Chats | Tab::People), |d| d.child(self.field(&self.search, Some("magnifying-glass")).mx(px(12.)).mb(px(8.))))
+            .when(self.tab == Tab::Calls, |d| d.child(self.call_buttons(cx)))
+            .when(self.tab == Tab::Chats && !catching && self.found.is_none(), |d| d.child(self.filters(e, cx)))
+            .child(
+                // The scrolling box needs its own fixed-size parent, or the list pushes the tabs out.
+                div().flex_1().min_h_0().child(
+                    div().id(("side", key)).size_full().overflow_y_scroll().px(px(12.)).pb(px(10.)).child(
+                        div().flex().flex_col().gap(px(6.)).children(
+                            rows.into_iter().enumerate().map(|(i, r)| arrive(self.motion, ("in", key * 1000 + i), i as f32 * 0.025, div().relative().child(r))),
+                        ),
+                    ),
+                ),
+            )
+            .child(self.tab_bar(cx))
+            .into_any_element()
+    }
+
+    fn filter_number(&self) -> usize {
+        match self.filter {
+            Filter::All => 0,
+            Filter::Unread => 1,
+            Filter::Groups => 2,
+            Filter::Channels => 3,
+            Filter::Archived => 4,
+            Filter::CatchUp => 5,
+            Filter::Folder { id } => 10 + id.unsigned_abs() as usize % 40,
+            Filter::Tag { id } => 50 + id.unsigned_abs() as usize % 50,
+        }
+    }
+
+    pub fn show_filter(&mut self, f: Filter) {
+        self.filter = f;
+        if let Some(e) = &self.engine {
+            e.load_list(f);
+        }
+        self.fresh();
+    }
+
+    fn filters(&self, e: &Engine, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.p;
+        let mut all: Vec<(Filter, SharedString, Option<Rgba>)> = vec![(Filter::All, "All".into(), None), (Filter::Unread, "Unread".into(), None)];
+        all.extend(self.tags.iter().map(|t| (Filter::Tag { id: t.id }, t.name.clone().into(), Some(tag_ink(&p, t.color)))));
+        all.extend([(Filter::Groups, "Groups".into(), None), (Filter::Channels, "Channels".into(), None)]);
+        all.extend(e.folders().into_iter().map(|f| (Filter::Folder { id: f.id }, f.name.into(), None)));
+        div()
+            .mx(px(12.))
+            .mb(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(
+                div().id("filters").flex_1().min_w_0().overflow_x_scroll().rounded_full().bg(p.card).p(px(3.)).flex().children(all.into_iter().map(|(f, name, dot)| {
+                    let on = self.filter == f;
+                    self.tap(SharedString::from(format!("filter-{f:?}")), name.clone())
+                        .h(px(32.))
+                        .px(px(13.))
+                        .flex_none()
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .map(|d| if on { d.bg(p.accent).text_color(p.on_accent) } else { d.hover(|s| s.bg(p.card)) })
+                        .children(dot.filter(|_| !on).map(|c| div().size(px(8.)).rounded_full().bg(c)))
+                        .child(name)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.show_filter(f);
+                            cx.notify();
+                        }))
+                })),
+            )
+            .child(self.soft("edit-tags", "tag", "Your tags").on_click(cx.listener(|this, _, _, cx| {
+                this.tab = Tab::Settings;
+                this.pages.clear();
+                this.go("tags".into());
+                cx.notify();
+            })))
+    }
+
+    fn tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.p;
+        glass(&p).m(px(10.)).p(px(4.)).rounded(px(26.)).flex().children(
+            [
+                (Tab::Chats, "Chats", "chat-circle"),
+                (Tab::Calls, "Calls", "phone"),
+                (Tab::People, "People", "users"),
+                (Tab::Settings, "Settings", "gear-six"),
+            ]
+            .map(|(tab, name, picture)| {
+                let on = self.tab == tab;
+                let ink = if on { p.accent } else { p.text };
+                let mark = icon(&if on { format!("{picture}-fill") } else { picture.into() }, ink, 21.);
+                let mark = if on && self.motion {
+                    mark.with_animation(("tab-on", tab as usize), Animation::new(Duration::from_millis(320)), |m, t| m.size(px(21. * (0.6 + 0.4 * over(t))))).into_any_element()
+                } else {
+                    mark.into_any_element()
+                };
+                self.tap(name, name)
+                    .flex_1()
+                    .h(px(50.))
+                    .rounded(px(22.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(2.))
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(ink)
+                    .map(|d| if on { d.bg(alpha(p.accent, 0.16)) } else { d.hover(|s| s.bg(p.card)) })
+                    .child(div().size(px(22.)).flex().items_center().justify_center().child(mark))
+                    .child(name)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.tab = tab;
+                        this.pages.clear();
+                        this.choosing = false;
+                        this.search.update(cx, |s, cx| s.set_value("", window, cx));
+                        this.found = None;
+                        if this.filter == Filter::CatchUp {
+                            this.show_filter(Filter::All);
+                        }
+                        cx.notify();
+                    }))
+            }),
+        )
+    }
+
+    fn query(&self, cx: &App) -> String {
+        self.search.read(cx).value().trim().to_lowercase()
+    }
+
+    pub fn tag_marks(&self, tags: &[Tag]) -> Option<Div> {
+        let first = tags.first()?;
+        let ink = tag_ink(&self.p, first.color);
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(4.))
+                .child(div().max_w(px(80.)).truncate().px(px(8.)).py(px(1.)).rounded_full().bg(alpha(ink, 0.15)).text_color(ink).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(first.name.clone()))
+                .children(tags.iter().skip(1).take(4).map(|t| div().size(px(8.)).rounded_full().bg(tag_ink(&self.p, t.color)))),
+        )
+    }
+
+    pub fn count(&self, n: u32, quiet: bool) -> Div {
+        let p = self.p;
+        div()
+            .flex_none()
+            .min_w(px(20.))
+            .h(px(20.))
+            .px(px(6.))
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(12.))
+            .font_weight(FontWeight::BOLD)
+            .map(|d| if quiet { d.bg(alpha(p.muted, 0.3)) } else { d.bg(rgb(UNREAD)).text_color(rgb(ON_UNREAD)) })
+            .child(n.to_string())
+    }
+
+    fn chat_rows(&self, e: &Engine, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = self.p;
+        if let Some(f) = &self.found {
+            return self.results(f, &self.query(cx), cx);
+        }
+        let found: Vec<&ChatRow> = self.chats.iter().collect();
+        let plain = self.filter == Filter::All;
+        let mut rows = Vec::new();
+        if self.filter == Filter::CatchUp {
+            rows.push(
+                self.row("choose-caught", "Choose which chats belong here", false)
+                    .p(px(13.))
+                    .child(icon("gear-six", p.accent, 19.))
+                    .child(div().text_color(p.accent).font_weight(FontWeight::SEMIBOLD).child("Choose which chats belong here"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.tab = Tab::Settings;
+                        this.go("catch-up".into());
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if self.filter == Filter::Archived {
+            rows.push(
+                self.row("unarchive", "Back to your chats", false)
+                    .child(icon("caret-left", p.accent, 17.))
+                    .child(div().text_color(p.accent).font_weight(FontWeight::SEMIBOLD).child("Back to your chats"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_filter(Filter::All);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if plain {
+            let mut close: Vec<_> = self.chats.iter().filter(|c| c.kind == ChatKind::Person && c.secret.is_none() && !c.unsaved).collect();
+            close.sort_by_key(|c| !c.pinned);
+            if !close.is_empty() {
+                rows.push(
+                    div()
+                        .id("close")
+                        .overflow_x_scroll()
+                        .flex()
+                        .gap(px(6.))
+                        .py(px(4.))
+                        .children(close.into_iter().take(8).map(|c| {
+                            let id = c.id;
+                            self.tap(("close", id as u64), format!("Open {}", c.title))
+                                .flex_none()
+                                .w(px(64.))
+                                .p(px(4.))
+                                .rounded(px(18.))
+                                .hover(|s| s.bg(p.card))
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap(px(4.))
+                                .child(face(&p, id, &c.title, c.avatar.as_deref(), 50., c.online))
+                                .child(div().w_full().truncate().text_center().text_size(self.t(13.)).font_weight(FontWeight::MEDIUM).child(first_name(&c.title)))
+                                .on_click(cx.listener(move |this, _, window, cx| this.open_chat(id, window, cx)))
+                        }))
+                        .into_any_element(),
+                );
+            }
+            let caught = e.catch_up();
+            if let (true, Some(first)) = (caught.messages > 0 && self.on("catch-up"), caught.first_chat) {
+                rows.push(self.catch_up(&caught, first, cx));
+            }
+        }
+        if plain && !self.tags.is_empty() && self.on("group-tags") {
+            for (tag, chats) in by_tag(&found, &self.tags) {
+                rows.push(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(6.))
+                        .pt(px(10.))
+                        .text_size(self.t(13.))
+                        .text_color(p.muted)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .children(tag.map(|t| div().size(px(10.)).rounded_full().bg(tag_ink(&p, t.color))))
+                        .child(tag.map_or("Everything else".into(), |t| t.name.clone()))
+                        .into_any_element(),
+                );
+                rows.extend(chats.into_iter().map(|c| self.chat_row(c, true, cx)));
+            }
+        } else {
+            rows.extend(found.iter().map(|c| self.chat_row(c, true, cx)));
+        }
+        if plain && !e.chats(Filter::Archived).is_empty() {
+            rows.push(
+                self.row("archived", "Archived chats", false)
+                    .p(px(13.))
+                    .child(icon("archive", p.muted, 20.))
+                    .child("Archived chats")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_filter(Filter::Archived);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if found.is_empty() {
+            rows.push(match self.filter {
+                Filter::CatchUp => self.nothing("art_fast", "All caught up", "New messages from the chats you chose show up here."),
+                Filter::Tag { .. } => self.nothing("art_empty", "Nothing with this tag", "Right-click a chat and choose Add tags."),
+                Filter::Unread => self.nothing("art_fast", "All read", "Chats with new messages show up here."),
+                _ => self.nothing("art_empty", "No chats here yet", "They appear as soon as they arrive."),
+            });
+        }
+        rows
+    }
+
+    fn catch_up(&self, c: &CatchUp, first: i64, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let (more, many) = (c.names.len().saturating_sub(2), c.names.len() > 1);
+        let mut names = c.names.iter().take(2).cloned().collect::<Vec<_>>().join(", ");
+        if more > 0 {
+            names += &format!(" and {more} more");
+        }
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .p(px(12.))
+            .pl(px(16.))
+            .rounded(px(20.))
+            .bg(p.mine)
+            .text_color(white())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_size(self.t(16.)).font_weight(FontWeight::SEMIBOLD).child(if c.messages == 1 { "1 new message".into() } else { format!("{} new messages", c.messages) }))
+                    .child(div().text_size(self.t(13.)).text_color(p.mine_muted).truncate().child(names)),
+            )
+            .child(
+                self.tap("catch-up", "Catch up")
+                    .flex_none()
+                    .px(px(14.))
+                    .py(px(8.))
+                    .rounded_full()
+                    .bg(white())
+                    .hover(|s| s.bg(p.mine_muted))
+                    .text_color(rgb(0x123A38))
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Catch up")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if many {
+                            this.show_filter(Filter::CatchUp);
+                            cx.notify();
+                        } else {
+                            this.open_chat(first, window, cx);
+                        }
+                    })),
+            )
+            .into_any_element()
+    }
+
+    pub fn chat_row(&self, c: &ChatRow, mine: bool, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let id = c.id;
+        let words = match c.activity.as_deref() {
+            Some("typing") => div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_color(p.accent)
+                .child("typing")
+                .child(dots(self.motion, ("typing", id as u64), p.accent))
+                .into_any_element(),
+            other => div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(if other.is_some() { p.accent } else if c.unread > 0 { p.text } else { p.muted })
+                .child(SharedString::from(other.unwrap_or(&c.preview).replace('\n', " ")))
+                .into_any_element(),
+        };
+        self.row(("chat", id as u64), c.title.clone(), self.open == Some(id))
+            .child(face(&p, id, &c.title, c.avatar.as_deref(), 46., c.online))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(5.))
+                            .items_center()
+                            .when(c.spam, |d| d.child(spam_mark()))
+                            .when(c.secret.is_some(), |d| d.child(icon("lock-fill", p.accent, 13.)))
+                            .child(div().min_w_0().truncate().text_size(self.t(15.)).font_weight(FontWeight::SEMIBOLD).child(c.title.clone()))
+                            .children(self.tag_marks(&c.tags))
+                            .when(c.pinned, |d| d.child(icon("push-pin", p.muted, 13.)))
+                            .when(c.muted, |d| d.child(icon("bell-slash", p.muted, 13.)))
+                            .child(div().flex_1())
+                            .child(div().flex_none().text_size(self.t(12.)).text_color(p.muted).child(short_time(c.time))),
+                    )
+                    .child(div().flex().gap(px(8.)).items_center().text_size(self.t(14.)).child(words).when(c.unread > 0, |d| d.child(self.count(c.unread, c.muted)))),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| this.open_chat(id, window, cx)))
+            .when(mine, |d| {
+                d.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                        (this.sheet, this.at) = (Some(Sheet::Chat(id)), Some(e.position));
+                        cx.notify();
+                    }),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn call_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.p;
+        let big = |id: &'static str, text: &'static str, picture: &str, main: bool| {
+            let ink = if main { p.on_accent } else { p.text };
+            self.tap(id, text)
+                .flex_1()
+                .p(px(14.))
+                .rounded(px(20.))
+                .bg(if main { p.accent } else { p.card })
+                .hover(|s| s.opacity(0.88))
+                .text_color(ink)
+                .font_weight(FontWeight::SEMIBOLD)
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(icon(picture, ink, 22.))
+                .child(text)
+        };
+        div()
+            .mx(px(12.))
+            .mb(px(8.))
+            .flex()
+            .gap(px(8.))
+            .child(big("new-call", if self.choosing { "Close" } else { "New call" }, "phone-fill", true).on_click(cx.listener(|this, _, _, cx| {
+                this.choosing = !this.choosing;
+                cx.notify();
+            })))
+            .child(big("link", "Create link", "link", false).on_click(cx.listener(|this, _, window, cx| this.call_link(window, cx))))
+    }
+
+    /// Makes a group call that anyone with the link can join, without joining it.
+    fn call_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.choices.demo {
+            return self.tell("Call links need a real account.", cx);
+        }
+        self.ask(json!({"@type": "createGroupCall", "join_parameters": null}), window, cx, |this, made, window, cx| {
+            let Some(id) = made["group_call_id"].as_i64().filter(|v| *v != 0) else {
+                return this.tell(made["message"].as_str().unwrap_or("Telegram did not make a link.").to_owned(), cx);
+            };
+            this.ask(json!({"@type": "getGroupCall", "group_call_id": id}), window, cx, |this, call, _, cx| match call["invite_link"].as_str() {
+                Some(url) if !url.is_empty() => (this.sheet, this.at) = (Some(Sheet::Link(url.into())), None),
+                _ => this.tell("Telegram did not give a link.", cx),
+            });
+        });
+    }
+
+    pub fn person_row(&self, user: i64, name: &str, avatar: Option<&str>, online: bool, cx: &mut Context<Self>) -> AnyElement {
+        let called = name.to_owned();
+        self.row(("person", user as u64), name.to_owned(), false)
+            .child(face(&self.p, user, name, avatar, 42., online))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().text_size(self.t(15.)).font_weight(FontWeight::SEMIBOLD).child(name.to_owned()))
+                    .when(online, |d| d.child(div().text_size(self.t(13.)).text_color(self.p.muted).child("Online"))),
+            )
+            .child(self.soft(("call-person", user as u64), "phone-fill", format!("Call {name}")).on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                (this.sheet, this.at) = (Some(Sheet::Call(user, called.clone())), None);
+                cx.notify();
+            })))
+            .on_click(cx.listener(move |this, _, _, _| {
+                if let Some(e) = &this.engine {
+                    e.open_person(user);
+                }
+            }))
+            .into_any_element()
+    }
+
+    fn call_rows(&self, e: &Engine, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = self.p;
+        let mut rows = Vec::new();
+        if self.choosing {
+            rows.push(self.section("Who do you want to call?"));
+            rows.extend(self.people.iter().map(|c| self.person_row(c.user_id, &c.name, c.avatar.as_deref(), c.online, cx)));
+        }
+        rows.push(self.section("Recent"));
+        let calls = e.calls();
+        if calls.is_empty() {
+            rows.push(self.nothing("art_calls", "No calls yet", "Calls you make and miss are kept here."));
+        }
+        for c in calls {
+            let what = if c.missed { "Missed".into() } else { length(c.seconds) };
+            let user = e.chat(c.chat_id).map_or(0, |r| r.user_id);
+            let name = c.name.clone();
+            rows.push(
+                self.row(("call", c.id as u64), c.name.clone(), false)
+                    .child(face(&p, c.chat_id, &c.name, c.avatar.as_deref(), 48., false))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().truncate().text_size(self.t(16.)).font_weight(FontWeight::SEMIBOLD).text_color(if c.missed { p.danger } else { p.text }).child(c.name))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .text_size(self.t(13.))
+                                    .text_color(p.muted)
+                                    .child(icon(if c.outgoing { "arrow-up-right" } else { "arrow-down-left" }, p.muted, 14.))
+                                    .child(format!("{what}, {}", short_time(c.time))),
+                            ),
+                    )
+                    .when(user != 0, |d| {
+                        d.child(self.soft(("again", c.id as u64), if c.video { "video-camera-fill" } else { "phone-fill" }, format!("Call {name}")).on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.start_call(user, name.clone(), c.video, window, cx);
+                        })))
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| this.open_chat(c.chat_id, window, cx)))
+                    .into_any_element(),
+            );
+        }
+        rows
+    }
+
+    fn people_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let query = self.query(cx);
+        let mut rows = Vec::new();
+        if query.is_empty() {
+            rows.push(
+                div()
+                    .rounded(px(20.))
+                    .bg(self.p.card)
+                    .p(px(4.))
+                    .children(
+                        [("user", "New contact", Sheet::NewContact), ("lock", "New secret chat", Sheet::NewSecret), ("users-three", "New group", Sheet::NewGroup), ("screencast", "New channel", Sheet::NewChannel)]
+                            .map(|(picture, text, sheet)| {
+                                self.line(text, picture, text, false).on_click(cx.listener(move |this, _, window, cx| this.open_sheet(sheet.clone(), window, cx)))
+                            }),
+                    )
+                    .into_any_element(),
+            );
+        }
+        let before = rows.len();
+        rows.extend(self.people.iter().filter(|c| c.name.to_lowercase().contains(&query)).map(|c| self.person_row(c.user_id, &c.name, c.avatar.as_deref(), c.online, cx)));
+        if rows.len() == before {
+            rows.push(self.nothing("art_empty", "Nobody found", "Your Telegram contacts are listed here."));
+        }
+        rows
+    }
+}
+
+impl Render for TeleLink {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.p;
+        let login = self.engine.as_ref().map(|e| e.login());
+        let ready = self.engine.clone().filter(|_| login == Some(Login::Ready) && self.choices.welcomed);
+        // Dots instead of the typed password.
+        let secret = matches!(login, Some(Login::Password { .. }));
+        self.answer.update(cx, |a, cx| a.set_masked(secret, window, cx));
+        // Whatever held the keyboard is gone, a sheet for example: go on writing.
+        if ready.is_some() && self.open.is_some() && self.sheet.is_none() && window.focused(cx).is_none() {
+            self.draft.update(cx, |d, cx| d.focus(window, cx));
+        }
+        let behind = self.behind("home", 0., cx);
+        let body = match &ready {
+            Some(e) => {
+                let side = self.side(e, cx);
+                let chat = self.conversation(e, window, cx);
+                div().flex_1().min_h_0().flex().gap(px(12.)).px(px(12.)).pb(px(12.)).child(side).child(chat).into_any_element()
+            }
+            None if !self.choices.welcomed => self.welcome(window, cx),
+            None => self.login(cx),
+        };
+        let launch = self.launching(window, cx);
+        div()
+            .size_full()
+            .relative()
+            .font_family("Onest")
+            .text_size(self.t(15.))
+            .text_color(p.text)
+            .child(behind)
+            .child(div().size_full().relative().flex().flex_col().child(TitleBar::new().bg(transparent_black()).border_color(transparent_black())).child(body))
+            .children(self.viewer(window, cx))
+            .children(self.dialog(window, cx))
+            .children(launch)
+            .children(self.toast())
+    }
+}
+
+/// Chats under the first of their tags, in the order of the tags, and the untagged ones last.
+fn by_tag<'a>(chats: &[&'a ChatRow], tags: &'a [Tag]) -> Vec<(Option<&'a Tag>, Vec<&'a ChatRow>)> {
+    tags.iter()
+        .map(Some)
+        .chain([None])
+        .map(|t| (t, chats.iter().copied().filter(|c| c.tags.first().map(|f| f.id) == t.map(|t| t.id)).collect::<Vec<_>>()))
+        .filter(|(_, c)| !c.is_empty())
+        .collect()
+}
+
+/// A guess about a stranger. It leaves once they are saved or the user says it is wrong.
+pub fn spam_mark() -> Div {
+    div().flex_none().px(px(6.)).py(px(1.)).rounded(px(7.)).bg(rgb(0xD02A1E)).text_color(white()).text_size(px(11.)).font_weight(FontWeight::BOLD).child("SPAM")
+}
+
+pub fn first_name(name: &str) -> String {
+    name.split(' ').next().unwrap_or(name).into()
+}
+
+pub fn local(seconds: i64) -> DateTime<Local> {
+    DateTime::from_timestamp(seconds, 0).unwrap_or_default().with_timezone(&Local)
+}
+
+pub fn clock(seconds: i64) -> String {
+    local(seconds).format("%-I:%M %p").to_string()
+}
+
+pub fn short_time(seconds: i64) -> String {
+    if seconds == 0 {
+        return String::new();
+    }
+    let t = local(seconds);
+    match (Local::now().date_naive() - t.date_naive()).num_days() {
+        ..=0 => clock(seconds),
+        1 => "Yesterday".into(),
+        2..=6 => t.format("%a").to_string(),
+        _ => t.format("%-d %b").to_string(),
+    }
+}
+
+pub fn day_name(seconds: i64) -> String {
+    let t = local(seconds);
+    match (Local::now().date_naive() - t.date_naive()).num_days() {
+        ..=0 => "Today".into(),
+        1 => "Yesterday".into(),
+        _ => t.format("%A, %-d %B %Y").to_string(),
+    }
+}
+
+pub fn length(seconds: u32) -> String {
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}

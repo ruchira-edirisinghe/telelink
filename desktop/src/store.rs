@@ -1,0 +1,135 @@
+//! Starting the engines, what is remembered between starts, and the database password.
+
+use anyhow::Result;
+use base64::{Engine as _, prelude::BASE64_STANDARD};
+use futures::channel::mpsc::UnboundedSender;
+use std::path::PathBuf;
+use std::sync::Arc;
+use telelink_core::supervisor::Network;
+use telelink_core::{Change, Config, Engine, Listener};
+
+const API_ID: &str = env!("TELELINK_API_ID");
+const API_HASH: &str = env!("TELELINK_API_HASH");
+
+/// What changed, in which account, and in which run: sample chats and real ones never mix.
+pub struct News {
+    pub run: u32,
+    pub slot: u8,
+    pub change: Change,
+}
+
+struct Forward(UnboundedSender<News>, u32, u8);
+
+impl Listener for Forward {
+    fn changed(&self, change: Change) {
+        // The window may already be closed.
+        let _ = self.0.unbounded_send(News { run: self.1, slot: self.2, change });
+    }
+}
+
+pub fn has_keys() -> bool {
+    API_ID.parse::<i32>().is_ok_and(|v| v != 0) && !API_HASH.is_empty()
+}
+
+pub fn folder() -> PathBuf {
+    dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("TeleLink")
+}
+
+/// Voice messages and pasted pictures on their way out.
+pub fn outbox() -> PathBuf {
+    let to = folder().join("outbox");
+    let _ = std::fs::create_dir_all(&to);
+    to
+}
+
+pub fn start(slot: u8, demo: bool, run: u32, to: UnboundedSender<News>) -> Result<Arc<Engine>> {
+    let library = if cfg!(windows) { "tdjson.dll" } else if cfg!(target_os = "macos") { "libtdjson.dylib" } else { "libtdjson.so" };
+    let engine = Engine::new(
+        Config {
+            demo,
+            api_id: API_ID.parse().unwrap_or(0),
+            api_hash: API_HASH.into(),
+            data_dir: folder().join("telegram").to_string_lossy().into_owned(),
+            account: slot,
+            key: if demo { String::new() } else { key()? },
+            // A full path, so a library of the same name elsewhere is never picked up.
+            tdlib_path: std::env::current_exe()?.with_file_name(library).to_string_lossy().into_owned(),
+            device: "PC".into(),
+            system: std::env::consts::OS.into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+        },
+        Arc::new(Forward(to, run, slot)),
+    );
+    engine.set_network(Network::Other);
+    Ok(engine)
+}
+
+/// The database password lives in Windows Credential Manager, the macOS Keychain or the Linux secret service.
+fn key() -> Result<String> {
+    let entry = keyring::Entry::new("TeleLink", "chat database")?;
+    match entry.get_password() {
+        Ok(key) => Ok(key),
+        Err(keyring::Error::NoEntry) => {
+            let mut raw = [0; 32];
+            getrandom::fill(&mut raw)?;
+            let key = BASE64_STANDARD.encode(raw);
+            entry.set_password(&key)?;
+            Ok(key)
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Choices {
+    pub demo: bool,
+    pub welcomed: bool,
+    pub accounts: Vec<u8>,
+    pub now: u8,
+}
+
+impl Choices {
+    pub fn load() -> Self {
+        Self::read(&std::fs::read_to_string(folder().join("choices.txt")).unwrap_or_default())
+    }
+
+    fn read(text: &str) -> Self {
+        let value = |name: &str| text.lines().filter_map(|l| l.split_once('=')).find(|(k, _)| *k == name).map_or("", |(_, v)| v);
+        let mut accounts: Vec<u8> = value("accounts").split(',').filter_map(|n| n.parse().ok()).filter(|n| *n < 3).collect();
+        if accounts.is_empty() {
+            accounts.push(0);
+        }
+        let now = value("now").parse().ok().filter(|n| accounts.contains(n)).unwrap_or(accounts[0]);
+        Self { demo: value("demo") == "yes", welcomed: value("welcomed") == "yes", accounts, now }
+    }
+
+    fn text(&self) -> String {
+        let yes = |on| if on { "yes" } else { "no" };
+        let accounts = self.accounts.iter().map(u8::to_string).collect::<Vec<_>>().join(",");
+        format!("demo={}\nwelcomed={}\naccounts={accounts}\nnow={}\n", yes(self.demo), yes(self.welcomed), self.now)
+    }
+
+    pub fn save(&self) {
+        // Losing a preference is not worth an error message.
+        let _ = std::fs::create_dir_all(folder());
+        // Written next to it first, so a crash never leaves half a file.
+        let part = folder().join(format!("choices-{}.part", std::process::id()));
+        if std::fs::write(&part, self.text()).is_ok() {
+            let _ = std::fs::rename(part, folder().join("choices.txt"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remembers_accounts() {
+        let c = Choices { demo: true, welcomed: true, accounts: vec![0, 2], now: 2 };
+        assert_eq!(Choices::read(&c.text()), c);
+        // Files of older versions, and an account that is gone.
+        assert_eq!(Choices::read("look=dark\ndemo=no\n"), Choices { demo: false, welcomed: false, accounts: vec![0], now: 0 });
+        assert_eq!(Choices::read("accounts=1,9\nnow=5").now, 1);
+    }
+}
