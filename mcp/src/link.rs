@@ -238,6 +238,7 @@ pub(crate) struct Client {
 }
 
 impl Client {
+    #[cfg(test)]
     pub(crate) fn new(file: PathBuf, desk: Option<String>, label: String) -> Self {
         Self::with(file, desk, label, random())
     }
