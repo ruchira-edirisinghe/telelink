@@ -47,6 +47,10 @@ fn content(what: &Outgoing) -> Value {
             "@type": "inputMessageSticker", "emoji": emoji,
             "sticker": {"@type": "inputSticker", "sticker": {"@type": "inputFileId", "id": file}, "width": width, "height": height}
         }),
+        Outgoing::Gif { file, width, height, seconds } => json!({
+            "@type": "inputMessageAnimation", "caption": formatted(""),
+            "animation": {"@type": "inputAnimation", "animation": {"@type": "inputFileId", "id": file}, "duration": seconds, "width": width, "height": height}
+        }),
         Outgoing::Location { latitude, longitude } => json!({
             "@type": "inputMessageLocation",
             "location": {"@type": "location", "latitude": latitude, "longitude": longitude, "horizontal_accuracy": 0.0}
