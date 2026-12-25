@@ -77,7 +77,7 @@ impl Service {
         let who = Who {
             watching: s.is_some_and(|s| s.watches.iter().any(|w| w.chat == t.peer.id)),
             handed: l.handed.get(&t.peer.id).is_some_and(|(by, _)| by == session),
-            asked: l.asked.get(&t.peer.id).is_some_and(|a| a.session == session),
+            asked: l.asked.get(&t.peer.id).is_some_and(|a| a.session == session && !a.strayed),
             desk: s.and_then(|s| s.desk.as_deref()),
             file,
         };

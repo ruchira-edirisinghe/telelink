@@ -82,11 +82,11 @@ impl Service {
         match tool.strip_prefix("telegram_").unwrap_or_default() {
             "status" => self.status(session),
             "get_rules" => Ok(rules_text(&self.config())),
-            "list_chats" => self.list_chats(a),
-            "search_chats" => self.search_chats(a),
-            "read_messages" => self.read_messages(a),
-            "message_readers" => self.message_readers(a),
-            "download_media" => self.download_media(a),
+            "list_chats" => self.list_chats(session, a),
+            "search_chats" => self.search_chats(session, a),
+            "read_messages" => self.read_messages(session, a),
+            "message_readers" => self.message_readers(session, a),
+            "download_media" => self.download_media(session, a),
             "send_message" => {
                 let t = self.target(&a.chat("to")?)?;
                 let text = self.finished(&a.text("text")?, a.mode(), 4096)?;
@@ -226,7 +226,8 @@ impl Service {
         Some((p, unread, line))
     }
 
-    fn list_chats(&self, a: &Args) -> Said {
+    fn list_chats(&self, session: &str, a: &Args) -> Said {
+        self.looks(session, None);
         let limit = a.within("limit", 1, 200, 30) as usize;
         let want = match a.0["type"].as_str().unwrap_or("all") {
             "private" => Some(Kind::User),
@@ -272,7 +273,8 @@ impl Service {
         Ok(out.join("\n"))
     }
 
-    fn search_chats(&self, a: &Args) -> Said {
+    fn search_chats(&self, session: &str, a: &Args) -> Said {
+        self.looks(session, None);
         let (q, limit) = (a.text("query")?, a.within("limit", 1, 50, 10) as usize);
         let mut ids: Vec<i64> = Vec::new();
         let mut add = |v: Result<Value, String>, k: &str| {
@@ -296,8 +298,9 @@ impl Service {
         Ok(if lines.is_empty() { "Nobody and nothing found.".into() } else { lines.join("\n") })
     }
 
-    fn read_messages(&self, a: &Args) -> Said {
+    fn read_messages(&self, session: &str, a: &Args) -> Said {
         let t = self.target(&a.chat("chat")?)?;
+        self.looks(session, Some(t.peer.id));
         let topic = a.number("topicId").or(t.topic);
         let all = self.history(t.peer.id, topic, a.number("beforeId").unwrap_or(0), a.within("limit", 1, 100, 20))?;
         if all.is_empty() {
@@ -321,8 +324,9 @@ impl Service {
         Ok(out.join("\n\n"))
     }
 
-    fn message_readers(&self, a: &Args) -> Said {
+    fn message_readers(&self, session: &str, a: &Args) -> Said {
         let (t, id) = (self.target(&a.chat("chat")?)?, a.id("messageId")?);
+        self.looks(session, Some(t.peer.id));
         let m = self.td(json!({"@type": "getMessage", "chat_id": t.peer.id, "message_id": id}))?;
         if m["is_outgoing"] != true {
             return Err("That is not a message of the user's own.".into());
@@ -336,8 +340,9 @@ impl Service {
         Ok(if all.is_empty() { "Nobody has read it yet, as far as Telegram says.".into() } else { format!("Read by:\n{}", all.join("\n")) })
     }
 
-    fn download_media(&self, a: &Args) -> Said {
+    fn download_media(&self, session: &str, a: &Args) -> Said {
         let (t, id) = (self.target(&a.chat("chat")?)?, a.id("messageId")?);
+        self.looks(session, Some(t.peer.id));
         let m = self.td(json!({"@type": "getMessage", "chat_id": t.peer.id, "message_id": id}))?;
         let may = self.td(json!({"@type": "getMessageProperties", "chat_id": t.peer.id, "message_id": id})).map_or(m["can_be_saved"] != false, |p| p["can_be_saved"] == true);
         if !may {
