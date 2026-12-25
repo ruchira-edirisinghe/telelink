@@ -44,5 +44,6 @@ for _ in range(9000):
     if free(x, y, r + 1.5):
         placed.append((x, y, r + 1.5))
         out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r}"/>')
-(ROOT / "assets/doodles.svg").write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDE}" height="{TALL}" viewBox="0 0 {WIDE} {TALL}">' + "".join(out) + "</svg>\n", "utf-8", newline="\n")
+for to in ("assets/doodles.svg", "android/app/src/main/assets/doodles.svg"):
+    (ROOT / to).write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDE}" height="{TALL}" viewBox="0 0 {WIDE} {TALL}">' + "".join(out) + "</svg>\n", "utf-8", newline="\n")
 print(len(placed), "marks")
