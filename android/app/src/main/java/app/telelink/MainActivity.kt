@@ -10,8 +10,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.ui.draw.drawBehind
@@ -76,7 +74,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.delay
 import uniffi.telelink_core.Filter
@@ -93,6 +90,7 @@ class MainActivity : ComponentActivity() {
         Pace.want(store.pref("motion") != "0")
         // Someone who comes from a notification wants the message, not a show.
         launching = savedInstanceState == null && Pace.on && intent?.hasExtra("chat") != true && intent?.hasExtra("answer") != true && store.live == null
+        Player.pace(store.pref("speed").toFloatOrNull() ?: 1f)
         follow(intent)
         // Our own clock, so one switch stops every animation in the app.
         val clock = window.decorView.createLifecycleAwareWindowRecomposer(AndroidUiDispatcher.CurrentThread + Pace, lifecycle)
@@ -109,19 +107,24 @@ class MainActivity : ComponentActivity() {
             val alone = store.login != Login.Ready || store.locked
             if (android.os.Build.VERSION.SDK_INT >= 31) LaunchedEffect(alone) { window.setHideOverlayWindows(alone) }
             LaunchedEffect(store.live != null) { overLock() }
-            val dark = when (store.pref("mode")) {
-                "light" -> false
-                "dark" -> true
-                else -> isSystemInDarkTheme()
+            val system = isSystemInDarkTheme()
+            // The evening look follows the clock.
+            val hour by androidx.compose.runtime.produceState(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
+                while (true) { delay(60_000); value = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
             }
-            val theme = store.pref("theme")
-            LaunchedEffect(dark) {
+            // The first screens lie over pictures of the night.
+            val early = !store.welcomed || !store.agreed || store.needsGuide || !store.started || store.login != Login.Ready
+            val theme = if (early) null else store.theme(store.isDark(system, hour))
+            val colors = remember(theme) { (theme?.colors ?: uniffi.telelink_core.plainTheme("lagoon", true).colors).palette }
+            LaunchedEffect(colors.dark) {
                 val clear = android.graphics.Color.TRANSPARENT
-                val style = if (dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
+                val style = if (colors.dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
                 enableEdgeToEdge(style, style)
             }
             CompositionLocalProvider(
-                LocalLook provides remember(theme, dark) { palette(theme, dark) },
+                LocalLook provides colors,
+                LocalFont provides typeface(store.pref("font")),
+                LocalLongClock provides (store.pref("clock") == "24"),
                 LocalClearGlass provides (store.pref("glass") == "1"),
                 LocalMotion provides Pace.on,
                 LocalIndication provides Springy,
@@ -132,7 +135,7 @@ class MainActivity : ComponentActivity() {
                     val near by animateFloatAsState(if (leaving) 1f else .9f, spring(.8f, Spring.StiffnessMediumLow))
                     // The first screen is made while the launch animation still covers it.
                     Box(Modifier.fillMaxSize().graphicsLayer { scaleX = near; scaleY = near }) { TeleLink(store, answer) { answer = false } }
-                    if (launching) Launch({ leaving = true }) { launching = false }
+                    if (launching) Launch({ store.ready }, { leaving = true }) { launching = false }
                 }
             }
         }
@@ -220,6 +223,7 @@ fun TeleLink(store: Store, answer: Boolean, answered: () -> Unit) {
             // Each page keeps its content while it slides away.
             Pages(store)
             if (!store.prepared && !store.demo) Prepare(store)
+            AnimatedVisibility(store.setup.running, enter = fadeIn(), exit = fadeOut(tween(420))) { SettingUp(store) }
             Leaving(store)
         }
         }
@@ -294,7 +298,7 @@ private fun Home(store: Store, call: (Talk) -> Unit) {
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     Box(Modifier.fillMaxSize()) {
         // Only this layer is seen through the glass. The bars must stay outside it.
-        Box(Modifier.fillMaxSize().layerBackdrop(behind)) {
+        Box(Modifier.fillMaxSize().seen(behind)) {
             Behind(store, "home")
             AnimatedContent(tab, Modifier.fillMaxSize(), {
                 val way = if (targetState.ordinal > initialState.ordinal) 1 else -1
@@ -319,7 +323,6 @@ private fun Home(store: Store, call: (Talk) -> Unit) {
                 Modifier.navigationBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp),
                 Arrangement.spacedBy(9.dp),
             ) {
-                AnimatedVisibility(tab == Tab.Chats && store.filter != Filter.CatchUp, enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(), exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut()) { Filters(store) }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Tabs(tab, Modifier.weight(1f)) { tab = it }
                     AnimatedVisibility(tab == Tab.Chats, enter = expandHorizontally(spring(.8f, Spring.StiffnessMediumLow)) + scaleIn(spring(.6f, Spring.StiffnessMediumLow)), exit = shrinkHorizontally() + scaleOut()) {
@@ -334,16 +337,17 @@ private fun Home(store: Store, call: (Talk) -> Unit) {
     Accounts(store, accounts) { accounts = false }
 }
 
+/** The tabs above the chats: everything, unread, the user's tags, and folders. */
 @Composable
-private fun Filters(store: Store) {
+fun Filters(store: Store) {
     val all = listOf(Filter.All to "All", Filter.Unread to "Unread") + store.tags.map { Filter.Tag(it.id) to it.name } +
         listOf(Filter.Groups to "Groups", Filter.Channels to "Channels") + store.folders.map { Filter.Folder(it.id) to it.name }
-    Row(Modifier.fillMaxWidth().glass().padding(4.dp), verticalAlignment = Alignment.CenterVertically) { Row(Modifier.weight(1f).clip(CircleShape).horizontalScroll(rememberScrollState())) {
+    Row(Modifier.fillMaxWidth().bleed(14.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         all.forEach { (f, name) ->
             val on = store.filter == f
             val fill by animateFloatAsState(if (on) 1f else 0f)
             Box(
-                Modifier.height(40.dp).clip(CircleShape).background(look.accent.copy(alpha = fill))
+                Modifier.height(38.dp).clip(CircleShape).background(look.accent.copy(alpha = fill))
                     .selectable(on, role = Role.Tab) { store.show(f) },
                 Alignment.Center,
             ) { Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
@@ -351,8 +355,7 @@ private fun Filters(store: Store) {
                 Txt(name, size = 14, weight = FontWeight.SemiBold, color = lerp(look.text, look.onAccent, fill), lines = 1)
             } }
         }
-        }
-        Box(Modifier.size(44.dp, 40.dp).clip(CircleShape).clickable(role = Role.Button) { store.openPage("tags") }.semantics { contentDescription = "Your tags" }, Alignment.Center) {
+        Box(Modifier.size(44.dp, 38.dp).clip(CircleShape).clickable(role = Role.Button) { store.openPage("tags") }.semantics { contentDescription = "Your tags" }, Alignment.Center) {
             Icon(R.drawable.ic_tag, null, look.accent, 20.dp)
         }
     }

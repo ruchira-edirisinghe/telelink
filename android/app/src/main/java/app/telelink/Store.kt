@@ -46,6 +46,11 @@ import uniffi.telelink_core.Outgoing
 import uniffi.telelink_core.Person
 import uniffi.telelink_core.SendOptions
 import uniffi.telelink_core.StickerShelf
+import uniffi.telelink_core.GifShelf
+import uniffi.telelink_core.Picture as ProfilePicture
+import uniffi.telelink_core.Setup
+import uniffi.telelink_core.Theme
+import java.util.concurrent.Executors
 import uniffi.telelink_core.Page as SettingsPage
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -57,6 +62,13 @@ import uniffi.telelink_core.keptApi
 class TeleLinkApp : Application() {
     val store by lazy { Store(this) }
     val alerts by lazy { Alerts(this) }
+}
+
+/** The new rows, but with the old objects for everything that is the same, so only real changes are drawn again. */
+private fun <T, K> settle(old: List<T>, new: List<T>, id: (T) -> K): List<T> {
+    if (old == new) return old
+    val before = old.associateBy(id)
+    return new.map { n -> before[id(n)]?.takeIf { it == n } ?: n }
 }
 
 /** What the screens read. Everything here changes on the main thread. */
@@ -120,6 +132,11 @@ class Store(private val app: Application) {
     var tags by mutableStateOf<List<uniffi.telelink_core.Tag>>(emptyList()); private set
     var folders by mutableStateOf<List<Folder>>(emptyList()); private set
     var stickers by mutableStateOf(StickerShelf(emptyList(), emptyList(), emptyList())); private set
+    var gifs by mutableStateOf(GifShelf(emptyList(), emptyList(), "", false)); private set
+    /** How far the first loading after a login is. */
+    var setup by mutableStateOf(Setup(false, 0u, "")); private set
+    /** Profile pictures of the person or group they were asked for. */
+    var slides by mutableStateOf<Pair<Long, List<ProfilePicture>>>(0L to emptyList()); private set
     var ad by mutableStateOf<Ad?>(null); private set
     var live by mutableStateOf<LiveCall?>(null); private set
     /** Goes up whenever a settings value changes, so pages read theirs again. */
@@ -136,16 +153,23 @@ class Store(private val app: Application) {
     /** The app lock covers everything but calls. */
     var locked by mutableStateOf(false); private set
     private var left = 0L
-    private val lockAfter get() = engine?.pref("lock")?.toLongOrNull()?.times(1000)
+    /** Only ever there when the user turned the app lock on. */
+    private val lockAfter get() = engine?.takeIf { it.pref("app-lock") == "1" }?.let { (it.pref("lock-after").toLongOrNull() ?: 60) * 1000 }
     val hasLock: Boolean get() { revision; return lockAfter != null }
     /** Locked, or put away long enough that it will be. */
     val shut: Boolean get() = lockAfter?.let { locked || (!front && SystemClock.elapsedRealtime() - left >= it) } == true
     fun unlocked() { locked = false; read() }
 
+    /** The setting a search led to. */
+    var lit by mutableStateOf<String?>(null)
+
     /** Where a bot's button wants to lead. */
     var leaving by mutableStateOf<String?>(null)
     /** The web article being read. */
     var article by mutableStateOf<String?>(null)
+
+    /** What was typed and not sent, by chat. Stays while the app runs. */
+    val drafts = androidx.compose.runtime.mutableStateMapOf<Long, String>()
 
     private var seen: Network? = null
     /** Every account stays connected; `engine` is the one on the screen. */
@@ -242,6 +266,7 @@ class Store(private val app: Application) {
 
     private fun show(slot: Int) {
         engine = engineFor(slot)
+        known.clear()
         filter = Filter.All
         pages.clear()
         messages = emptyList()
@@ -249,7 +274,7 @@ class Store(private val app: Application) {
         stickers = StickerShelf(emptyList(), emptyList(), emptyList())
         catchUp = CatchUp(0u, emptyList(), null)
         engine?.setForeground(front)
-        listOf(Change.Login, Change.Link, Change.Chats, Change.Calls, Change.Folders, Change.Settings, Change.Wallpapers, Change.Call).forEach(::refresh)
+        listOf(Change.Login, Change.Link, Change.Chats, Change.Calls, Change.Folders, Change.Settings, Change.Wallpapers, Change.Setup, Change.Call).forEach(::refresh)
     }
 
     fun everyAccount(): List<Account> {
@@ -283,6 +308,49 @@ class Store(private val app: Application) {
         if (api != null) start(false)
     }
 
+    private val back = Executors.newSingleThreadExecutor()
+    private var listing = false
+    private var listAgain = false
+    private var reading = false
+    private var readAgain = false
+
+    /** Reads the lists away from the main thread, and once for many changes in a row. */
+    private fun list() {
+        val e = engine ?: return
+        if (listing) { listAgain = true; return }
+        listing = true
+        val f = filter
+        val here = open?.id
+        back.execute {
+            val every = e.chats(Filter.All)
+            val some = if (f == Filter.All) every else e.chats(f)
+            val folks = every.filter { it.kind == uniffi.telelink_core.ChatKind.PERSON && it.secret == null && !it.spam }
+            val book = e.contacts()
+            val marks = e.tags()
+            val news = e.catchUp()
+            val now = here?.let { e.chat(it) }
+            main.post {
+                listing = false
+                if (e === engine) {
+                    tags = marks
+                    (filter as? Filter.Tag)?.let { t -> if (tags.none { it.id == t.id }) show(Filter.All) }
+                    if (f == filter) chats = settle(chats, some) { it.id }
+                    people = settle(people, folks) { it.id }
+                    contacts = settle(contacts, book) { it.userId }
+                    catchUp = news
+                    if (open?.id == here && here != null) open = now
+                }
+                if (listAgain) { listAgain = false; list() }
+            }
+        }
+    }
+
+    /** Values of the settings, kept until something in them changes. Every bubble asks for some. */
+    private val known = HashMap<String, Any?>()
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> known(name: String, read: (Engine) -> T): T? { revision; val e = engine ?: return null; return known.getOrPut(name) { read(e) } as T }
+    private fun changed() { known.clear(); revision++ }
+
     private fun refresh(change: Change) {
         val e = engine ?: return
         when (change) {
@@ -298,22 +366,16 @@ class Store(private val app: Application) {
                 }
             }
             is Change.Link -> slow = e.linkIsSlow()
-            is Change.Chats -> {
-                tags = e.tags()
-                (filter as? Filter.Tag)?.let { f -> if (tags.none { it.id == f.id }) filter = Filter.All }
-                chats = e.chats(filter)
-                people = e.chats(Filter.All).filter { it.kind == uniffi.telelink_core.ChatKind.PERSON && it.secret == null && !it.spam }
-                contacts = e.contacts()
-                catchUp = e.catchUp()
-                open = open?.let { e.chat(it.id) }
-            }
+            is Change.Chats -> list()
+            is Change.Setup -> setup = e.setup()
+            is Change.Pictures -> slides = slides.first to e.pictures(slides.first)
             is Change.Messages -> if (change.chatId == open?.id) read()
             is Change.Calls -> calls = e.calls()
             is Change.Problem -> problem = change.text
-            is Change.Stickers -> stickers = e.stickers()
-            is Change.Folders -> folders = e.folders()
-            is Change.Wallpapers -> { wallpapers = e.wallpapers(); revision++ }
-            is Change.Settings -> { revision++; catchUp = e.catchUp(); chats = e.chats(filter); open = open?.let { e.chat(it.id) }; Launcher.use(app, e.pref("icon")) }
+            is Change.Stickers -> { stickers = e.stickers(); gifs = e.gifs() }
+            is Change.Folders -> { folders = e.folders(); changed() }
+            is Change.Wallpapers -> { wallpapers = e.wallpapers(); changed() }
+            is Change.Settings -> { changed(); list(); Launcher.use(app, e.pref("icon")) }
             is Change.Shared -> shared = e.shared()
             is Change.Opened -> openChat(change.chatId)
             is Change.Call -> {
@@ -330,16 +392,30 @@ class Store(private val app: Application) {
 
     private fun read() {
         val chat = open ?: return
-        messages = engine?.messages(chat.id).orEmpty()
-        ad = engine?.ad(chat.id)
-        apart = engine?.isApart(chat.id) == true
-        if (front && !apart && !locked) messages.lastOrNull { !it.outgoing }?.let { engine?.markRead(chat.id, listOf(it.id)) }
+        val e = engine ?: return
+        if (reading) { readAgain = true; return }
+        reading = true
+        back.execute {
+            val rows = e.messages(chat.id)
+            val word = e.ad(chat.id)
+            val far = e.isApart(chat.id)
+            main.post {
+                reading = false
+                if (e === engine && open?.id == chat.id) {
+                    messages = settle(messages, rows) { it.id }
+                    ad = word
+                    apart = far
+                    if (front && !apart && !locked) messages.lastOrNull { !it.outgoing }?.let { e.markRead(chat.id, listOf(it.id)) }
+                }
+                if (readAgain) { readAgain = false; read() }
+            }
+        }
     }
 
     fun show(filter: Filter) {
         this.filter = filter
         engine?.loadList(filter)
-        chats = engine?.chats(filter).orEmpty()
+        list()
     }
 
     fun openChat(id: Long, message: Long? = null) {
@@ -406,11 +482,43 @@ class Store(private val app: Application) {
     fun markUnread(c: ChatRow) = engine?.markUnread(c.id, c.unread == 0u)
     fun remove(c: ChatRow) = engine?.removeChat(c.id)
     fun photo(path: String) = engine?.setPhoto(path)
+    fun usePicture(id: Long) = engine?.usePicture(id)
+    fun removePicture(id: Long) = engine?.removePicture(id)
+    /** Asks for the profile pictures of somebody; `slides` gets them. */
+    fun lookAt(chat: Long) { slides = chat to engine?.pictures(chat).orEmpty(); engine?.loadPictures(chat) }
+    fun loadGifs() = engine?.loadGifs()
+    fun findGifs(words: String) = engine?.findGifs(words)
+    fun keepGif(file: Long, on: Boolean) = engine?.keepGif(file, on)
+    fun recentEmoji() = engine?.recentEmoji().orEmpty()
+    fun usedEmoji(emoji: String) = engine?.usedEmoji(emoji)
+    fun readAll() = engine?.readAll()
+    fun skipSetup() = engine?.skipSetup()
+    fun peek(chat: Long): List<MessageRow> { engine?.peek(chat); return engine?.messages(chat).orEmpty() }
+    fun peeked(chat: Long) = engine?.messages(chat).orEmpty()
+    fun autoDownload(chat: Long): String { revision; return engine?.autoDownload(chat).orEmpty() }
+    fun setAutoDownload(chat: Long, what: String) = engine?.setAutoDownload(chat, what)
+    fun findSettings(words: String) = engine?.searchSettings(words).orEmpty()
+
+    /**
+     * "/tgmcp" on the phone. The assistant runs on the user's computer, so the wish goes there through their own
+     * Saved Messages, where TeleLink on the computer picks it up. The other person in the chat never sees it.
+     */
+    fun wish(chat: Long, words: String) {
+        if (demo) { problem = "Your assistant answers in your own chats, after you log in."; return }
+        engine?.sendText(myId(), "/tgmcp #$chat $words")
+        problem = "Asked. The answer comes from TeleLink on your computer, if it is open there."
+    }
+
+    fun theme(dark: Boolean): Theme? = known("theme/$dark") { it.theme(dark) }
+    fun themes(dark: Boolean): List<Theme> = known("themes/$dark") { it.themes(dark) }.orEmpty()
+    fun isDark(system: Boolean, hour: Int): Boolean { revision; return engine?.isDark(system, hour.toUInt()) ?: system }
+    /** Something to show: a chat list, a login field, or that neither can come. */
+    val ready get() = !started || login != Login.Starting && (login != Login.Ready || chats.isNotEmpty() || setup.running)
     fun email(v: String) = engine?.sendEmail(v)
     fun emailCode(v: String) = engine?.sendEmailCode(v)
     fun resend() = engine?.resendCode()
 
-    fun pref(name: String): String { revision; return engine?.pref(name) ?: "" }
+    fun pref(name: String): String = known("pref/$name") { it.pref(name) } ?: ""
     /** Returns the tag's number. */
     fun saveTag(id: Int, name: String, color: Int): Int = engine?.saveTag(id, name, color.toUByte()) ?: 0
     fun removeTag(id: Int) = engine?.removeTag(id)
@@ -429,13 +537,13 @@ class Store(private val app: Application) {
     })
     /** Tells the sender it was seen or heard. Anything that disappears starts its time now. */
     fun opened(m: MessageRow) { if (!m.outgoing) engine?.openContent(m.chatId, m.id) }
-    fun setPref(name: String, value: String) = engine?.setPref(name, value)
-    fun page(id: String): SettingsPage? { revision; return engine?.settingsPage(id) }
+    fun setPref(name: String, value: String) { if (name == "theme") engine?.setTheme(value) else engine?.setPref(name, value) }
+    fun page(id: String): SettingsPage? = known("page/$id") { it.settingsPage(id) }
     fun openPage(id: String) { pages += id; engine?.openSettings(id) }
     fun closePage() { pages.removeLastOrNull() }
     fun set(page: String, row: String, values: List<String>) {
         // Without a screen lock on the phone there would be nothing to ask for.
-        if (row == "pref/lock" && values.firstOrNull() != "off" && !app.getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure) {
+        if (row == "app-lock" && values.firstOrNull() == "1" && !app.getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure) {
             problem = "Set a PIN, pattern or password on this phone first."
         } else engine?.setSetting(page, row, values)
     }
@@ -468,7 +576,7 @@ class Store(private val app: Application) {
     var wallpapers by mutableStateOf<List<uniffi.telelink_core.Wallpaper>>(emptyList())
         private set
     fun loadWallpapers() = engine?.loadWallpapers()
-    fun wallpaper(place: String): uniffi.telelink_core.Wallpaper? { revision; return engine?.wallpaper(place) }
+    fun wallpaper(place: String): uniffi.telelink_core.Wallpaper? = known("wall/$place") { it.wallpaper(place) }
     fun pickedWallpaper(place: String): String { revision; return engine?.pickedWallpaper(place).orEmpty() }
     fun setWallpaper(place: String, id: String) = engine?.setWallpaper(place, id)
     private fun withOwn() = everyChat().map { it.id.toString() }.filter { engine?.pickedWallpaper(it).orEmpty().isNotEmpty() }

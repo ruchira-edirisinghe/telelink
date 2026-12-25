@@ -43,7 +43,7 @@ fun timerName(seconds: Int): String = (quick + slow).find { it.first == seconds 
 @Composable
 fun Privately(store: Store, chat: ChatRow, ask: (String) -> Unit) {
     if (chat.kind != ChatKind.PERSON && !chat.canSend) return
-    Column(Modifier.fillMaxWidth().clip(Card).background(look.card).padding(vertical = 4.dp)) {
+    Column(Modifier.fillMaxWidth().resting().padding(vertical = 4.dp)) {
         if (chat.secret != null) {
             if (chat.secret == Secret.READY) SheetRow(R.drawable.ic_key, "Compare the encryption key") { ask("key") }
             if (chat.secret != Secret.CLOSED) SheetRow(R.drawable.ic_lock_open, "End this secret chat", true) { ask("close") }

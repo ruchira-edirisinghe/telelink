@@ -114,13 +114,13 @@ fun TagSheet(store: Store, chat: ChatRow?, close: () -> Unit) {
 @Composable
 fun TagsPage(store: Store, edit: (Tag?) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     if (store.tags.isEmpty()) Blank(R.drawable.art_empty, "Sort chats your way", "Put \"Work\" on work chats and \"Friends\" on friends. One chat can have several tags.")
-    else Column(Modifier.arrive().fillMaxWidth().clip(Card).background(look.card).padding(vertical = 5.dp)) {
+    else Column(Modifier.arrive().fillMaxWidth().resting().padding(vertical = 5.dp)) {
         store.tags.forEach { t ->
             val n = store.tagged(t.id).size
             TagRow(t, false, if (n == 1) "1 chat" else "$n chats") { edit(t) }
         }
     }
-    Column(Modifier.arrive().fillMaxWidth().clip(Card).background(look.card).padding(vertical = 5.dp)) {
+    Column(Modifier.arrive().fillMaxWidth().resting().padding(vertical = 5.dp)) {
         SheetRow(R.drawable.ic_plus, "New tag") { edit(null) }
         SheetRow(R.drawable.ic_sort_ascending, "Group my chats by tag", mark = store.pref("group-tags") == "1") { store.setPref("group-tags", if (store.pref("group-tags") == "1") "0" else "1") }
     }
