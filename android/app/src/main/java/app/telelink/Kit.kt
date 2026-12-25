@@ -1,0 +1,130 @@
+package app.telelink
+
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.tween
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import kotlin.math.PI
+import kotlin.math.sin
+
+/** How many panels are open. The bars floating over the first screen make room for them. */
+object Panels { var open by androidx.compose.runtime.mutableIntStateOf(0) }
+
+/** A panel from the bottom edge. A tap beside it or Back closes it. */
+@Composable
+fun Sheet(on: Boolean, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    if (on) androidx.compose.runtime.DisposableEffect(Unit) { Panels.open++; onDispose { Panels.open-- } }
+    AnimatedVisibility(on, enter = fadeIn(), exit = fadeOut()) {
+        Box(Modifier.fillMaxSize().background(Color(0x73000000)).clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Close", onClick = close))
+    }
+    AnimatedVisibility(on, enter = slideInVertically(spring(.82f, Spring.StiffnessMediumLow)) { it }, exit = slideOutVertically(tween(210)) { it }) { Together {
+        Box(Modifier.fillMaxSize().statusBarsPadding().imePadding(), Alignment.BottomCenter) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)).background(look.solid)
+                    .clickable(remember { MutableInteractionSource() }, null) {}
+                    .verticalScroll(rememberScrollState()).navigationBarsPadding().padding(16.dp),
+                Arrangement.spacedBy(6.dp), content = content,
+            )
+        }
+    } }
+    BackHandler(on, close)
+}
+
+@Composable
+fun SheetTitle(text: String) = Txt(text, Modifier.arrive().padding(6.dp, 4.dp, 6.dp, 8.dp), 22, FontWeight.SemiBold)
+
+@Composable
+fun SheetRow(icon: Int?, text: String, danger: Boolean = false, mark: Boolean = false, tap: () -> Unit) = Row(
+    Modifier.arrive().fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable(role = Role.Button, onClick = tap).heightIn(min = 52.dp).padding(horizontal = 14.dp),
+    Arrangement.spacedBy(15.dp), Alignment.CenterVertically,
+) {
+    val ink = if (danger) look.danger else look.text
+    if (icon != null) Icon(icon, null, ink, 22.dp)
+    Txt(text, Modifier.weight(1f), 16, FontWeight.Medium, ink)
+    if (mark) Icon(R.drawable.ic_check_bold, "Chosen", look.accent, 18.dp)
+}
+
+@Composable
+fun FormField(label: String, value: String, secret: Boolean = false, type: KeyboardType = KeyboardType.Text, change: (String) -> Unit) = Field(
+    value, label, Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(look.muted.copy(alpha = .14f)),
+    keyboard = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else type),
+    hide = if (secret) PasswordVisualTransformation() else VisualTransformation.None, change = change,
+)
+
+/** A few fields and one button. */
+@Composable
+fun ColumnScope.Form(title: String, fields: List<Triple<String, String, Boolean>>, submit: String, done: (List<String>) -> Unit) {
+    val values = remember(title) { mutableStateListOf(*fields.map { it.second }.toTypedArray()) }
+    SheetTitle(title)
+    fields.forEachIndexed { i, (label, _, secret) -> FormField(label, values[i], secret) { values[i] = it } }
+    Pill(submit, Modifier.fillMaxWidth().padding(top = 8.dp)) { done(values.toList()) }
+}
+
+/** An illustration that floats gently, so a still screen feels alive. */
+@Composable
+fun Art(id: Int, size: Dp, modifier: Modifier = Modifier, lean: Float = 0f) {
+    val t = drift(6) * 2 * PI.toFloat()
+    Image(painterResource(id), null, modifier.size(size).graphicsLayer {
+        translationY = sin(t) * 9.dp.toPx()
+        rotationZ = sin(t + 1f) * 1.6f + lean * 7f
+        translationX = -lean * size.toPx() * .35f
+        (1f - kotlin.math.abs(lean) * .22f).let { scaleX = it; scaleY = it }
+    })
+}
+
+@Composable
+fun Blank(art: Int, title: String, text: String) = Column(
+    Modifier.fillMaxWidth().padding(vertical = 26.dp, horizontal = 26.dp), Arrangement.spacedBy(7.dp), Alignment.CenterHorizontally,
+) {
+    Art(art, 190.dp)
+    Txt(title, size = 20, weight = FontWeight.SemiBold, align = TextAlign.Center)
+    Txt(text, color = look.muted, align = TextAlign.Center)
+}

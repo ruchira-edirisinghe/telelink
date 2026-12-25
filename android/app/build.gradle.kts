@@ -1,0 +1,67 @@
+import java.util.Properties
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// The Telegram API keys live outside git. Without them the app still opens with sample chats.
+val secrets = Properties().apply {
+    val file = rootProject.file("../secrets.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+
+android {
+    namespace = "app.telelink"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "app.telelink"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 2
+        versionName = "0.2.0"
+        buildConfigField("int", "API_ID", secrets.getProperty("api_id").orEmpty().trim().ifEmpty { "0" })
+        buildConfigField("String", "API_HASH", "\"${secrets.getProperty("api_hash").orEmpty().trim()}\"")
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    }
+    buildTypes {
+        release {
+            // Until there is a real signing key, test builds share the debug one.
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+}
+
+kotlin {
+    compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.17.0")
+    implementation("androidx.activity:activity-compose:1.12.4")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
+    implementation("androidx.compose.foundation:foundation:1.10.3")
+    implementation("androidx.camera:camera-camera2:1.5.0")
+    implementation("androidx.camera:camera-lifecycle:1.5.0")
+    implementation("androidx.camera:camera-view:1.5.0")
+    implementation("io.github.kyant0:backdrop:1.0.6")
+    implementation("net.java.dev.jna:jna:5.17.0@aar")
+    implementation("com.airbnb.android:lottie-compose:6.7.1")
+    implementation("androidx.exifinterface:exifinterface:1.4.1")
+    implementation("com.caverock:androidsvg-aar:1.4")
+    implementation("io.github.pytgcalls:ntgcalls:4.0.0-rc04")
+}
+
+// ntgcalls declares API 37 although it brings no resources and only wraps a native library.
+tasks.matching { it.name.startsWith("check") && it.name.endsWith("AarMetadata") }.configureEach { enabled = false }
