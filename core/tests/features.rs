@@ -198,16 +198,16 @@ fn a_failed_setting_says_why_and_reads_again() {
 #[test]
 fn sample_settings_can_be_changed() {
     let e = Engine::with(config(true), Arc::<Log>::default(), None);
-    e.open_settings("privacy".into());
+    e.open_settings("visible".into());
     let selected = |e: &Engine| {
-        let rows: Vec<_> = e.settings_page("privacy".into()).sections.into_iter().flat_map(|s| s.rows).collect();
+        let rows: Vec<_> = e.settings_page("visible".into()).sections.into_iter().flat_map(|s| s.rows).collect();
         match &rows.iter().find(|r| r.id == "privacy/calls").unwrap().kind {
             RowKind::Choice { selected, .. } => selected.clone(),
             _ => panic!("not a choice"),
         }
     };
     assert_eq!(selected(&e), "contacts");
-    e.set_setting("privacy".into(), "privacy/calls".into(), vec!["none".into()]);
+    e.set_setting("visible".into(), "privacy/calls".into(), vec!["none".into()]);
     assert_eq!(selected(&e), "none");
     e.set_setting("look".into(), "pref/theme".into(), vec!["orchid".into()]);
     assert_eq!(e.pref("theme".into()), "orchid");
