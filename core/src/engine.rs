@@ -1,5 +1,6 @@
 mod bots;
 mod search;
+mod setup;
 
 use crate::apikey::ApiKey;
 use crate::demo;
@@ -62,6 +63,8 @@ pub trait Found: Send + Sync {
     fn found(&self, findings: Findings);
 }
 
+pub use setup::Setup;
+
 type Then = Box<dyn FnOnce(&Inner, &Value) + Send>;
 
 #[derive(uniffi::Object)]
@@ -104,6 +107,20 @@ struct Inner {
     next_id: AtomicI64,
     /// Hears everything TDLib tells, before the app does.
     tap: Mutex<Option<UpdateTap>>,
+    /// News that can wait until the current rush of updates is over.
+    soon: Mutex<Vec<Change>>,
+    thread: OnceLock<ThreadId>,
+    /// The first loading after a login, while it runs.
+    job: Mutex<Option<setup::Job>>,
+}
+
+/// While TDLib is busy, for example right after a start, the apps hear about it this often.
+const CALM: Duration = Duration::from_millis(100);
+
+/// These only say that something should be read again, so ten of them mean no more than one.
+fn can_wait(c: &Change) -> bool {
+    use Change::*;
+    matches!(c, Link | Chats | Messages { .. } | Calls | Stickers | Folders | Settings | Shared | Wallpapers)
 }
 
 pub type UpdateTap = Arc<dyn Fn(&Value) + Send + Sync>;
@@ -891,16 +908,7 @@ impl Engine {
         if name == "markdown" {
             self.inner.option("always_parse_markdown", json!({"@type": "optionValueBoolean", "value": value == "1"}));
         }
-        let c = &self.inner.config;
-        let saved = {
-            let mut prefs = lock(&self.inner.prefs);
-            prefs.insert(name, value);
-            // Still held, so two accounts never write the file at the same time. Tests have no folder or key.
-            if c.data_dir.is_empty() || c.key.is_empty() { Ok(()) } else { vault::save(&c.data_dir, &c.key, &prefs) }
-        };
-        if let Err(e) = saved {
-            self.inner.emit(Change::Problem { text: format!("The setting could not be saved: {e}") });
-        }
+        self.inner.keep_pref(name, value);
         self.inner.emit(Change::Settings);
     }
 
@@ -1066,6 +1074,24 @@ impl Inner {
 
     fn emit(&self, change: Change) {
         self.listener.changed(change);
+    }
+
+    fn tell_all(&self) {
+        let all = std::mem::take(&mut *lock(&self.soon));
+        all.into_iter().for_each(|c| self.listener.changed(c));
+    }
+
+    fn keep_pref(&self, name: String, value: String) {
+        let c = &self.config;
+        let saved = {
+            let mut prefs = lock(&self.prefs);
+            prefs.insert(name, value);
+            // Still held, so two accounts never write the file at the same time. Tests have no folder or key.
+            if c.data_dir.is_empty() || c.key.is_empty() { Ok(()) } else { vault::save(&c.data_dir, &c.key, &prefs) }
+        };
+        if let Err(e) = saved {
+            self.emit(Change::Problem { text: format!("The setting could not be saved: {e}") });
+        }
     }
 
     fn send(&self, request: Value) {
@@ -1474,6 +1500,7 @@ impl Inner {
                 self.emit(Change::Link);
             }
             self.act(action);
+            self.setup_step();
         }
     }
 
@@ -1598,6 +1625,7 @@ impl Inner {
             "authorizationStateWaitPassword" => Login::Password { hint: text(&v["password_hint"]) },
             "authorizationStateReady" => {
                 self.send(json!({"@type": "getMe", "@extra": {"about": "me"}}));
+                self.setup_begin();
                 self.load_chats();
                 self.load_contacts();
                 self.call(json!({"@type": "getCountryCode"}), |me, v| lock(&me.state).home = text(&v["text"]));
@@ -1612,6 +1640,7 @@ impl Inner {
             "authorizationStateClosed" => return self.on_closed(),
             "authorizationStateLoggingOut" => {
                 *lock(&self.index) = Default::default();
+                self.setup_forget();
                 Login::LoggedOut
             }
             "authorizationStateClosing" => return,
@@ -1675,6 +1704,10 @@ impl Inner {
 
     fn on_error(&self, v: &Value) {
         let about = v["@extra"]["about"].as_str().unwrap_or_default();
+        if about == "chats" {
+            // This is how TDLib says that there are no more.
+            return self.setup_chats_done();
+        }
         if !matches!(about, "login" | "send" | "call") {
             return;
         }
@@ -1781,6 +1814,12 @@ impl Inner {
                 s.apart.remove(&chat_id);
             }
         }
+        self.take_history(v, chat_id);
+        self.complete(chat_id);
+        Some(Change::Messages { chat_id })
+    }
+
+    fn take_history(&self, v: &Value, chat_id: i64) {
         self.absorb(v, chat_id);
         self.learn(v);
         {

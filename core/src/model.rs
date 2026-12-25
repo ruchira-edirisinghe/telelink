@@ -454,6 +454,8 @@ pub enum Change {
     Stickers,
     Folders,
     Settings,
+    /// The first loading after a login got further, or is over.
+    Setup,
     Shared,
     /// The list of wallpapers, or one of their pictures, arrived.
     Wallpapers,
