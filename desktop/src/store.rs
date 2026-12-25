@@ -89,7 +89,8 @@ pub fn start(slot: u8, demo: bool, api: Option<ApiKey>, run: u32, to: UnboundedS
             api_hash,
             data_dir: telegram(),
             account: slot,
-            key: key()?,
+            // Sample chats need no password, so they open on a computer without a store for them too.
+            key: key().or_else(|e| if demo { Ok(String::new()) } else { Err(e) })?,
             // A full path, so a library of the same name elsewhere is never picked up.
             tdlib_path: std::env::current_exe()?.with_file_name(library).to_string_lossy().into_owned(),
             device: pc!().into(),
@@ -114,6 +115,7 @@ fn key() -> Result<String> {
             entry.set_password(&key)?;
             Ok(key)
         }
+        Err(e) if cfg!(target_os = "linux") => Err(anyhow::anyhow!("TeleLink keeps the password of your chats in the system's password store. Install and unlock GNOME Keyring or KWallet, then start TeleLink again ({e})")),
         Err(e) => Err(e.into()),
     }
 }
