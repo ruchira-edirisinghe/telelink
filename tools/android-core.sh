@@ -12,6 +12,10 @@ export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android26-c
 export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$bin/x86_64-linux-android26-clang$end"
 # Android 15 and later may use 16 KB memory pages.
 export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+# Error messages name source files. The name of whoever built the app is nobody's business.
+home="$HOME"
+if command -v cygpath > /dev/null; then home="$(cygpath -w "$home")"; fi
+export RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$home=home"
 cargo build -p telelink-core --release --target aarch64-linux-android --target x86_64-linux-android
 unset RUSTFLAGS
 libs=android/app/src/main/jniLibs
