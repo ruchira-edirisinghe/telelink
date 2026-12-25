@@ -133,7 +133,7 @@ pub struct Player {
 }
 
 impl Player {
-    pub fn toggle(&mut self, path: &str) -> Result<()> {
+    pub fn toggle(&mut self, path: &str, speed: f32) -> Result<()> {
         if self.path.as_deref() == Some(path)
             && let Some(p) = &self.now
             && !p.empty()
@@ -147,7 +147,8 @@ impl Player {
         let mut out = rodio::DeviceSinkBuilder::open_default_sink()?;
         out.log_on_drop(false);
         let p = rodio::Player::connect_new(out.mixer());
-        self.speed = 1.;
+        self.speed = speed;
+        p.set_speed(speed);
         p.append(what);
         self.now = Some(p);
         self.out = Some(out);

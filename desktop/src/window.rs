@@ -4,6 +4,7 @@ use crate::assist::Assist;
 use crate::call::Talk;
 use crate::line::Heard;
 use crate::lock::Lock;
+use crate::picker::Shelf;
 use crate::sheet::Sheet;
 use crate::sound::{Player, Recorder};
 use crate::store::{self, Choices, News};
@@ -14,11 +15,13 @@ use futures::StreamExt;
 use futures::channel::{mpsc, oneshot};
 use gpui_kit::accesskit::Role;
 use gpui_kit::component::input::{Input, InputEvent, InputState, TextareaState};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Theme, ThemeMode, TitleBar};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use telelink_core::*;
@@ -66,6 +69,14 @@ impl Line {
             (a, b) => a == b,
         }
     }
+}
+
+/// Habits of the messages, read once when a setting changes.
+#[derive(Clone, Copy, Default)]
+pub struct Style {
+    pub plain: bool,
+    pub big: bool,
+    pub share: bool,
 }
 
 /// The connections stay with their own account; everything else here belongs to the one on the screen.
@@ -137,7 +148,16 @@ pub struct TeleLink {
     pub reply: Option<MessageRow>,
     pub edit: Option<MessageRow>,
     typed: Option<Instant>,
-    pub stickers: bool,
+    /// What was written but not sent, by chat.
+    drafts: HashMap<i64, String>,
+    pub style: Style,
+    /// The open part of the picker, and the one to open next time.
+    pub shelf: Option<Shelf>,
+    pub last_shelf: Shelf,
+    pub pick_find: Entity<InputState>,
+    pub pick_scroll: UniformListScrollHandle,
+    pub pick_count: usize,
+    pub recent: Vec<String>,
     pub set: i64,
     pub finding: Option<Findings>,
     pub profile: bool,
@@ -180,6 +200,13 @@ pub struct TeleLink {
     pub problem: Option<SharedString>,
     problem_count: usize,
     pub launch: Option<Instant>,
+    /// How far the bar of the launch screen is, and since when it is full.
+    pub bar: f32,
+    pub full: Option<Instant>,
+    /// Which of somebody's pictures is on the screen, since when, and whether it fills the window.
+    pub slide: (usize, Instant),
+    pub slide_waits: Option<Instant>,
+    pub large: Option<i64>,
     pub step: usize,
     /// Counts presses of the picture, to tell a long one from a click.
     pressed: usize,
@@ -244,6 +271,13 @@ impl TeleLink {
         let finder = cx.new(|cx| InputState::new(window, cx).placeholder("Search in this chat"));
         let draft = cx.new(|cx| TextareaState::new(window, cx).placeholder("Message").auto_grow(1, 7).submit_on_enter(true));
         let answer = cx.new(|cx| InputState::new(window, cx));
+        let pick_find = cx.new(|cx| InputState::new(window, cx).placeholder("Search emoji"));
+        cx.subscribe_in(&pick_find, window, |this, _, e: &InputEvent, _, cx| {
+            if matches!(e, InputEvent::Change) {
+                this.pick_typed(cx);
+            }
+        })
+        .detach();
         let api_id = cx.new(|cx| InputState::new(window, cx).placeholder("A number"));
         let api_hash = cx.new(|cx| InputState::new(window, cx).placeholder("32 letters and numbers"));
         cx.subscribe_in(&search, window, |this, _, e: &InputEvent, window, cx| {
@@ -381,7 +415,14 @@ impl TeleLink {
             reply: None,
             edit: None,
             typed: None,
-            stickers: false,
+            drafts: HashMap::new(),
+            style: Style::default(),
+            shelf: None,
+            last_shelf: Shelf::Emoji,
+            pick_find,
+            pick_scroll: UniformListScrollHandle::new(),
+            pick_count: 0,
+            recent: vec![],
             set: 0,
             finding: None,
             profile: false,
@@ -413,7 +454,12 @@ impl TeleLink {
             assist: Assist::new(window, cx),
             problem: None,
             problem_count: 0,
-            launch: None,
+            launch: Some(Instant::now()),
+            bar: 0.,
+            full: None,
+            slide: (0, Instant::now()),
+            slide_waits: None,
+            large: None,
             step: 0,
             pressed: 0,
             held: false,
@@ -423,9 +469,7 @@ impl TeleLink {
         }
         this.lock_at_start();
         this.paint(window, cx);
-        if this.motion {
-            this.launch = Some(Instant::now());
-        }
+        Self::tick(window, cx);
         this
     }
 
@@ -483,6 +527,7 @@ impl TeleLink {
 
     fn show(&mut self, slot: u8, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_chat(cx);
+        self.drafts.clear();
         if let Some(e) = &self.engine {
             e.set_foreground(false);
         }
@@ -697,13 +742,17 @@ impl TeleLink {
         };
     }
 
+    /// The dark look, as chosen: always, never, as the computer has it, or in the evening.
+    pub fn looks_dark(&self, window: &Window) -> bool {
+        let system = matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
+        self.engine.as_ref().map_or(system, |e| e.is_dark(system, chrono::Timelike::hour(&Local::now())))
+    }
+
     /// Looks and habits from the settings.
     pub fn paint(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let dark = match self.pref("mode").as_str() {
-            "light" => false,
-            "dark" => true,
-            _ => matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark),
-        };
+        let dark = self.looks_dark(window);
+        H24.store(self.pref("clock") == "24", Ordering::Relaxed);
+        self.style = Style { plain: self.pref("bubbles") == "0", big: self.on("big-emoji"), share: self.on("share") };
         // Before the chats everything stands on night pictures.
         let ready = self.choices.welcomed && self.choices.agreed && self.engine.as_ref().is_some_and(|e| e.login() == Login::Ready);
         let glass = self.on("glass");
@@ -812,11 +861,14 @@ impl TeleLink {
     /// Escape closes what is on top.
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.sheet.is_some() {
-            self.sheet = None;
-        } else if self.viewing.is_some() {
-            self.viewing = None;
-        } else if self.stickers {
-            self.stickers = false;
+            self.close_sheet(cx);
+        } else if self.viewing.is_some() || self.large.is_some() {
+            (self.viewing, self.large) = (None, None);
+            self.guard(window);
+        } else if self.found.is_some() && self.search.focus_handle(cx).is_focused(window) {
+            self.clear_search(window, cx);
+        } else if self.shelf.is_some() {
+            self.shelf = None;
         } else if self.finding.is_some() {
             self.stop_finding();
         } else if self.edit.is_some() || self.reply.is_some() {
@@ -826,15 +878,24 @@ impl TeleLink {
             (self.edit, self.reply) = (None, None);
         } else if self.profile {
             self.close_profile();
+        } else if self.open.is_some() {
+            self.leave_chat(cx);
+            self.look_again();
+            self.guard(window);
+            window.blur(cx);
         } else if self.found.is_some() {
-            self.search.update(cx, |s, cx| s.set_value("", window, cx));
-            self.found = None;
+            self.clear_search(window, cx);
         } else if self.filter == Filter::CatchUp {
             self.show_filter(Filter::All);
         } else {
             self.pages.pop();
         }
         cx.notify();
+    }
+
+    fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |s, cx| s.set_value("", window, cx));
+        self.found = None;
     }
 
     // The open chat
@@ -870,7 +931,9 @@ impl TeleLink {
             self.leave_chat(cx);
             e.open_chat(id);
             self.open = Some(id);
-            self.draft.update(cx, |d, cx| d.set_value("", window, cx));
+            // What was begun here earlier is still there.
+            let begun = self.drafts.remove(&id).unwrap_or_default();
+            self.draft.update(cx, |d, cx| d.set_value(begun, window, cx));
         }
         self.target = None;
         self.seen.chat = e.chat(id);
@@ -910,7 +973,15 @@ impl TeleLink {
         }
     }
 
-    pub fn leave_chat(&mut self, _: &mut Context<Self>) {
+    pub fn leave_chat(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.open {
+            let begun = self.draft.read(cx).value().to_string();
+            if self.edit.is_none() && !begun.trim().is_empty() {
+                self.drafts.insert(id, begun);
+            } else {
+                self.drafts.remove(&id);
+            }
+        }
         self.with_chat(|e, id| e.close_chat(id));
         if self.profile {
             self.close_profile();
@@ -921,7 +992,7 @@ impl TeleLink {
         self.history.reset(0);
         (self.target, self.lit, self.apart) = (None, None, false);
         (self.reply, self.edit, self.finding, self.viewing, self.recorder) = (None, None, None, None, None);
-        self.stickers = false;
+        self.shelf = None;
     }
 
     /// Secret chats, and chats that may not be copied, cannot be photographed by other programs either.
@@ -935,6 +1006,9 @@ impl TeleLink {
         let text = self.draft.read(cx).value().trim().to_owned();
         if text.is_empty() {
             return;
+        }
+        if let Some(words) = crate::assist::wish_in(&text).filter(|_| self.edit.is_none()) {
+            return self.ask_assistant(words, window, cx);
         }
         match self.edit.take() {
             Some(m) => self.with_chat(|e, id| e.edit_text(id, m.id, text)),
@@ -999,8 +1073,9 @@ impl TeleLink {
     }
 
     pub fn round(&self, id: impl Into<ElementId>, picture: &str, label: impl Into<SharedString>, size: f32) -> Tap {
-        let p = self.p;
-        self.tap(id, label)
+        let (p, label) = (self.p, label.into());
+        self.tap(id, label.clone())
+            .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
             .size(px(size))
             .flex_none()
             .rounded_full()
@@ -1012,8 +1087,9 @@ impl TeleLink {
     }
 
     pub fn soft(&self, id: impl Into<ElementId>, picture: &str, label: impl Into<SharedString>) -> Tap {
-        let p = self.p;
-        self.tap(id, label)
+        let (p, label) = (self.p, label.into());
+        self.tap(id, label.clone())
+            .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
             .size(px(38.))
             .flex_none()
             .rounded_full()
@@ -1084,6 +1160,7 @@ impl TeleLink {
             .px(px(14.))
             .rounded_full()
             .bg(self.p.card)
+            .shadow(resting(&self.p))
             .flex()
             .items_center()
             .gap(px(6.))
@@ -1234,6 +1311,7 @@ impl TeleLink {
             ).into_any_element()
         };
         glass(&p)
+            .shadow(lifted(&p))
             .w(px(362.))
             .flex_none()
             .h_full()
@@ -1317,7 +1395,7 @@ impl TeleLink {
             .items_center()
             .gap(px(6.))
             .child(
-                div().id("filters").flex_1().min_w_0().overflow_x_scroll().rounded_full().bg(p.card).p(px(3.)).flex().children(all.into_iter().map(|(f, name, dot)| {
+                div().id("filters").flex_1().min_w_0().overflow_x_scroll().rounded_full().bg(alpha(p.muted, 0.13)).p(px(3.)).flex().children(all.into_iter().map(|(f, name, dot)| {
                     let on = self.filter == f;
                     self.tap(SharedString::from(format!("filter-{f:?}")), name.clone())
                         .h(px(32.))
@@ -1329,7 +1407,7 @@ impl TeleLink {
                         .gap(px(6.))
                         .text_size(px(13.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .map(|d| if on { d.bg(p.accent).text_color(p.on_accent) } else { d.hover(|s| s.bg(p.card)) })
+                        .map(|d| if on { d.bg(p.accent).text_color(p.on_accent) } else { d.hover(|s| s.bg(alpha(p.muted, 0.16))) })
                         .children(dot.filter(|_| !on).map(|c| div().size(px(8.)).rounded_full().bg(c)))
                         .child(name)
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1342,7 +1420,7 @@ impl TeleLink {
 
     fn tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.p;
-        glass(&p).m(px(10.)).p(px(4.)).rounded(px(26.)).flex().children(
+        div().bg(p.card).shadow(lifted(&p)).m(px(10.)).p(px(4.)).rounded(px(26.)).flex().children(
             [
                 (Tab::Chats, "Chats", "chat-circle"),
                 (Tab::Calls, "Calls", "phone"),
@@ -1370,7 +1448,7 @@ impl TeleLink {
                     .text_size(px(11.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(ink)
-                    .map(|d| if on { d.bg(alpha(p.accent, 0.16)) } else { d.hover(|s| s.bg(p.card)) })
+                    .map(|d| if on { d.bg(alpha(p.accent, 0.16)) } else { d.hover(|s| s.bg(alpha(p.muted, 0.12))) })
                     .child(div().size(px(22.)).flex().items_center().justify_center().child(mark))
                     .child(name)
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -1554,6 +1632,7 @@ impl TeleLink {
             Line::New => div()
                 .rounded(px(20.))
                 .bg(self.p.card)
+                .shadow(resting(&self.p))
                 .p(px(4.))
                 .children(
                     [("user", "New contact", Sheet::NewContact), ("lock", "New secret chat", Sheet::NewSecret), ("users-three", "New group", Sheet::NewGroup), ("screencast", "New channel", Sheet::NewChannel)]
@@ -1623,12 +1702,14 @@ impl TeleLink {
         let p = self.p;
         let id = c.id;
         let now = c.activity.as_deref();
+        let begun = self.drafts.get(&id).filter(|_| now.is_none() && self.open != Some(id));
         let words = div()
             .flex_1()
             .min_w_0()
             .truncate()
-            .text_color(if now.is_some() { p.accent } else if c.unread > 0 { p.text } else { p.muted })
+            .text_color(if now.is_some() { p.accent } else if begun.is_some() { p.danger } else if c.unread > 0 { p.text } else { p.muted })
             .child(match now {
+                None if begun.is_some() => format!("Draft: {}", begun.map(|b| b.replace('\n', " ")).unwrap_or_default()).into(),
                 // It stands still here: dots that jump in every line would redraw the window all the time.
                 Some("typing") => "typing\u{2026}".into(),
                 _ => SharedString::from(now.unwrap_or(&c.preview).replace('\n', " ")),
@@ -1677,6 +1758,7 @@ impl TeleLink {
                 .p(px(14.))
                 .rounded(px(20.))
                 .bg(if main { p.accent } else { p.card })
+                .shadow(resting(&p))
                 .hover(|s| s.opacity(0.88))
                 .text_color(ink)
                 .font_weight(FontWeight::SEMIBOLD)
@@ -1723,7 +1805,7 @@ impl TeleLink {
                     .flex_1()
                     .min_w_0()
                     .child(div().truncate().text_size(self.t(15.)).font_weight(FontWeight::SEMIBOLD).child(name.to_owned()))
-                    .when(online, |d| d.child(div().text_size(self.t(13.)).text_color(self.p.muted).child("Online"))),
+                    .when(online, |d| d.child(div().text_size(self.t(13.)).text_color(self.p.accent).child("online"))),
             )
             .child(self.soft(("call-person", user as u64), "phone-fill", format!("Call {name}")).on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
@@ -1825,6 +1907,7 @@ impl Render for TeleLink {
             .child(div().size_full().relative().flex().flex_col().child(TitleBar::new().bg(transparent_black()).border_color(transparent_black())).child(body))
             // Nothing of the chats may be drawn behind the lock, open pictures and menus included.
             .children(if locked { None } else { self.viewer(window, cx) })
+            .children(if locked { None } else { self.large_picture(window, cx) })
             .children(if locked { None } else { self.dialog(window, cx) })
             .children(launch)
             .children(self.toast())
@@ -1855,8 +1938,74 @@ pub fn local(seconds: i64) -> DateTime<Local> {
     DateTime::from_timestamp(seconds, 0).unwrap_or_default().with_timezone(&Local)
 }
 
+/// Whether times are written like 14:30.
+static H24: AtomicBool = AtomicBool::new(false);
+
 pub fn clock(seconds: i64) -> String {
-    local(seconds).format("%-I:%M %p").to_string()
+    local(seconds).format(if H24.load(Ordering::Relaxed) { "%H:%M" } else { "%-I:%M %p" }).to_string()
+}
+
+/// "last seen 5 minutes ago", as far as Telegram tells.
+pub fn last_seen(seen: i64, now: i64) -> Option<String> {
+    let ago = now - seen;
+    Some(match seen {
+        0 => return None,
+        -1 => "last seen recently".into(),
+        -2 => "last seen within a week".into(),
+        i64::MIN..-2 => "last seen within a month".into(),
+        _ if ago < 60 => "last seen just now".into(),
+        _ if ago < 120 => "last seen a minute ago".into(),
+        _ if ago < 3600 => format!("last seen {} minutes ago", ago / 60),
+        _ => match (local(now).date_naive() - local(seen).date_naive()).num_days() {
+            0 => format!("last seen at {}", clock(seen)),
+            1 => format!("last seen yesterday at {}", clock(seen)),
+            _ => format!("last seen on {}", local(seen).format("%-d %B")),
+        },
+    })
+}
+
+/// 1204 as "1,204".
+pub fn many(n: u32) -> String {
+    let text = n.to_string();
+    text.char_indices().fold(String::new(), |mut out, (i, c)| {
+        if i > 0 && (text.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+        out
+    })
+}
+
+/// The second line of a chat that is not being written in right now.
+pub fn presence(c: &ChatRow) -> Option<String> {
+    let of = |n: u32, one: &str| if n == 1 { format!("1 {one}") } else { format!("{} {one}s", many(n)) };
+    match c.kind {
+        ChatKind::Person if c.online => Some("online".into()),
+        ChatKind::Person => last_seen(c.seen, Local::now().timestamp()),
+        ChatKind::Group if c.members == 0 => Some("group".into()),
+        ChatKind::Group if c.here > 1 => Some(format!("{}, {} online", of(c.members, "member"), many(c.here))),
+        ChatKind::Group => Some(of(c.members, "member")),
+        ChatKind::Channel if c.members == 0 => Some("channel".into()),
+        ChatKind::Channel => Some(of(c.members, "subscriber")),
+        ChatKind::Bot => Some("bot".into()),
+        ChatKind::Saved => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn says_when_somebody_was_here() {
+        let now = Local::now().timestamp();
+        let of = |seen| last_seen(seen, now).unwrap_or_default();
+        assert_eq!((of(0).as_str(), of(-1).as_str(), of(-3).as_str()), ("", "last seen recently", "last seen within a month"));
+        assert_eq!((of(now - 5).as_str(), of(now - 61).as_str(), of(now - 600).as_str()), ("last seen just now", "last seen a minute ago", "last seen 10 minutes ago"));
+        assert!(of(now - 40 * 86_400).starts_with("last seen on "));
+        assert_eq!((many(7), many(1204), many(1_000_000)), ("7".into(), "1,204".into(), "1,000,000".into()));
+    }
 }
 
 pub fn short_time(seconds: i64) -> String {

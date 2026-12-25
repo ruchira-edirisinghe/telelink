@@ -18,7 +18,6 @@ pub struct Palette {
     pub on_accent: Rgba,
     /// See-through, or solid when liquid glass is off.
     pub panel: Rgba,
-    pub edge: Rgba,
     pub card: Rgba,
     pub solid: Rgba,
     /// The user's own bubbles run from this colour at the top to `mine_to`.
@@ -34,6 +33,8 @@ pub struct Palette {
 /// Amber means unread and nothing else.
 pub const UNREAD: u32 = 0xFFB534;
 pub const ON_UNREAD: u32 = 0x2B1A00;
+/// Green next to a picture means online.
+pub const ONLINE: u32 = 0x31B057;
 
 impl Palette {
     /// The core decides the colours, so every theme looks the same on the phone.
@@ -48,9 +49,8 @@ impl Palette {
             muted: rgb(c.muted),
             accent: rgb(c.accent),
             on_accent: rgb(c.on_accent),
-            panel: if !glass { solid } else if c.dark { alpha(mix(base, white, 0.09), 0.9) } else { alpha(white, 0.82) },
-            edge: if !glass { alpha(white, 0.) } else if c.dark { rgba(0xFFFFFF14) } else { rgba(0xFFFFFFB0) },
-            card: if c.dark { alpha(mix(base, white, 0.2), 0.5) } else { alpha(white, 0.63) },
+            panel: if !glass { mix(solid, base, if c.dark { 0.35 } else { 0.5 }) } else if c.dark { alpha(mix(base, white, 0.075), 0.9) } else { alpha(mix(base, white, 0.45), 0.88) },
+            card: if c.dark { mix(base, white, 0.15) } else { white },
             solid,
             mine: rgb(c.mine),
             mine_to: rgb(c.mine_to),
@@ -82,9 +82,24 @@ pub fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
     Rgba { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t, a: 1. }
 }
 
-/// A see-through panel with a bright rim. It is not used on single rows.
+fn shade(color: Hsla, y: f32, blur: f32, spread: f32) -> BoxShadow {
+    BoxShadow { color, offset: point(px(0.), px(y)), blur_radius: px(blur), spread_radius: px(spread), inset: false }
+}
+
+/// What lies on something else shows it with a soft shadow, not with a line around it.
+pub fn resting(p: &Palette) -> Vec<BoxShadow> {
+    if p.dark { vec![shade(hsla(0., 0., 0., 0.22), 1., 3., 0.)] } else { vec![shade(hsla(0.6, 0.3, 0.2, 0.07), 1., 2., 0.), shade(hsla(0.6, 0.3, 0.2, 0.06), 3., 10., -2.)] }
+}
+
+/// The same for what floats higher: bars, panels and popups.
+pub fn lifted(p: &Palette) -> Vec<BoxShadow> {
+    let deep = if p.dark { 0.42 } else { 0.16 };
+    vec![shade(hsla(0.6, 0.3, 0.1, deep), 8., 28., -6.), shade(hsla(0.6, 0.3, 0.1, deep * 0.45), 2., 6., -1.)]
+}
+
+/// A see-through panel. It is not used on single rows.
 pub fn glass(p: &Palette) -> Div {
-    div().bg(p.panel).border_1().border_color(p.edge)
+    div().bg(p.panel)
 }
 
 pub fn icon(name: &str, color: impl Into<Hsla>, size: f32) -> Svg {
@@ -126,11 +141,12 @@ pub fn face(p: &Palette, id: i64, name: &str, avatar: Option<&str>, size: f32, o
                 .absolute()
                 .bottom_0()
                 .right_0()
-                .size(px(13.))
+                .size(px((size * 0.31).clamp(12., 24.)))
                 .rounded_full()
-                .border_2()
+                // The gap between the dot and the picture.
+                .border(px(if size > 60. { 3.5 } else { 2.5 }))
                 .border_color(p.solid)
-                .bg(if p.dark { rgb(0x62D6A0) } else { rgb(0x158A57) }),
+                .bg(rgb(ONLINE)),
         )
     })
 }
