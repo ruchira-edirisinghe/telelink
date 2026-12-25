@@ -1,14 +1,14 @@
 # TeleLink privacy policy
 
-**Effective 25 December 2026**
+**Effective 26 December 2026**
 
-TeleLink is an independent app for using your Telegram account on Android and Windows, made by **Ruchira Edirisinghe**. It is not made by Telegram. This policy covers both apps.
+TeleLink is an independent app for using your Telegram account on Android, Windows and macOS, made by **Ruchira Edirisinghe**. It is not made by Telegram. This policy covers all of them.
 
 ## In short
 
 - The developer runs no server and receives none of your data.
 - There are no trackers, no analytics and no ads of our own. Telegram shows sponsored messages in some channels, and its terms require every app to show them.
-- The app talks to Telegram, and during a call to the person you are calling. Nobody else, unless you connect an AI assistant on Windows yourself.
+- The app talks to Telegram, and during a call to the person you are calling. Nobody else, unless you connect an AI assistant on your computer yourself.
 - The developer never uses your messages to train AI.
 
 ## What goes to Telegram
@@ -33,27 +33,27 @@ Calls are encrypted from device to device. If a direct connection is used, both 
 - your API ID and API hash, encrypted
 - your settings, tags, spam marks and lock setting, encrypted
 - photos, videos and files you received or sent, and your own wallpapers, not encrypted
-- the key for the encryption, in Android Keystore or Windows Credential Manager
+- the key for the encryption, in Android Keystore, Windows Credential Manager or the Mac's keychain
 - which accounts are open, and whether you accepted the terms and finished the welcome screens
 
 The SPAM tag is a guess made on your device. Nothing about it is sent anywhere. Only your own **Report** goes to Telegram.
 
 Android's cloud backup and the copy to a new phone are switched off for TeleLink, because a copy of the login would be a copy of your account.
 
-## AI assistants on Windows
+## AI assistants on a computer
 
-TeleLink for Windows can let an AI assistant on your PC, one that speaks the Model Context Protocol, use your account. **This is off until you switch it on** in **Settings, AI assistants**, and TeleLink contains no assistant itself.
+TeleLink for Windows and macOS can let an AI assistant on your computer, one that speaks the Model Context Protocol, use your account. **This is off until you switch it on** in **Settings, AI assistants**, and TeleLink contains no assistant itself.
 
 - What a connected assistant reads leaves TeleLink: chat names, usernames, messages, files it saves for you, and who read a message. It goes to the program you connected and, with most assistants, on to the company that runs it. That company's privacy policy applies from then on. Choose one that does not train on what you give it: Telegram's API terms forbid using its data for that.
 - Other people's messages are among what it reads. Hide chats from assistants if the people in them would not want that.
 - Secret chats, Telegram's login codes and the chats you hide are never handed over.
-- Your rules, saved names, guides, away replies and who got one are kept on your PC, encrypted.
+- Your rules, saved names, guides, away replies and who got one are kept on your computer, encrypted.
 - Files an assistant saves for you go to the TeleLink folder in your Downloads, not encrypted.
-- Away replies and urgent alarms are made on your PC, without any assistant.
+- Away replies and urgent alarms are made on your computer, without any assistant.
 
 ## Links
 
-Links and places open in your browser or maps app. A place opens on OpenStreetMap when there is no maps app, and always on Windows. From then on the privacy policy of that site applies.
+Links and places open in your browser or maps app. A place opens on OpenStreetMap when there is no maps app, and always on a computer. From then on the privacy policy of that site applies.
 
 ## Permissions on Android
 
@@ -65,11 +65,16 @@ Links and places open in your browser or maps app. A place opens on OpenStreetMa
 - **Run at startup and background service:** staying connected without Google's push service. You can switch this off in **Settings, Notifications and sounds**.
 - **Hide overlays:** keeps other apps from drawing over the login and the app lock.
 
+## Permissions on a Mac
+
+- **Microphone and camera:** calls and voice messages, only while you use them.
+- **Notifications:** messages and incoming calls.
+
 ## Keeping and deleting your data
 
 - **Downloaded files:** Settings, Data and storage, Clear downloaded files.
 - **Everything of an account on this device:** log out in the settings. Your cloud chats stay with Telegram, secret chats are gone. Your tags stay on the device, encrypted, in case you come back.
-- **Everything of TeleLink on this device:** uninstall it, or clear its storage in Android's settings. On Windows, uninstall it and say yes when it asks about your data. If you use it without the installer, delete the app, the TeleLink folder in AppData\Local and the TeleLink entry in Credential Manager.
+- **Everything of TeleLink on this device:** uninstall it, or clear its storage in Android's settings. On Windows, uninstall it and say yes when it asks about your data. If you use it without the installer, delete the app, the TeleLink folder in AppData\Local and the TeleLink entry in Credential Manager. On a Mac, delete the app, the folder TeleLink in Library/Application Support and the TeleLink entry in Keychain Access.
 - **Your Telegram account:** only Telegram can delete it, at https://my.telegram.org.
 
 The developer holds no copy, so there is nothing to request from the developer.

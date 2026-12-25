@@ -2,7 +2,7 @@
 
 <img src="assets/brand/icon.png" width="96" alt="">
 
-A free and open source app for your Telegram account, on Android and Windows. It reconnects by itself
+A free and open source app for your Telegram account, on Android, Windows and macOS. It reconnects by itself
 instead of waiting on "Connecting".
 
 > TeleLink is an independent, unofficial app that uses the Telegram API. It is not made by Telegram.
@@ -18,7 +18,26 @@ accounts has not been tested widely yet.
 - Search in everything, `/` commands for bots, scheduled messages
 - Up to three accounts, eight colour themes, and wallpapers for each chat
 - An app lock with fingerprint, face or PIN
-- On Windows: AI assistants can read and write for you, by rules you set
+- On a computer: AI assistants can read and write for you, by rules you set
+
+## Get it
+
+Download it from the [latest release](https://github.com/ruchira-edirisinghe/telelink/releases/latest):
+
+| For | File | Needs |
+| --- | --- | --- |
+| Windows | `TeleLink-Setup-<version>.exe` | Windows 10 or later, 64 bit |
+| Mac | `TeleLink-<version>.dmg` | macOS 14 with an Apple chip, macOS 12 with an Intel processor |
+| Android | `telelink-<version>.apk` | Android 8 or later |
+
+The computer apps are not signed with a paid certificate yet, so the system warns the first time:
+
+- **Windows:** choose **More info**, then **Run anyway**.
+- **Mac:** drag TeleLink into Applications and open it. After the warning, open **System Settings, Privacy & Security**,
+  scroll down and choose **Open Anyway**. After an update, the Mac may ask once for your password, so that TeleLink
+  can reach the key to its own chats.
+
+Calls do not work on Macs with an Intel processor, because nobody makes the call library for them. The rest does.
 
 ## Your own API details
 
@@ -28,9 +47,9 @@ and checks what you enter. You can skip that and look around with sample chats f
 
 The details work like a password. They are kept encrypted on your device and go to Telegram only.
 
-## AI assistants (Windows)
+## AI assistants (Windows and Mac)
 
-TeleLink for Windows can be an MCP server, so an AI assistant on your PC can work with your account over the
+TeleLink on a computer can be an MCP server, so an AI assistant on it can work with your account over the
 connection the app already has. No second login and no second set of API details are needed.
 
 1. Switch it on in **Settings, AI assistants**.
@@ -63,7 +82,7 @@ unless you connect an AI assistant yourself.
 | `android` | Kotlin and Jetpack Compose app |
 | `desktop` | Rust and GPUI app |
 | `bindgen` | Writes the Kotlin bindings for `core` |
-| `tools` | Icon, licence and Android build scripts |
+| `tools` | Icon, licence, Android and macOS build scripts |
 
     cargo test -p telelink-core -p telelink-mcp
     cargo build --release -p telelink-desktop
@@ -85,6 +104,10 @@ and `keyPassword`. Git ignores that file. `./gradlew bundleRelease` makes the bu
 
 The Windows installer needs [Inno Setup 6](https://jrsoftware.org/isinfo.php): `py tools/installer.py` puts it
 into `dist`. It installs for one user, without administrator rights.
+
+On a Mac, `bash tools/macos-tdlib.sh` builds TDLib and `bash tools/macos-part.sh` the app for that Mac's processor.
+`tools/macos-app.sh` joins the parts of both kinds of Mac into one app and packs the `.dmg`. The macOS check on GitHub
+does all of this, and keeps the result with each run.
 
 ## Helping
 

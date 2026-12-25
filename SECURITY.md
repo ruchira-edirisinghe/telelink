@@ -15,11 +15,11 @@ You may test on your own accounts and devices. Please do not test on other peopl
 
 - **On the way:** the connection to Telegram is made by TDLib, Telegram's own library. TeleLink adds no encryption protocol of its own.
 - **Secret chats and calls:** encrypted from device to device, with a key picture or four emoji to compare.
-- **On the device:** the chat database and your settings are encrypted. The key is random, and kept with Android Keystore or in Windows Credential Manager.
-- **App lock:** fingerprint, face or PIN after a while away, with names and texts hidden from notifications.
+- **On the device:** the chat database and your settings are encrypted. The key is random, and kept with Android Keystore, in Windows Credential Manager or in the Mac's keychain.
+- **App lock:** fingerprint, face, PIN or the Mac's password after a while away, with names and texts hidden from notifications.
 - **Backups:** off, so your login does not travel to other devices.
 - **Links:** only web and Telegram links open. The address behind a bot's button is shown first.
-- **Files:** on Windows only harmless kinds open directly, and received files carry Windows' internet mark.
+- **Files:** on a computer only harmless kinds open directly, and received files carry the system's internet mark.
 - **Other apps:** they cannot answer calls, reach the chat database or draw over the login.
 - **Releases:** signed on Android. Compare the checksum in the release notes with your download.
 
@@ -28,7 +28,7 @@ The [threat model](docs/THREAT-MODEL.md) goes through each danger and names the 
 ## What it does not protect against
 
 - **A device that is already taken over,** by malware or by somebody who knows your PIN.
-- **Files you downloaded.** They are not encrypted a second time. Use device encryption on Windows.
+- **Files you downloaded.** They are not encrypted a second time. Use device encryption on Windows and FileVault on a Mac.
 - **Telegram reading ordinary chats.** Only secret chats and calls are hidden from Telegram.
 - **The other person.** They can always keep what you send them.
 
@@ -39,7 +39,9 @@ No app can promise that it can never be broken into. TeleLink has not been check
 - The Android build of TDLib still uses OpenSSL 1.1.1w, the version Telegram's own build script chooses. It no longer gets free security updates.
 - The call library is a release candidate.
 - Some libraries of the desktop app are no longer maintained. None of them has a known hole. The list is in [deny.toml](deny.toml).
-- The Windows app is not signed yet, so Windows warns when it is started for the first time.
+- The Windows and macOS apps are not signed with a paid certificate yet, so the system warns when they are started for the first time.
+- On macOS, TDLib is loaded without a check of who signed it, because the app has no signature with a name. The variables that load strange libraries are still ignored.
+- Since macOS 15, some programs can record windows that asked not to be recorded, also those with secret chats.
 
 ## Protect your account
 

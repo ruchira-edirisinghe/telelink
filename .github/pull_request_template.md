@@ -2,7 +2,7 @@
 
 ## How it was tried
 
-<!-- Which device or Windows version, and what you did. The sample chats work without an account. -->
+<!-- Which device and version of Android, Windows or macOS, and what you did. The sample chats work without an account. -->
 
 - [ ] The tests pass
 - [ ] No API ID, key, login or private message is in the code, pictures or logs

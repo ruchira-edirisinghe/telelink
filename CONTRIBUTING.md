@@ -23,7 +23,7 @@ TeleLink follows [Telegram's API terms](https://core.telegram.org/api/terms), be
 ## Before you open a pull request
 
 - Run `cargo test -p telelink-core`, and `cargo test -p telelink-desktop` or the Android build for the app you changed.
-- Say on which device you tried it. The sample chats work without an account or an API ID.
+- Say on which device you tried it. Without a Mac, the macOS check builds and opens the app for you. The sample chats work without an account or an API ID.
 - Keep the promises in the [privacy policy](PRIVACY.md): no tracking, no ads of our own, no server of our own.
 - A change to permissions, storage, links or files also needs a change to the [threat model](docs/THREAT-MODEL.md).
 - Never commit or build in an API ID, a key or a login, not even an old one.
