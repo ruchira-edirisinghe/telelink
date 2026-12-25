@@ -1,0 +1,348 @@
+//! Sample chats, so the apps can be tried without an account. All names are made up.
+
+use crate::model::*;
+use crate::parse;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub(crate) fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+/// An empty message, for the samples to fill in.
+fn blank(chat_id: i64, id: i64, sender: &str, outgoing: bool, time: i64) -> MessageRow {
+    MessageRow {
+        id,
+        chat_id,
+        sender: sender.into(),
+        text: String::new(),
+        time,
+        outgoing,
+        delivery: if outgoing { Delivery::Sent } else { Delivery::Received },
+        body: Body::Text,
+        seconds: 0,
+        media: None,
+        reply: None,
+        reactions: vec![],
+        forwarded: None,
+        edited: false,
+        link: None,
+        poll: None,
+        once: false,
+        buttons: vec![],
+    }
+}
+
+pub fn add(s: &mut State, chat_id: i64, id: i64, what: &Outgoing, reply_to: i64, outgoing: bool) {
+    let time = now();
+    let Some(title) = s.chats.get(&chat_id).map(|c| c.title.clone()) else { return };
+    let mut m = blank(chat_id, id, if outgoing { "" } else { &title }, outgoing, time);
+    let own = |path: &String| Media { path: Some(path.clone()), ..Default::default() };
+    match what.clone() {
+        Outgoing::Text { text } => m.text = text,
+        Outgoing::Photo { path, caption, width, height } => {
+            (m.body, m.text, m.media) = (Body::Photo, caption, Some(Media { width, height, ..own(&path) }));
+        }
+        Outgoing::Video { path, caption, seconds, width, height } => {
+            (m.body, m.text, m.seconds) = (Body::Video, caption, seconds);
+            m.media = Some(Media { width, height, ..own(&path) });
+        }
+        Outgoing::VideoNote { path, seconds, length } => {
+            (m.body, m.seconds) = (Body::VideoNote, seconds);
+            m.media = Some(Media { width: length, height: length, ..own(&path) });
+        }
+        Outgoing::Voice { path, seconds, waveform } => {
+            (m.body, m.seconds, m.media) = (Body::Voice, seconds, Some(Media { waveform, ..own(&path) }));
+        }
+        Outgoing::Audio { path, title, artist, seconds } => {
+            (m.body, m.seconds) = (Body::Audio, seconds);
+            m.media = Some(Media { name: title, detail: artist, ..own(&path) });
+        }
+        Outgoing::File { path, caption } => {
+            let name = path.rsplit(['/', '\\']).next().unwrap_or_default().to_owned();
+            let size = std::fs::metadata(&path).map_or(0, |d| d.len() as i64);
+            (m.body, m.text, m.media) = (Body::File, caption, Some(Media { name, size, ..own(&path) }));
+        }
+        Outgoing::Sticker { file, width, height, emoji } => {
+            (m.body, m.media) = (Body::Sticker, Some(Media { file, width, height, name: emoji, ..Default::default() }));
+        }
+        Outgoing::Location { latitude, longitude } => {
+            (m.body, m.media) = (Body::Location, Some(Media { latitude, longitude, ..Default::default() }));
+        }
+        Outgoing::Contact { phone, first_name, last_name, user_id } => {
+            let name = format!("{first_name} {last_name}").trim().to_owned();
+            (m.body, m.media) = (Body::Contact, Some(Media { name, detail: phone, user_id, ..Default::default() }));
+        }
+        Outgoing::Poll { question, options, multiple, .. } => {
+            (m.body, m.text) = (Body::Poll, question.clone());
+            let options = options.into_iter().filter(|o| !o.trim().is_empty());
+            let options = options.map(|text| PollOption { text, percent: 0, chosen: false }).collect();
+            m.poll = Some(Poll { question, options, voters: 0, closed: false, multiple });
+        }
+    }
+    m.reply = s.messages.get(&chat_id).and_then(|l| l.get(&reply_to)).map(|r| Reply {
+        message_id: reply_to,
+        sender: if r.outgoing { "You".into() } else { r.sender.clone() },
+        text: line(r),
+    });
+    let said = line(&m);
+    if let Some(c) = s.chats.get_mut(&chat_id) {
+        c.preview = if outgoing { format!("You: {said}") } else { said };
+        (c.time, c.order) = (time, time);
+    }
+    s.messages.entry(chat_id).or_default().insert(id, m);
+}
+
+fn line(m: &MessageRow) -> String {
+    parse::summary(&parse::Content { text: m.text.clone(), body: Some(m.body), media: m.media.clone(), ..Default::default() })
+}
+
+/// Answers the settings pages from memory, so every switch works without an account.
+#[derive(Default)]
+pub struct Server {
+    kept: HashMap<String, Value>,
+}
+
+impl Server {
+    pub fn answer(&mut self, r: &Value) -> Value {
+        let what = parse::kind(r);
+        // Values that differ per setting or scope are kept under both names.
+        let part = [&r["setting"], &r["scope"]].iter().map(|v| parse::kind(v)).collect::<String>();
+        let keep = |name: &str| format!("{name}{part}");
+        match what {
+            "setUserPrivacySettingRules" => self.kept.insert(keep("privacy"), r["rules"].clone()),
+            "setScopeNotificationSettings" => self.kept.insert(keep("scope"), r["notification_settings"].clone()),
+            "setReadDatePrivacySettings" => self.kept.insert("read".into(), r["settings"].clone()),
+            "setArchiveChatListSettings" => self.kept.insert("archive".into(), r["settings"].clone()),
+            "setAccountTtl" => self.kept.insert("ttl".into(), r["ttl"].clone()),
+            "setDefaultMessageAutoDeleteTime" => self.kept.insert("auto".into(), r["message_auto_delete_time"].clone()),
+            "setPassword" => self.kept.insert(
+                "password".into(),
+                json!({"has_password": r["new_password"] != "", "password_hint": r["new_hint"]}),
+            ),
+            "setName" => self.kept.insert("name".into(), r.clone()),
+            "setBio" => self.kept.insert("bio".into(), r["bio"].clone()),
+            "setBirthdate" => self.kept.insert("birthday".into(), r["birthdate"].clone()),
+            "setUsername" => self.kept.insert("username".into(), r["username"].clone()),
+            "terminateAllOtherSessions" => self.kept.insert("alone".into(), json!(true)),
+            _ => None,
+        };
+        let or = |name: String, other: Value| self.kept.get(&name).cloned().unwrap_or(other);
+        match what {
+            "getUserPrivacySettingRules" => or(keep("privacy"), json!({"rules": [{"@type": "userPrivacySettingRuleAllowContacts"}]})),
+            "getScopeNotificationSettings" => or(keep("scope"), json!({"mute_for": 0, "show_preview": true, "sound_id": "-1"})),
+            "getReadDatePrivacySettings" => or("read".into(), json!({"show_read_date": true})),
+            "getArchiveChatListSettings" => or("archive".into(), json!({"archive_and_mute_new_chats_from_unknown_users": false})),
+            "getAccountTtl" => or("ttl".into(), json!({"days": 548})),
+            "getDefaultMessageAutoDeleteTime" => or("auto".into(), json!({"time": 0})),
+            "getPasswordState" => or("password".into(), json!({"has_password": false})),
+            "getMe" => {
+                let name = or("name".into(), json!({"first_name": "Sample", "last_name": "Account"}));
+                json!({"first_name": name["first_name"], "last_name": name["last_name"], "phone_number": "94700000000",
+                    "usernames": {"editable_username": or("username".into(), json!("sample"))}})
+            }
+            "getUserFullInfo" => json!({"bio": {"text": or("bio".into(), json!(""))}, "birthdate": or("birthday".into(), Value::Null)}),
+            "getActiveSessions" => {
+                let mut all = vec![json!({"id": "1", "is_current": true, "device_model": "This device",
+                    "application_name": "TeleLink", "application_version": "0.2", "location": "Colombo, Sri Lanka"})];
+                if !self.kept.contains_key("alone") {
+                    all.push(json!({"id": "2", "is_current": false, "device_model": "Desktop",
+                        "application_name": "TeleLink Desktop", "application_version": "0.2", "location": "Galle, Sri Lanka"}));
+                }
+                json!({"sessions": all, "inactive_session_ttl_days": 180})
+            }
+            "getStorageStatisticsFast" => json!({"files_size": 348_000_000, "database_size": 41_000_000}),
+            "getNetworkStatistics" => json!({"entries": [{"sent_bytes": 73_000_000, "received_bytes": 912_000_000}]}),
+            "getInstalledBackgrounds" => {
+                let fills: [&[u32]; 8] = [
+                    &[0xDBDDBB, 0x6BA587, 0xD5D88D, 0x88B884], &[0x8DC0EB, 0xB9D1EA, 0xC6B1EF, 0xEBD7EF], &[0xFFE7B2, 0xE2C0FF, 0xFFC3B2, 0xFFD1E8],
+                    &[0x97BEEB, 0xB1E9EA, 0xC6B1EF, 0xEFB7DC], &[0xEAA36E, 0xF0E486, 0xF29EBF, 0xE8C06E], &[0x7FC289, 0xE4D573, 0xAFD677, 0xF0C07A],
+                    &[0x1E2A47, 0x3B2A5C, 0x14414D, 0x2B1D3A], &[0x10231D, 0x1F4A3C, 0x2B3A1C, 0x0E2B33],
+                ];
+                let dark = r["for_dark_theme"] == true;
+                json!({"backgrounds": fills.iter().enumerate().filter(|(i, _)| (*i > 5) == dark).map(|(i, c)| json!({
+                    "id": (i + 1).to_string(), "is_dark": dark,
+                    "type": {"@type": "backgroundTypeFill", "fill": {"@type": "backgroundFillFreeformGradient", "colors": c}}
+                })).collect::<Vec<_>>()})
+            }
+            k if k.starts_with("get") => json!({}),
+            _ => json!({"@type": "ok"}),
+        }
+    }
+}
+
+/// `account` 1 and 2 are further accounts with fewer chats, to try switching.
+pub fn state(account: u8) -> State {
+    use ChatKind::*;
+    let mut s = State { login: Some(Login::Ready), link: Some(Link::Ready), me: 5, ..Default::default() };
+    s.users.insert(5, UserRec { name: ["You", "You at work", "You at home"][account.min(2) as usize].into(), ..Default::default() });
+    let t = now();
+    let chats = [
+        (1, "Nimal", Person, "Voice message", 2, 2, true),
+        (2, "Project team", Group, "Asha: the build is ready", 24, 5, false),
+        (3, "Dilini", Person, "Can you call me?", 39, 1, false),
+        (4, "Kasun", Person, "හරි, හෙට හමුවෙමු", 46, 0, true),
+        (6, "Asha", Person, "You: sent the files", 134, 0, true),
+        (5, "Saved messages", Person, "Shopping list", 209, 0, false),
+        (7, "Tech news", Channel, "Weekly roundup is out", 260, 8, false),
+        (8, "Family", Group, "Amma: call me tonight", 1500, 0, false),
+        (9, "Ravi", Person, "Photo", 1640, 0, false),
+        (10, "Weather alerts", Channel, "Rain expected this evening", 1700, 1, false),
+        (11, "Tharindu", Person, "See you at the match", 3000, 0, false),
+        (12, "Malsha", Person, "Thank you!", 4400, 0, false),
+        (13, "Badminton", Group, "Ravi: court is booked", 5900, 0, false),
+        (14, "Sophia Investments", Person, "Earn daily profit from home! Join t.me/example", 18, 1, false),
+        (16, "Trip helper", Person, "Pick a trip", 95, 0, false),
+        (15, "+94 70 000 0000", Person, "Hi, this is Ruwan from the office", 75, 1, false),
+    ];
+    let here: &[i64] = [&[][..], &[2, 5, 6, 7], &[1, 5, 8, 9]][account.min(2) as usize];
+    for (id, title, kind, preview, minutes, unread, online) in chats {
+        if account > 0 && !here.contains(&id) {
+            continue;
+        }
+        let time = t - minutes * 60;
+        s.chats.insert(id, ChatRec {
+            title: title.into(),
+            kind: Some(kind),
+            user_id: if kind == Person { id } else { 0 },
+            preview: preview.into(),
+            time,
+            order: time,
+            unread,
+            read_outbox: 1 << 40,
+            ..Default::default()
+        });
+        let tags: &[i32] = match id { 2 => &[1], 6 => &[1, 2], 1 | 9 | 11 | 13 => &[2], 8 => &[3], _ => &[] };
+        s.tagged.insert(id, tags.to_vec());
+        if id != 5 {
+            // Two of them are strangers, and one of those looks like spam.
+            s.users.insert(id, UserRec { name: title.into(), online, contact: id < 14, bot: id == 16, username: if id == 16 { "trip_helper_bot".into() } else { String::new() }, ..Default::default() });
+            if let Some(c) = s.chats.get_mut(&id).filter(|_| id == 14 || id == 15) {
+                (c.stranger, c.pitch) = (Some(Default::default()), crate::spam::pitch(preview));
+            }
+        }
+    }
+    s.tags = ["Work", "Friends", "Family"].iter().zip(0u8..).map(|(n, i)| Tag { id: i as i32 + 1, name: n.to_string(), color: i }).collect();
+    let list = s.messages.entry(1).or_default();
+    let mut say = |id: i64, outgoing: bool, minutes: i64, fill: &dyn Fn(&mut MessageRow)| {
+        let mut m = blank(1, id, if outgoing { "" } else { "Nimal" }, outgoing, t - minutes * 60);
+        fill(&mut m);
+        list.insert(id, m);
+    };
+    say(1, false, 52, &|m| m.text = "Are you free this evening?".into());
+    say(2, true, 50, &|m| {
+        m.text = "After four, yes".into();
+        m.reply = Some(Reply { message_id: 1, sender: "Nimal".into(), text: "Are you free this evening?".into() });
+    });
+    say(3, false, 44, &|m| {
+        m.body = Body::Poll;
+        m.text = "Where should we go?".into();
+        let option = |text: &str, percent| PollOption { text: text.into(), percent, chosen: false };
+        let options = vec![option("Galle fort", 50), option("The beach", 33), option("Stay home", 17)];
+        m.poll = Some(Poll { question: m.text.clone(), options, voters: 6, closed: false, multiple: false });
+    });
+    say(4, false, 40, &|m| {
+        m.text = "This is the place: https://example.org/fort".into();
+        m.link = Some(LinkCard {
+            url: "https://example.org/fort".into(),
+            site: "Example".into(),
+            title: "An evening at the fort".into(),
+            text: "Where to stand for the best view, and when the light is right.".into(),
+            article: false,
+        });
+    });
+    say(5, false, 33, &|m| {
+        m.body = Body::Location;
+        m.media = Some(Media {
+            latitude: 6.0267,
+            longitude: 80.217,
+            name: "Galle fort".into(),
+            detail: "Church Street, Galle".into(),
+            ..Default::default()
+        });
+    });
+    say(6, false, 24, &|m| {
+        m.body = Body::File;
+        m.media = Some(Media { name: "train-times.pdf".into(), size: 248_000, mime: "application/pdf".into(), ..Default::default() });
+    });
+    say(7, false, 13, &|m| {
+        (m.body, m.text) = (Body::Photo, "Look at this sunset".into());
+        m.reactions = vec![Reaction { emoji: "🔥".into(), count: 1, mine: true }];
+    });
+    say(8, true, 8, &|m| m.text = "හරි, හෙට යමු!".into());
+    say(9, false, 2, &|m| {
+        (m.body, m.seconds) = (Body::Voice, 14);
+        let waveform = (0..48).map(|i: u32| (i * 37 % 23 + i % 9) as u8).collect();
+        m.media = Some(Media { waveform, ..Default::default() });
+    });
+    // The last message is the one the list shows.
+    for (chat_id, name, _, preview, minutes, ..) in chats {
+        if chat_id == 1 {
+            continue;
+        }
+        let (sender, text, outgoing) = match preview.split_once(": ") {
+            Some(("You", text)) => ("", text, true),
+            Some((sender, text)) => (sender, text, false),
+            None => (name, preview, false),
+        };
+        let body = if text == "Photo" { Body::Photo } else { Body::Text };
+        let mut row = blank(chat_id, 8, sender, outgoing, t - minutes * 60);
+        (row.body, row.text) = (body, if body == Body::Photo { String::new() } else { text.into() });
+        s.messages.insert(chat_id, [(8, row)].into());
+    }
+    let commands: Vec<_> = [("start", "Begin again"), ("trips", "Trips near you"), ("weather", "The weather for a place"), ("train", "The next trains"), ("help", "What this bot can do")]
+        .iter().map(|(c, d)| (16, c.to_string(), d.to_string())).collect();
+    s.commands.insert(2, commands[1..].to_vec());
+    s.commands.insert(16, commands);
+    if let Some(m) = s.messages.get_mut(&16).and_then(|m| m.get_mut(&8)) {
+        m.text = "Pick a trip, or send /trips to see more".into();
+        let button = |text: &str, act| Button { text: text.into(), act };
+        m.buttons = vec![
+            vec![button("Galle fort", ButtonAct::Say), button("Ella", ButtonAct::Say)],
+            vec![button("See the map", ButtonAct::Open { url: "https://example.org/map".into() })],
+        ];
+    }
+    s.contacts = vec![1, 3, 4, 6, 9, 11, 12];
+    s.folders = vec![Folder { id: 1, name: "Work".into() }];
+    for id in [2, 6] {
+        if let Some(c) = s.chats.get_mut(&id) {
+            c.folders.insert(1, c.order);
+        }
+    }
+    s.calls = [
+        (3, "Dilini", 41, 0, true, true, false),
+        (4, "Kasun", 190, 252, true, false, true),
+        (1, "Nimal", 1460, 734, false, false, false),
+        (8, "Family", 2900, 1880, true, false, false),
+        (6, "Asha", 4500, 0, false, true, false),
+        (11, "Tharindu", 6100, 95, false, false, true),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (chat_id, name, minutes, seconds, video, missed, outgoing))| CallRow {
+        id: i as i64,
+        chat_id,
+        name: name.into(),
+        time: t - minutes * 60,
+        seconds,
+        video,
+        missed,
+        outgoing,
+        avatar: None,
+    })
+    .collect();
+    s
+}
+
+/// An encrypted sample chat with someone.
+pub fn secret(s: &mut State, user_id: i64) -> i64 {
+    let id = -1000 - user_id;
+    let Some(with) = s.chats.get(&user_id).cloned() else { return user_id };
+    s.secrets.insert(user_id as i32, Secret::Ready);
+    s.chats.entry(id).or_insert(ChatRec {
+        secret: user_id as i32, preview: "Encrypted chat".into(), time: now(), unread: 0, pinned: false, activity: None, draft: None,
+        order: now(), ..with
+    });
+    id
+}

@@ -1,0 +1,551 @@
+//! Media, stickers, notifications, calls and settings, through a stand-in for TDLib.
+
+use serde_json::{Value, json};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use telelink_core::*;
+
+type Sent = Arc<Mutex<Vec<Value>>>;
+
+struct Fake(Sent, Mutex<Receiver<Value>>);
+impl Transport for Fake {
+    fn new_client(&self) -> i32 {
+        1
+    }
+    fn send(&self, _: i32, request: &Value) {
+        self.0.lock().unwrap().push(request.clone());
+    }
+    fn receive(&self, _: f64) -> Option<Value> {
+        self.1.lock().unwrap().recv_timeout(Duration::from_millis(10)).ok()
+    }
+}
+
+#[derive(Default)]
+struct Log(Mutex<Vec<Change>>);
+impl Listener for Log {
+    fn changed(&self, c: Change) {
+        self.0.lock().unwrap().push(c);
+    }
+}
+
+struct Rig {
+    engine: Arc<Engine>,
+    sent: Sent,
+    log: Arc<Log>,
+    push: Sender<Value>,
+}
+
+fn config(demo: bool) -> Config {
+    Config {
+        demo,
+        api_id: 1,
+        api_hash: "x".into(),
+        data_dir: String::new(),
+        account: 0,
+        key: String::new(),
+        tdlib_path: String::new(),
+        device: "t".into(),
+        system: "t".into(),
+        version: "t".into(),
+    }
+}
+
+impl Rig {
+    fn new() -> Self {
+        let (push, updates) = channel();
+        let (sent, log) = (Sent::default(), Arc::<Log>::default());
+        let fake = Fake(sent.clone(), Mutex::new(updates));
+        let rig = Self { engine: Engine::with(config(false), log.clone(), Some(Box::new(fake))), sent, log, push };
+        rig.push(json!({"@type": "updateUser", "user": {"id": 7, "first_name": "Asha", "last_name": ""}}));
+        rig.push(json!({"@type": "updateNewChat", "chat": {"id": 7, "title": "Asha",
+            "type": {"@type": "chatTypePrivate", "user_id": 7}, "positions": [{"list": {"@type": "chatListMain"}, "order": "5"}]}}));
+        rig.wait("the chat", |r| r.engine.chat(7));
+        rig
+    }
+    fn push(&self, v: Value) {
+        self.push.send(v).unwrap();
+    }
+    fn wait<T>(&self, what: &str, get: impl Fn(&Self) -> Option<T>) -> T {
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(v) = get(self) {
+                return v;
+            }
+            assert!(Instant::now() < end, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(3));
+        }
+    }
+    fn request(&self, kind: &str) -> Value {
+        self.wait(kind, |r| r.sent.lock().unwrap().iter().rev().find(|v| v["@type"] == kind).cloned())
+    }
+    fn answer(&self, request: &Value, mut v: Value) {
+        v["@extra"] = request["@extra"].clone();
+        self.push(v);
+    }
+    fn change<T>(&self, what: &str, pick: impl Fn(&Change) -> Option<T>) -> T {
+        self.wait(what, |r| r.log.0.lock().unwrap().iter().find_map(&pick))
+    }
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        self.engine.shut_down();
+    }
+}
+
+fn file(id: i64, path: &str) -> Value {
+    json!({"@type": "file", "id": id, "size": 100, "local": {"@type": "localFile", "path": path, "is_downloading_completed": !path.is_empty()}, "remote": {}})
+}
+
+fn photo(id: i64) -> Value {
+    json!({"@type": "message", "id": id, "chat_id": 7, "sender_id": {"@type": "messageSenderUser", "user_id": 7}, "date": 5,
+        "content": {"@type": "messagePhoto", "caption": {"text": "fort"}, "photo": {"sizes": [{"photo": file(40, ""), "width": 90, "height": 90}, {"photo": file(41, ""), "width": 800, "height": 600}]}}})
+}
+
+#[test]
+fn photos_download_only_in_the_open_chat() {
+    let r = Rig::new();
+    r.push(json!({"@type": "updateNewMessage", "message": photo(1)}));
+    r.wait("the message", |r| r.engine.messages(7).first().cloned());
+    assert!(!r.sent.lock().unwrap().iter().any(|v| v["@type"] == "downloadFile"));
+
+    r.engine.open_chat(7);
+    r.push(json!({"@type": "updateNewMessage", "message": photo(2)}));
+    r.wait("both files", |r| {
+        let sent = r.sent.lock().unwrap();
+        let ids: Vec<_> = sent.iter().filter(|v| v["@type"] == "downloadFile").map(|v| v["file_id"].as_i64().unwrap()).collect();
+        (ids.contains(&40) && ids.contains(&41)).then_some(())
+    });
+    r.push(json!({"@type": "updateFile", "file": file(41, "/p.jpg")}));
+    let m = r.wait("the picture", |r| r.engine.messages(7).pop().filter(|m| m.media.as_ref().unwrap().path.is_some()));
+    assert_eq!((m.body, m.text.as_str(), m.media.unwrap().path.unwrap().as_str()), (Body::Photo, "fort", "/p.jpg"));
+}
+
+#[test]
+fn quotes_are_looked_up() {
+    let r = Rig::new();
+    r.engine.open_chat(7);
+    r.push(json!({"@type": "updateNewMessage", "message": {"id": 9, "chat_id": 7, "date": 5, "sender_id": {"@type": "messageSenderUser", "user_id": 7},
+        "reply_to": {"@type": "messageReplyToMessage", "chat_id": 7, "message_id": 3}, "content": {"@type": "messageText", "text": {"text": "yes"}}}}));
+    let q = r.request("getMessage");
+    r.answer(&q, photo(3));
+    let reply = r.wait("the quote", |r| r.engine.messages(7).pop()?.reply.filter(|q| !q.text.is_empty()));
+    assert_eq!((reply.sender.as_str(), reply.text.as_str()), ("Asha", "fort"));
+}
+
+#[test]
+fn stickers_come_from_the_account() {
+    let r = Rig::new();
+    r.engine.load_stickers();
+    let q = r.request("getInstalledStickerSets");
+    r.answer(&q, json!({"@type": "stickerSets", "sets": [{"id": "9007199254740993", "title": "Cats", "size": 1}]}));
+    r.wait("the set", |r| r.engine.stickers().sets.first().cloned());
+    r.engine.load_sticker_set(9007199254740993);
+    let q = r.request("getStickerSet");
+    assert_eq!(q["set_id"], "9007199254740993");
+    r.answer(&q, json!({"@type": "stickerSet", "stickers": [{"emoji": "😺", "width": 512, "height": 512, "format": {"@type": "stickerFormatTgs"}, "sticker": file(60, "/s.tgs")}]}));
+    let s = r.wait("the sticker", |r| r.engine.stickers().sets[0].stickers.first().cloned());
+    assert_eq!((s.format.as_str(), s.path.as_deref()), ("tgs", Some("/s.tgs")));
+    r.engine.send(7, Outgoing::Sticker { file: 60, width: 512, height: 512, emoji: s.emoji }, SendOptions { reply_to: 4, silent: true, at: 0 });
+    let q = r.request("sendMessage");
+    assert_eq!(q["input_message_content"]["sticker"]["sticker"]["id"], 60);
+    assert_eq!((&q["reply_to"]["message_id"], &q["options"]["disable_notification"]), (&json!(4), &json!(true)));
+}
+
+#[test]
+fn notifies_and_clears() {
+    let r = Rig::new();
+    r.push(json!({"@type": "updateNotificationGroup", "chat_id": 7, "total_count": 1, "notification_sound_id": "-1", "type": {"@type": "notificationGroupTypeMessages"},
+        "added_notifications": [{"id": 1, "is_silent": false, "type": {"@type": "notificationTypeNewMessage", "show_preview": true, "message": photo(1)}}]}));
+    let (title, text, silent) = r.change("the notification", |c| match c {
+        Change::Notify { title, text, silent, .. } => Some((title.clone(), text.clone(), *silent)),
+        _ => None,
+    });
+    assert_eq!((title.as_str(), text.as_str(), silent), ("Asha", "fort", false));
+    r.push(json!({"@type": "updateNotificationGroup", "chat_id": 7, "total_count": 0, "type": {"@type": "notificationGroupTypeMessages"}}));
+    r.change("the clearing", |c| matches!(c, Change::Unnotify { chat_id: 7 }).then_some(()));
+}
+
+#[test]
+fn an_incoming_call_rings_and_ends() {
+    let r = Rig::new();
+    let call = |state: Value| json!({"@type": "updateCall", "call": {"id": 3, "user_id": 7, "is_outgoing": false, "is_video": true, "state": state}});
+    r.push(call(json!({"@type": "callStatePending", "is_created": true, "is_received": true})));
+    let c = r.wait("the call", |r| r.engine.live_call());
+    assert_eq!((c.name.as_str(), c.video, c.stage), ("Asha", true, CallStage::Incoming));
+    r.push(json!({"@type": "updateNewCallSignalingData", "call_id": 3, "data": "AQI="}));
+    let data = r.change("the signal", |c| match c {
+        Change::CallSignal { data, .. } => Some(data.clone()),
+        _ => None,
+    });
+    assert_eq!(data, [1, 2]);
+    r.push(call(json!({"@type": "callStateDiscarded", "reason": {"@type": "callDiscardReasonDeclined"}})));
+    r.wait("the end", |r| r.engine.live_call().filter(|c| c.stage == CallStage::Ended { reason: "Declined".into() }));
+}
+
+#[test]
+fn a_failed_setting_says_why_and_reads_again() {
+    let r = Rig::new();
+    r.engine.set_setting("profile".into(), "username".into(), vec!["@asha".into()]);
+    let q = r.request("setUsername");
+    assert_eq!(q["username"], "asha");
+    r.answer(&q, json!({"@type": "error", "code": 400, "message": "USERNAME_OCCUPIED"}));
+    r.change("the reason", |c| matches!(c, Change::Problem { text } if text.contains("already uses")).then_some(()));
+    r.request("getUserFullInfo");
+}
+
+#[test]
+fn sample_settings_can_be_changed() {
+    let e = Engine::with(config(true), Arc::<Log>::default(), None);
+    e.open_settings("privacy".into());
+    let selected = |e: &Engine| {
+        let rows: Vec<_> = e.settings_page("privacy".into()).sections.into_iter().flat_map(|s| s.rows).collect();
+        match &rows.iter().find(|r| r.id == "privacy/calls").unwrap().kind {
+            RowKind::Choice { selected, .. } => selected.clone(),
+            _ => panic!("not a choice"),
+        }
+    };
+    assert_eq!(selected(&e), "contacts");
+    e.set_setting("privacy".into(), "privacy/calls".into(), vec!["none".into()]);
+    assert_eq!(selected(&e), "none");
+    e.set_setting("look".into(), "pref/theme".into(), vec!["orchid".into()]);
+    assert_eq!(e.pref("theme".into()), "orchid");
+}
+
+#[test]
+fn shared_media_lists_older_pages_and_fetches_pictures() {
+    let r = Rig::new();
+    r.engine.load_shared(7, Shared::PhotosAndVideos, false);
+    let q = r.request("searchChatMessages");
+    assert_eq!((&q["filter"]["@type"], &q["from_message_id"]), (&json!("searchMessagesFilterPhotoAndVideo"), &json!(0)));
+    r.answer(&q, json!({"@type": "foundChatMessages", "messages": [photo(9), photo(8)]}));
+    r.wait("two pictures", |r| (r.engine.shared().len() == 2).then_some(()));
+    assert_eq!(r.engine.shared()[0].id, 9);
+    assert_eq!(r.request("downloadFile")["file_id"], 41);
+    r.engine.load_shared(7, Shared::PhotosAndVideos, true);
+    r.wait("the next page", |r| (r.request("searchChatMessages")["from_message_id"] == 8).then_some(()));
+    r.push(json!({"@type": "updateFile", "file": file(41, "/p.jpg")}));
+    r.wait("the file", |r| r.engine.shared()[0].media.as_ref()?.path.clone());
+}
+
+#[test]
+fn wallpapers_follow_the_chat_then_the_default() {
+    let r = Rig::new();
+    let place = |p: &str| r.engine.wallpaper(p.into());
+    assert_eq!((place("7").id.as_str(), place("home").id.as_str()), ("water", ""));
+    r.engine.load_wallpapers();
+    let q = r.request("getInstalledBackgrounds");
+    r.answer(&q, json!({"@type": "backgrounds", "backgrounds": [
+        {"id": "50", "type": {"@type": "backgroundTypeWallpaper"}, "document": {"document": file(70, "")}},
+        {"id": "51", "type": {"@type": "backgroundTypeFill", "fill": {"@type": "backgroundFillFreeformGradient", "colors": [1, 2, 3]}}}]}));
+    r.wait("the list", |r| (r.engine.wallpapers().len() == 2).then_some(()));
+    r.engine.set_wallpaper(String::new(), "tg:51".into());
+    assert_eq!((place("7").colors, place("home").id.as_str()), (vec![1, 2, 3], ""));
+    // Set for this chat in another Telegram app.
+    r.push(json!({"@type": "updateChatBackground", "chat_id": 7, "background": {"background":
+        {"id": "9", "type": {"@type": "backgroundTypeFill", "fill": {"@type": "backgroundFillSolid", "color": 5}}}}}));
+    r.wait("the chat's own", |r| (r.engine.wallpaper("7".into()).colors == [5]).then_some(()));
+    assert_eq!(place("8").id, "tg:51");
+    r.engine.set_wallpaper("7".into(), "tg:50".into());
+    assert_eq!(place("7").id, "tg:50");
+    assert_eq!(r.request("downloadFile")["file_id"], 70);
+    r.engine.set_wallpaper("7".into(), String::new());
+    assert_eq!(place("7").colors, [5]);
+}
+
+#[test]
+fn encrypted_chats_wait_for_the_other_side() {
+    let r = Rig::new();
+    r.engine.start_secret(7);
+    let q = r.request("createNewSecretChat");
+    r.push(json!({"@type": "updateNewChat", "chat": {"id": -77, "title": "Asha", "type": {"@type": "chatTypeSecret", "secret_chat_id": 4, "user_id": 7}}}));
+    r.answer(&q, json!({"@type": "chat", "id": -77}));
+    r.change("opening", |c| matches!(c, Change::Opened { chat_id: -77 }).then_some(()));
+    let c = r.engine.chat(-77).unwrap();
+    assert_eq!((c.secret, c.can_send, c.protected), (Some(Secret::Pending), false, true));
+    r.push(json!({"@type": "updateSecretChat", "secret_chat": {"id": 4, "user_id": 7, "state": {"@type": "secretChatStateReady"}}}));
+    r.wait("the key", |r| r.engine.chat(-77).filter(|c| c.can_send));
+    r.engine.set_timer(-77, 60);
+    assert_eq!(r.request("setChatMessageAutoDeleteTime")["message_auto_delete_time"], 60);
+    r.push(json!({"@type": "updateChatMessageAutoDeleteTime", "chat_id": -77, "message_auto_delete_time": 60}));
+    r.wait("the timer", |r| r.engine.chat(-77).filter(|c| c.timer == 60));
+    r.engine.close_secret(-77);
+    assert_eq!(r.request("closeSecretChat")["secret_chat_id"], 4);
+}
+
+#[test]
+fn catch_up_follows_the_rules() {
+    let e = Engine::with(config(true), Arc::<Log>::default(), None);
+    let ids = |e: &Engine| e.chats(Filter::CatchUp).iter().map(|c| c.id).collect::<Vec<_>>();
+    let unread = e.chats(Filter::Unread);
+    let of = |k: ChatKind| unread.iter().filter(|c| c.kind == k && !c.muted).map(|c| c.id).collect::<Vec<_>>();
+    let (people, channels) = (of(ChatKind::Person), of(ChatKind::Channel));
+    assert!(!people.is_empty() && !channels.is_empty());
+    let before = ids(&e);
+    assert!(people.iter().all(|c| before.contains(c)) && channels.iter().all(|c| !before.contains(c)));
+    assert_eq!(e.catch_up().names.len(), before.len());
+
+    e.set_setting("catch-up".into(), "pref/catch-channels".into(), vec!["1".into()]);
+    assert!(channels.iter().all(|c| ids(&e).contains(c)));
+    // One channel is left out although channels count.
+    e.set_catches(channels[0], false);
+    assert!(!ids(&e).contains(&channels[0]) && !e.catches(channels[0]));
+    assert_eq!(e.pref("catch-never".into()), channels[0].to_string());
+    // Back in, and nothing is listed twice or for no reason.
+    e.set_catches(channels[0], true);
+    assert_eq!((ids(&e).contains(&channels[0]), e.pref("catch-never".into()), e.pref("catch-always".into())), (true, "".into(), "".into()));
+    // One person counts although people do not.
+    e.set_setting("catch-up".into(), "pref/catch-people".into(), vec!["0".into()]);
+    e.set_setting("catch-up".into(), "catch/always".into(), vec![people[0].to_string()]);
+    assert_eq!(ids(&e).iter().filter(|c| people.contains(c)).collect::<Vec<_>>(), [&people[0]]);
+    // Leaving out goes first.
+    e.set_setting("catch-up".into(), "catch/never".into(), vec![people[0].to_string()]);
+    assert!(!ids(&e).contains(&people[0]));
+    assert_eq!(e.settings_page("catch-up".into()).sections.len(), 3);
+    e.set_setting("catch-up".into(), "pref/catch-up".into(), vec!["0".into()]);
+    assert_eq!(e.settings_page("catch-up".into()).sections.len(), 1);
+}
+
+#[test]
+fn tags_sort_chats_and_outlive_the_app() {
+    let dir = std::env::temp_dir().join(format!("telelink-tags-{}", std::process::id()));
+    let c = Config { data_dir: dir.to_string_lossy().into(), ..config(true) };
+    let open = || Engine::with(c.clone(), Arc::<Log>::default(), None);
+    let e = open();
+    let films = e.save_tag(0, " Movies ".into(), 4);
+    assert_eq!(e.save_tag(0, "movies".into(), 1), films, "the same name twice is one tag");
+    e.tag_chats(vec![7, 9], films, true);
+    e.tag_chats(vec![9], films, false);
+    let ids = |e: &Engine, id| e.chats(Filter::Tag { id }).iter().map(|c| c.id).collect::<Vec<_>>();
+    assert_eq!(ids(&e, films), [7]);
+    e.save_tag(films, "Films".into(), 5);
+    let work = Engine::with(Config { account: 1, ..c.clone() }, Arc::<Log>::default(), None);
+    assert!(ids(&work, films).is_empty(), "accounts have their own tags");
+    work.set_pref("theme".into(), "rose".into());
+    work.set_wallpaper("7".into(), "dots".into());
+    assert_eq!((e.pref("theme".into()), e.picked_wallpaper("7".into())), ("rose".into(), "".into()), "and share the looks");
+    drop((e, work));
+    let e = open();
+    assert_eq!((ids(&e, films), e.pref("theme".into())), (vec![7], "rose".into()));
+    assert_eq!(e.chat(7).unwrap().tags, [Tag { id: films, name: "Films".into(), color: 5 }]);
+    e.remove_tag(films);
+    assert!(e.chat(7).unwrap().tags.is_empty() && ids(&e, films).is_empty());
+    assert_eq!(ids(&e, 1), [2, 6], "other tags stay");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn view_once_pictures_are_marked() {
+    let r = Rig::new();
+    let mut m = photo(9);
+    m["self_destruct_type"] = json!({"@type": "messageSelfDestructTypeImmediately"});
+    r.push(json!({"@type": "updateNewMessage", "message": m}));
+    assert!(r.wait("the message", |r| r.engine.messages(7).into_iter().find(|m| m.id == 9)).once);
+}
+
+#[test]
+fn likely_spam_is_marked_until_the_person_is_saved() {
+    let rig = Rig::new();
+    let user = |contact: bool| json!({"@type": "updateUser", "user": {"id": 70, "first_name": "Eve", "last_name": "", "is_contact": contact}});
+    let bar = json!({"@type": "chatActionBarReportAddBlock", "can_unarchive": false, "account_info": null});
+    let says = |t: &str| json!({"@type": "message", "id": 5, "chat_id": 70, "is_outgoing": false, "date": 100,
+        "sender_id": {"@type": "messageSenderUser", "user_id": 70}, "content": {"@type": "messageText", "text": {"text": t}}});
+    let chat = |t: &str| json!({"@type": "updateNewChat", "chat": {"id": 70, "title": "Eve", "type": {"@type": "chatTypePrivate", "user_id": 70},
+        "positions": [{"list": {"@type": "chatListMain"}, "order": "9"}], "action_bar": bar, "last_message": says(t)}});
+    let row = |spam: bool| {
+        let end = Instant::now() + Duration::from_secs(3);
+        loop {
+            match rig.engine.chat(70) {
+                Some(c) if c.spam == spam => return c,
+                _ if Instant::now() > end => panic!("spam is not {spam}"),
+                _ => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+    };
+    rig.push(user(false));
+    rig.push(chat("Hi, it's me, Eve from school"));
+    assert!(row(false).unsaved);
+    rig.push(json!({"@type": "updateChatLastMessage", "chat_id": 70, "last_message": says("Earn crypto profit today"), "positions": []}));
+    row(true);
+    // A later harmless line does not clear it.
+    rig.push(json!({"@type": "updateChatLastMessage", "chat_id": 70, "last_message": says("Hello?"), "positions": []}));
+    rig.push(json!({"@type": "updateChatIsMarkedAsSpam", "chat_id": 70, "is_marked_as_spam": true}));
+    std::thread::sleep(Duration::from_millis(60));
+    row(true);
+    // Saved: gone, whatever else speaks for it.
+    rig.push(user(true));
+    assert!(!row(false).unsaved);
+    rig.push(user(false));
+    row(true);
+    // The user's own word goes before Telegram's mark, and tells Telegram so.
+    rig.engine.set_spam(70, false);
+    row(false);
+    assert!(rig.sent.lock().unwrap().iter().any(|r| r["@type"] == "markChatAsNotSpam" && r["chat_id"] == 70));
+    assert!(!rig.sent.lock().unwrap().iter().any(|r| r["@type"] == "reportChat"));
+    rig.engine.set_spam(70, true);
+    row(true);
+    rig.engine.set_setting("privacy".into(), "pref/spam-tags".into(), vec!["0".into()]);
+    row(false);
+}
+
+#[test]
+fn a_sample_stranger_can_be_saved() {
+    let e = Engine::with(config(true), Arc::<Log>::default(), None);
+    let marked = |e: &Engine| e.chats(Filter::All).iter().filter(|c| c.spam).map(|c| c.id).collect::<Vec<_>>();
+    assert_eq!(marked(&e), [14]);
+    assert!(e.chat(15).unwrap().unsaved);
+    e.save_contact(14, "Sophia".into(), "".into());
+    assert!(marked(&e).is_empty() && !e.chat(14).unwrap().unsaved);
+    assert_eq!(e.chat(14).unwrap().title, "Sophia");
+}
+
+#[derive(Default)]
+struct Heard(Mutex<Vec<Findings>>);
+impl Found for Heard {
+    fn found(&self, f: Findings) {
+        self.0.lock().unwrap().push(f);
+    }
+}
+impl Heard {
+    fn last(&self) -> Findings {
+        self.0.lock().unwrap().last().cloned().unwrap_or_default()
+    }
+}
+
+fn said(id: i64, chat: i64, t: &str) -> Value {
+    json!({"@type": "message", "id": id, "chat_id": chat, "date": id, "sender_id": {"@type": "messageSenderUser", "user_id": 7}, "content": {"@type": "messageText", "text": {"text": t}}})
+}
+
+#[test]
+fn search_answers_before_the_server_does() {
+    let r = Rig::new();
+    r.push(json!({"@type": "updateAuthorizationState", "authorization_state": {"@type": "authorizationStateReady"}}));
+    r.wait("login", |r| (r.engine.login() == Login::Ready).then_some(()));
+    r.push(json!({"@type": "updateChatLastMessage", "chat_id": 7, "last_message": said(90, 7, "bye"), "positions": []}));
+    r.wait("time", |r| r.engine.chat(7).filter(|c| c.time > 0));
+    r.engine.prepare_search();
+    let first = r.request("getChatHistory");
+    assert_eq!(first["only_local"], true);
+    r.answer(&first, json!({"@type": "messages", "messages": [said(80, 7, "the old FORT gate"), said(70, 7, "lunch")]}));
+    let next = r.wait("the next page", |r| r.sent.lock().unwrap().iter().find(|v| v["@type"] == "getChatHistory" && v["from_message_id"] == 70).cloned());
+    r.answer(&next, json!({"@type": "messages", "messages": []}));
+
+    let ear = Arc::<Heard>::default();
+    r.engine.search("ash".into(), false, ear.clone());
+    // Before a single answer from the server.
+    assert_eq!(ear.last().chats.iter().map(|c| c.id).collect::<Vec<_>>(), [7]);
+    r.engine.search("fort".into(), true, ear.clone());
+    let f = ear.last();
+    assert_eq!((f.messages.len(), f.messages[0].message_id, f.done), (1, 80, false));
+    // The server adds to it, also with other forms of the word; an older search says nothing any more.
+    let q = r.request("searchMessages");
+    r.answer(&q, json!({"@type": "foundMessages", "messages": [said(60, 7, "all the forts")]}));
+    for kind in ["searchChats", "searchChatsOnServer", "searchPublicChats"] {
+        let q = r.request(kind);
+        r.answer(&q, json!({"@type": "chats", "chat_ids": []}));
+    }
+    let f = r.wait("the end", |_| Some(ear.last()).filter(|f| f.done));
+    assert_eq!(f.messages.iter().map(|m| m.message_id).collect::<Vec<_>>(), [80, 60]);
+    // What the server found once is at hand the next time.
+    r.engine.search("forts".into(), false, ear.clone());
+    assert_eq!(ear.last().messages[0].message_id, 60);
+    // Deleted messages are not found any more.
+    r.push(json!({"@type": "updateNewMessage", "message": said(95, 7, "forts again")}));
+    r.wait("it", |r| r.engine.messages(7).last().filter(|m| m.id == 95).cloned());
+    r.push(json!({"@type": "updateDeleteMessages", "chat_id": 7, "message_ids": [95], "is_permanent": true}));
+    r.wait("it to go", |r| r.engine.messages(7).iter().all(|m| m.id != 95).then_some(()));
+    std::thread::sleep(Duration::from_millis(30));
+    r.engine.search("forts".into(), false, ear.clone());
+    assert_eq!(ear.last().messages.len(), 1);
+}
+
+#[test]
+fn one_chat_is_read_to_its_beginning() {
+    let r = Rig::new();
+    let ear = Arc::<Heard>::default();
+    r.engine.find_in_chat(7, "gate".into(), false, ear.clone());
+    assert!(!ear.last().done);
+    let q = r.request("getChatHistory");
+    r.answer(&q, json!({"@type": "messages", "messages": [said(80, 7, "gate one"), said(70, 7, "x")]}));
+    let q = r.wait("older", |r| r.sent.lock().unwrap().iter().find(|v| v["from_message_id"] == 70).cloned());
+    r.answer(&q, json!({"@type": "messages", "messages": [said(9, 7, "gate two")]}));
+    let q = r.wait("oldest", |r| r.sent.lock().unwrap().iter().find(|v| v["from_message_id"] == 9).cloned());
+    r.answer(&q, json!({"@type": "messages", "messages": []}));
+    let f = r.wait("the end", |_| Some(ear.last()).filter(|f| f.done));
+    assert_eq!(f.messages.iter().map(|m| m.message_id).collect::<Vec<_>>(), [80, 9]);
+    // The second time nothing has to be read.
+    let asked = r.sent.lock().unwrap().len();
+    r.engine.find_in_chat(7, "two".into(), false, ear.clone());
+    assert_eq!((ear.last().messages.len(), ear.last().done, r.sent.lock().unwrap().len()), (1, true, asked));
+
+    // Going to a message far back leaves no hidden gap.
+    r.engine.open_chat(7);
+    assert!(!r.engine.go_to(7, 9));
+    let q = r.wait("the place", |r| r.sent.lock().unwrap().iter().find(|v| v["@extra"]["window"] == true).cloned());
+    r.answer(&q, json!({"@type": "messages", "messages": [said(12, 7, "after"), said(9, 7, "gate two"), said(8, 7, "before")]}));
+    r.wait("it", |r| (r.engine.messages(7).len() == 3).then_some(()));
+    r.push(json!({"@type": "updateNewMessage", "message": said(99, 7, "new")}));
+    std::thread::sleep(Duration::from_millis(40));
+    assert!(r.engine.is_apart(7) && r.engine.messages(7).iter().all(|m| m.id != 99));
+    r.engine.load_newer(7);
+    let q = r.wait("newer", |r| r.sent.lock().unwrap().iter().find(|v| v["@extra"]["newer"] == true).cloned());
+    r.answer(&q, json!({"@type": "messages", "messages": [said(99, 7, "new"), said(12, 7, "after")]}));
+    r.wait("the new one", |r| r.engine.messages(7).last().filter(|m| m.id == 99).cloned());
+    r.engine.load_newer(7);
+    let q = r.wait("the last step", |r| r.sent.lock().unwrap().iter().find(|v| v["@extra"]["from"] == 99).cloned());
+    r.answer(&q, json!({"@type": "messages", "messages": [said(99, 7, "new")]}));
+    r.wait("the end of the chat", |r| (!r.engine.is_apart(7)).then_some(()));
+}
+
+#[test]
+fn bots_offer_commands_and_buttons() {
+    let r = Rig::new();
+    r.push(json!({"@type": "updateUser", "user": {"id": 50, "first_name": "Quiz", "last_name": "", "type": {"@type": "userTypeBot"}, "usernames": {"editable_username": "", "active_usernames": ["quizbot"]}}}));
+    r.push(json!({"@type": "updateNewChat", "chat": {"id": -100, "title": "Players", "type": {"@type": "chatTypeSupergroup", "supergroup_id": 100, "is_channel": false}, "positions": []}}));
+    r.push(json!({"@type": "updateNewChat", "chat": {"id": 50, "title": "Quiz", "type": {"@type": "chatTypePrivate", "user_id": 50}, "positions": []}}));
+    r.wait("the chats", |r| r.engine.chat(50));
+    let list = json!([{"@type": "botCommand", "command": "play", "description": "Start a round"}]);
+
+    r.engine.open_chat(-100);
+    let q = r.request("getSupergroupFullInfo");
+    assert_eq!(q["supergroup_id"], 100);
+    r.answer(&q, json!({"@type": "supergroupFullInfo", "bot_commands": [{"bot_user_id": 50, "commands": list}]}));
+    let c = r.wait("commands", |r| r.engine.commands(-100).pop());
+    assert_eq!((c.text.as_str(), c.description.as_str(), c.bot.as_str()), ("/play@quizbot", "Start a round", "Quiz"));
+
+    r.engine.open_chat(50);
+    let q = r.request("getUserFullInfo");
+    r.answer(&q, json!({"@type": "userFullInfo", "bot_info": {"commands": list}}));
+    assert_eq!(r.wait("commands", |r| r.engine.commands(50).pop()).text, "/play");
+    // They change without the chat being opened again.
+    r.push(json!({"@type": "updateUserFullInfo", "user_id": 50, "user_full_info": {"@type": "userFullInfo", "bot_info": {"commands": []}}}));
+    r.wait("none", |r| r.engine.commands(50).is_empty().then_some(()));
+
+    let mut m = said(5, 50, "Ready?");
+    m["reply_markup"] = json!({"@type": "replyMarkupInlineKeyboard", "rows": [[
+        {"text": "Yes", "type": {"@type": "inlineKeyboardButtonTypeCallback", "data": "eWVz"}},
+        {"text": "Rules", "type": {"@type": "inlineKeyboardButtonTypeUrl", "url": "https://example.org"}}]]});
+    r.push(json!({"@type": "updateNewMessage", "message": m}));
+    let row = r.wait("the buttons", |r| r.engine.messages(50).pop()).buttons.remove(0);
+    r.engine.press_button(50, 5, row[0].clone());
+    let q = r.request("getCallbackQueryAnswer");
+    assert_eq!((q["payload"]["data"].as_str(), q["message_id"].as_i64()), (Some("eWVz"), Some(5)));
+    r.answer(&q, json!({"@type": "callbackQueryAnswer", "text": "Go!", "url": ""}));
+    r.change("the answer", |c| (*c == Change::Problem { text: "Go!".into() }).then_some(()));
+    r.engine.press_button(50, 5, row[1].clone());
+    r.change("the page", |c| matches!(c, Change::Web { url } if url == "https://example.org").then_some(()));
+}
+
+#[test]
+fn a_test_call_rings_only_here() {
+    let r = Rig::new();
+    r.engine.set_setting("notifications".into(), "try-call".into(), vec![]);
+    std::thread::sleep(Duration::from_secs(5));
+    let c = r.wait("the ring", |r| r.engine.live_call());
+    assert_eq!(c.stage, CallStage::Incoming);
+    r.engine.end_call(c.id, 0, false);
+    assert!(matches!(r.engine.live_call().unwrap().stage, CallStage::Ended { .. }));
+    // Telegram hears nothing about it.
+    assert!(!r.sent.lock().unwrap().iter().any(|v| v["@type"].as_str().unwrap().contains("Call")));
+}

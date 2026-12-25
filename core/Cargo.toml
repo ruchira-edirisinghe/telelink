@@ -1,0 +1,19 @@
+[package]
+name = "telelink-core"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "telelink_core"
+crate-type = ["lib", "cdylib"]
+
+[dependencies]
+base64 = "0.22"
+flate2 = "1"
+libloading = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uniffi = "0.33"
