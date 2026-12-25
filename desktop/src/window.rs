@@ -59,6 +59,15 @@ pub struct TeleLink {
     pub search: Entity<InputState>,
     pub draft: Entity<TextareaState>,
     pub answer: Entity<InputState>,
+
+    /// The API details of the user's own Telegram app, the page of the guide to them, and its form.
+    pub api: Option<ApiKey>,
+    pub guide: Option<usize>,
+    pub steps: Vec<ApiStep>,
+    pub api_id: Entity<InputState>,
+    pub api_hash: Entity<InputState>,
+    pub api_wrong: Option<String>,
+
     pub finder: Entity<InputState>,
     /// Counts typing in a search field; only the last one is looked up.
     pub asked: usize,
@@ -184,6 +193,8 @@ impl TeleLink {
         let finder = cx.new(|cx| InputState::new(window, cx).placeholder("Search in this chat"));
         let draft = cx.new(|cx| TextareaState::new(window, cx).placeholder("Message").auto_grow(1, 7).submit_on_enter(true));
         let answer = cx.new(|cx| InputState::new(window, cx));
+        let api_id = cx.new(|cx| InputState::new(window, cx).placeholder("A number"));
+        let api_hash = cx.new(|cx| InputState::new(window, cx).placeholder("32 letters and numbers"));
         cx.subscribe_in(&search, window, |this, _, e: &InputEvent, window, cx| {
             match e {
                 InputEvent::Change => this.look_outside(window, cx),
@@ -226,6 +237,18 @@ impl TeleLink {
         cx.subscribe_in(&answer, window, |this, _, e: &InputEvent, window, cx| {
             if matches!(e, InputEvent::PressEnter { .. }) {
                 this.log_in(window, cx);
+            }
+        })
+        .detach();
+        cx.subscribe_in(&api_id, window, |this, _, e: &InputEvent, window, cx| {
+            if matches!(e, InputEvent::PressEnter { .. }) {
+                this.api_hash.update(cx, |i, cx| i.focus(window, cx));
+            }
+        })
+        .detach();
+        cx.subscribe_in(&api_hash, window, |this, _, e: &InputEvent, window, cx| {
+            if matches!(e, InputEvent::PressEnter { .. }) {
+                this.save_api(window, cx);
             }
         })
         .detach();
@@ -278,6 +301,12 @@ impl TeleLink {
             search,
             draft,
             answer,
+            api: store::api(),
+            guide: None,
+            steps: api_steps(),
+            api_id,
+            api_hash,
+            api_wrong: None,
             finder,
             asked: 0,
             finds,
@@ -328,7 +357,7 @@ impl TeleLink {
             pressed: 0,
             held: false,
         };
-        if this.choices.demo || store::has_keys() {
+        if this.choices.demo || this.api.is_some() {
             this.start(this.choices.demo, window, cx);
         }
         this.lock_at_start();
@@ -362,7 +391,7 @@ impl TeleLink {
         self.engines.values()
     }
 
-    fn shut(&mut self) {
+    pub fn shut(&mut self) {
         self.run += 1;
         self.engine = None;
         std::mem::take(&mut self.engines).values().for_each(|e| e.shut_down());
@@ -372,7 +401,7 @@ impl TeleLink {
         if let Some(e) = self.engines.get(&slot) {
             return Some(e.clone());
         }
-        match store::start(slot, self.choices.demo, self.run, self.news.clone()) {
+        match store::start(slot, self.choices.demo, self.api.clone(), self.run, self.news.clone()) {
             Ok(e) => {
                 self.engines.insert(slot, e.clone());
                 Some(e)
@@ -441,7 +470,7 @@ impl TeleLink {
         self.choices.save();
         self.leave_chat(cx);
         self.pages.clear();
-        if store::has_keys() {
+        if self.api.is_some() {
             self.start(false, window, cx);
         }
         cx.notify();
@@ -1626,6 +1655,7 @@ impl Render for TeleLink {
                 div().flex_1().min_h_0().flex().gap(px(12.)).px(px(12.)).pb(px(12.)).child(side).child(chat).into_any_element()
             }
             None if !self.choices.welcomed => self.welcome(window, cx),
+            None if self.needs_guide() => self.api_guide(cx),
             None => self.login(cx),
         };
         let launch = self.launching(window, cx);

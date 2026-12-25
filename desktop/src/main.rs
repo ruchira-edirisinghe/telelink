@@ -5,6 +5,7 @@
 extern crate gpui_kit as gpui;
 
 mod alert;
+mod api;
 mod call;
 mod chat;
 mod files;

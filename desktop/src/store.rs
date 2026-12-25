@@ -6,10 +6,7 @@ use futures::channel::mpsc::UnboundedSender;
 use std::path::PathBuf;
 use std::sync::Arc;
 use telelink_core::supervisor::Network;
-use telelink_core::{Change, Config, Engine, Listener};
-
-const API_ID: &str = env!("TELELINK_API_ID");
-const API_HASH: &str = env!("TELELINK_API_HASH");
+use telelink_core::{ApiKey, Change, Config, Engine, Listener};
 
 /// What changed, in which account, and in which run: sample chats and real ones never mix.
 pub struct News {
@@ -27,8 +24,23 @@ impl Listener for Forward {
     }
 }
 
-pub fn has_keys() -> bool {
-    API_ID.parse::<i32>().is_ok_and(|v| v != 0) && !API_HASH.is_empty()
+/// Where the chat database, the settings and the user's API details are.
+fn telegram() -> String {
+    folder().join("telegram").to_string_lossy().into_owned()
+}
+
+/// The API details of the user's own Telegram app, if they entered them before.
+pub fn api() -> Option<ApiKey> {
+    telelink_core::kept_api(telegram(), key().ok()?)
+}
+
+pub fn keep_api(api: &ApiKey) -> Result<()> {
+    anyhow::ensure!(telelink_core::keep_api(telegram(), key()?, api.clone()), "the file could not be written");
+    Ok(())
+}
+
+pub fn forget_api() {
+    telelink_core::forget_api(telegram());
 }
 
 pub fn folder() -> PathBuf {
@@ -50,14 +62,15 @@ pub fn sweep_outbox() {
     }
 }
 
-pub fn start(slot: u8, demo: bool, run: u32, to: UnboundedSender<News>) -> Result<Arc<Engine>> {
+pub fn start(slot: u8, demo: bool, api: Option<ApiKey>, run: u32, to: UnboundedSender<News>) -> Result<Arc<Engine>> {
     let library = if cfg!(windows) { "tdjson.dll" } else if cfg!(target_os = "macos") { "libtdjson.dylib" } else { "libtdjson.so" };
+    let (api_id, api_hash) = api.map_or((0, String::new()), |a| (a.id, a.hash));
     let engine = Engine::new(
         Config {
             demo,
-            api_id: API_ID.parse().unwrap_or(0),
-            api_hash: API_HASH.into(),
-            data_dir: folder().join("telegram").to_string_lossy().into_owned(),
+            api_id,
+            api_hash,
+            data_dir: telegram(),
             account: slot,
             key: key()?,
             // A full path, so a library of the same name elsewhere is never picked up.
