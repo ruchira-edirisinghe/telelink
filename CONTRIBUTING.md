@@ -28,7 +28,7 @@ TeleLink follows [Telegram's API terms](https://core.telegram.org/api/terms), be
 - A change to permissions, storage, links or files also needs a change to the [threat model](docs/THREAT-MODEL.md).
 - Never commit or build in an API ID, a key or a login, not even an old one.
 - Only add code and pictures that you made or that have a licence allowing this use.
-- Your change is published under the same [licence](LICENSE) as the rest, GPL-3.0-or-later.
+- Your change is published under the same [licence](LICENSE) as the rest, GPL-3.0-or-later with the [additional terms](NOTICE) on credit.
 
 ## Found a security problem?
 
