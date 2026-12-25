@@ -4,6 +4,50 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use telelink_core::Outgoing;
 
+/// The only way out for a link: whatever is not a plain web or Telegram address stays in the app.
+pub fn open_link(url: &str, cx: &gpui_kit::App) {
+    if let Some(url) = telelink_core::safe_link(url.into()) {
+        cx.open_url(&url);
+    }
+}
+
+/// Files that are only looked at or listened to. A list of what is harmless does not have to be extended
+/// every time somebody finds another kind of file that Windows starts.
+pub fn is_plain(path: &Path) -> bool {
+    const PLAIN: [&str; 53] = [
+        "jpg", "jpeg", "png", "webp", "bmp", "gif", "heic", "heif", "avif", "tif", "tiff", "mp4", "mov", "m4v", "webm", "mkv", "avi", "3gp", "mpg", "mpeg",
+        "mp3", "m4a", "aac", "flac", "ogg", "oga", "opus", "wav", "wma", "pdf", "epub", "txt", "md", "csv", "tsv", "log", "json", "srt", "vtt", "rtf",
+        "doc", "docx", "odt", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "zip", "7z", "rar", "ics",
+    ];
+    PLAIN.contains(&end(path).as_str())
+}
+
+/// Tells Windows that a received file came from the internet. Windows then warns before it runs, and Office
+/// opens it without its macros. Only files Telegram's engine downloaded are marked, never the user's own.
+#[cfg(windows)]
+pub fn mark_foreign(path: &Path) {
+    let folder = crate::store::folder();
+    if path.starts_with(&folder) && !path.starts_with(folder.join("outbox")) {
+        mark(path);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn mark_foreign(_: &Path) {}
+
+#[cfg(windows)]
+fn mark(path: &Path) {
+    let mut stream = path.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    // The engine forgets a file whose time changed, so the time is put back afterwards.
+    let time = std::fs::metadata(path).and_then(|m| m.modified());
+    if std::fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n").is_ok()
+        && let (Ok(time), Ok(f)) = (time, std::fs::OpenOptions::new().write(true).open(path))
+    {
+        let _ = f.set_modified(time);
+    }
+}
+
 pub fn is_photo(path: &Path) -> bool {
     matches!(end(path).as_str(), "jpg" | "jpeg" | "png" | "webp" | "bmp")
 }
@@ -133,6 +177,37 @@ pub fn place(text: &str) -> Option<(f64, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_harmless_files_open() {
+        for name in ["a.pdf", "a.JPG", "a.b.docx"] {
+            assert!(is_plain(Path::new(name)), "{name}");
+        }
+        for name in ["a.exe", "a.pdf.exe", "a.iso", "a.chm", "a.msc", "a.html", "a.svg", "a.docm", "a.py", "a.lnk", "a", "a.pdf ", "a.pdf."] {
+            assert!(!is_plain(Path::new(name)), "{name}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_mark_leaves_the_file_as_it_was() {
+        let f = std::env::temp_dir().join(format!("telelink-mark-{}.txt", std::process::id()));
+        std::fs::write(&f, "hello").unwrap();
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::new(1_700_000_000, 123_456_700);
+        std::fs::OpenOptions::new().write(true).open(&f).unwrap().set_modified(old).unwrap();
+        mark(&f);
+        let copy = f.with_extension("copy");
+        std::fs::copy(&f, &copy).unwrap();
+        for f in [&f, &copy] {
+            let mut stream = f.as_os_str().to_owned();
+            stream.push(":Zone.Identifier");
+            assert!(std::fs::read_to_string(stream).unwrap().contains("ZoneId=3"));
+            assert_eq!(std::fs::read_to_string(f).unwrap(), "hello");
+        }
+        assert_eq!(std::fs::metadata(&f).unwrap().modified().unwrap(), old);
+        std::fs::remove_file(f).unwrap();
+        std::fs::remove_file(copy).unwrap();
+    }
 
     #[test]
     fn reads_places() {
