@@ -14,7 +14,7 @@ const CARDS: [(&str, &str, &str); 5] = [
     ("art_fast", "No more waiting", "It keeps its own connection and mends it by itself when the network drops."),
     ("art_calls", "Hear them, see them", "Voice and video calls, end-to-end encrypted, one click from any chat."),
     ("art_media", "Send anything", "Photos, videos, music, places, voice messages, and the stickers you already have."),
-    ("art_private", "Yours alone", "Chats are locked on this PC with a key only this PC holds."),
+    ("art_private", "Yours alone", concat!("Chats are locked on this ", pc!(), " with a key only this ", pc!(), " holds.")),
 ];
 
 const LONG: f32 = 1.75;

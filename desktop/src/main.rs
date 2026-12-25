@@ -4,6 +4,20 @@
 
 extern crate gpui_kit as gpui;
 
+/// What people call the computer TeleLink runs on.
+#[cfg(target_os = "macos")]
+macro_rules! pc {
+    () => {
+        "Mac"
+    };
+}
+#[cfg(not(target_os = "macos"))]
+macro_rules! pc {
+    () => {
+        "PC"
+    };
+}
+
 mod alert;
 mod api;
 mod assist;
@@ -49,6 +63,43 @@ impl AssetSource for Files {
     }
 }
 
+/// The bar at the top of a Mac's screen, with the keys people expect there.
+#[cfg(target_os = "macos")]
+fn menu(cx: &mut App) {
+    actions!(telelink, [Hide, HideOthers, ShowAll, Minimize, CloseWindow, Quit]);
+    cx.on_action(|_: &Hide, cx| cx.hide());
+    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    // Later, because the window that has the key is borrowed right now.
+    fn front(cx: &mut App, what: fn(&mut Window)) {
+        cx.defer(move |cx| {
+            if let Some(w) = cx.active_window() {
+                let _ = w.update(cx, |_, window, _| what(window));
+            }
+        });
+    }
+    cx.on_action(|_: &Minimize, cx| front(cx, |w| w.minimize_window()));
+    cx.on_action(|_: &CloseWindow, cx| front(cx, |w| w.remove_window()));
+    cx.bind_keys([
+        KeyBinding::new("cmd-h", Hide, None),
+        KeyBinding::new("alt-cmd-h", HideOthers, None),
+        KeyBinding::new("cmd-m", Minimize, None),
+        KeyBinding::new("cmd-w", CloseWindow, None),
+        KeyBinding::new("cmd-q", Quit, None),
+    ]);
+    cx.set_menus([
+        Menu::new("TeleLink").items([
+            MenuItem::action("Hide TeleLink", Hide),
+            MenuItem::action("Hide Others", HideOthers),
+            MenuItem::action("Show All", ShowAll),
+            MenuItem::separator(),
+            MenuItem::action("Quit TeleLink", Quit),
+        ]),
+        Menu::new("Window").items([MenuItem::action("Minimise", Minimize), MenuItem::action("Close", CloseWindow)]),
+    ]);
+}
+
 fn main() {
     guard::harden();
     // Started by an AI assistant, to talk to the TeleLink that is open.
@@ -66,6 +117,8 @@ fn main() {
         if let Some(font) = Files::get("fonts/Onest.ttf") {
             cx.text_system().add_fonts(vec![font.data]).ok();
         }
+        #[cfg(target_os = "macos")]
+        menu(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();

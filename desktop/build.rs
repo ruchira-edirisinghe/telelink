@@ -1,6 +1,15 @@
-//! Gives the Windows program its icon and name.
+//! Gives the Windows program its icon and name, and links what calls need on a Mac.
 
 fn main() {
+    let is = |name: &str, value: &str| std::env::var(name).as_deref() == Ok(value);
+    if is("CARGO_CFG_TARGET_OS", "macos") && is("CARGO_CFG_TARGET_ARCH", "aarch64") {
+        // WebRTC adds methods to Apple's own classes. The linker drops them without this, and calls crash.
+        println!("cargo:rustc-link-arg=-ObjC");
+        for framework in ["QuartzCore", "Metal", "MetalKit", "OpenGL"] {
+            println!("cargo:rustc-link-lib=framework={framework}");
+        }
+        println!("cargo:rustc-link-lib=dylib=iconv");
+    }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         println!("cargo:rerun-if-changed=../assets/brand/icon.ico");
         let mut about = winresource::WindowsResource::new();

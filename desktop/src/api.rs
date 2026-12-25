@@ -39,7 +39,7 @@ impl TeleLink {
         match check_api(typed(&self.api_id), typed(&self.api_hash)) {
             ApiCheck::Bad { text } => self.api_wrong = Some(text),
             ApiCheck::Good { key } => match store::keep_api(&key) {
-                Err(e) => self.api_wrong = Some(format!("The details could not be kept on this PC: {e}")),
+                Err(e) => self.api_wrong = Some(format!("The details could not be kept on this {}: {e}", pc!())),
                 Ok(()) => {
                     self.empty_form(window, cx);
                     (self.api, self.guide) = (Some(key.clone()), Some(self.steps.len() + 2));
@@ -128,7 +128,7 @@ impl TeleLink {
         let page = if now == INTRO {
             page.child(self.alive("art_private", 190.))
                 .child(self.words("Your own key to Telegram", "Telegram lets an app log in only with API details. TeleLink has none of its own, so you create yours on Telegram's website. It is free, takes three steps, and you do it only once."))
-                .child(self.aside("shield-check", "Your details are kept encrypted on this PC and go to Telegram only."))
+                .child(self.aside("shield-check", concat!("Your details are kept encrypted on this ", pc!(), " and go to Telegram only.")))
                 .child(self.aside("info", "You need a Telegram account already. Telegram watches accounts in independent apps more closely, so never use yours for spam."))
                 .child(self.papers("continuing"))
         } else if ready {
@@ -177,7 +177,7 @@ impl TeleLink {
                                 this.guide = None;
                                 cx.notify();
                             })))
-                            .child(self.quiet("forget-api", "Remove them from this PC").text_color(p.danger).on_click(cx.listener(|this, _, window, cx| this.forget_api(window, cx)))),
+                            .child(self.quiet("forget-api", concat!("Remove them from this ", pc!())).text_color(p.danger).on_click(cx.listener(|this, _, window, cx| this.forget_api(window, cx)))),
                     )
                 })
         };

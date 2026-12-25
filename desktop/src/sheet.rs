@@ -739,7 +739,7 @@ impl TeleLink {
                 if self.typed(0, cx).trim().is_empty() {
                     rows.push(self.ideas(Some(id), cx));
                 }
-                rows.push(self.small("Only you see your tags. They are kept on this PC."));
+                rows.push(self.small(concat!("Only you see your tags. They are kept on this ", pc!(), ".")));
                 rows.push(self.go_button(if self.typed(0, cx).trim().is_empty() { "Done" } else { "Add this tag" }, cx));
                 rows
             }
@@ -832,9 +832,9 @@ impl TeleLink {
                 let user = *user;
                 vec![
                     self.title(format!("Start a secret chat with {name}?")),
-                    self.small("Messages are encrypted from this PC to their device. Not even Telegram can read them."),
+                    self.small(concat!("Messages are encrypted from this ", pc!(), " to their device. Not even Telegram can read them.")),
                     self.small(format!(
-                        "They stay on this PC only: they don't show up on your phone, and they are gone if you log out or remove TeleLink. {} has to come online once before you can write.",
+                        concat!("They stay on this ", pc!(), " only: they don't show up on your phone, and they are gone if you log out or remove TeleLink. {} has to come online once before you can write."),
                         first_name(name)
                     )),
                     self.deed("secret-yes", "lock-fill", "Start", false, cx, move |this, _, _| {
@@ -1204,7 +1204,7 @@ impl TeleLink {
         rows
     }
 
-    /// Same as Windows, light or dark.
+    /// Same as the system, light or dark.
     pub fn mode_picker(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.p;
         let now = self.pref("mode");
