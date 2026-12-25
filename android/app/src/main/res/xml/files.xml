@@ -1,4 +1,43 @@
+<!--
+  What may be handed to another app, one file at a time and only when the user opens or shares it.
+  The folders are named one by one, because the chat database lies next to them. Up to three accounts.
+-->
 <paths>
     <cache-path name="outbox" path="outbox/" />
-    <files-path name="telegram" path="telegram/" />
+    <files-path name="telegram-animations" path="telegram/animations/" />
+    <files-path name="telegram-documents" path="telegram/documents/" />
+    <files-path name="telegram-music" path="telegram/music/" />
+    <files-path name="telegram-photos" path="telegram/photos/" />
+    <files-path name="telegram-profile_photos" path="telegram/profile_photos/" />
+    <files-path name="telegram-secret" path="telegram/secret/" />
+    <files-path name="telegram-stickers" path="telegram/stickers/" />
+    <files-path name="telegram-stories" path="telegram/stories/" />
+    <files-path name="telegram-video_notes" path="telegram/video_notes/" />
+    <files-path name="telegram-video_stories" path="telegram/video_stories/" />
+    <files-path name="telegram-videos" path="telegram/videos/" />
+    <files-path name="telegram-voice" path="telegram/voice/" />
+    <files-path name="telegram-2-animations" path="telegram-2/animations/" />
+    <files-path name="telegram-2-documents" path="telegram-2/documents/" />
+    <files-path name="telegram-2-music" path="telegram-2/music/" />
+    <files-path name="telegram-2-photos" path="telegram-2/photos/" />
+    <files-path name="telegram-2-profile_photos" path="telegram-2/profile_photos/" />
+    <files-path name="telegram-2-secret" path="telegram-2/secret/" />
+    <files-path name="telegram-2-stickers" path="telegram-2/stickers/" />
+    <files-path name="telegram-2-stories" path="telegram-2/stories/" />
+    <files-path name="telegram-2-video_notes" path="telegram-2/video_notes/" />
+    <files-path name="telegram-2-video_stories" path="telegram-2/video_stories/" />
+    <files-path name="telegram-2-videos" path="telegram-2/videos/" />
+    <files-path name="telegram-2-voice" path="telegram-2/voice/" />
+    <files-path name="telegram-3-animations" path="telegram-3/animations/" />
+    <files-path name="telegram-3-documents" path="telegram-3/documents/" />
+    <files-path name="telegram-3-music" path="telegram-3/music/" />
+    <files-path name="telegram-3-photos" path="telegram-3/photos/" />
+    <files-path name="telegram-3-profile_photos" path="telegram-3/profile_photos/" />
+    <files-path name="telegram-3-secret" path="telegram-3/secret/" />
+    <files-path name="telegram-3-stickers" path="telegram-3/stickers/" />
+    <files-path name="telegram-3-stories" path="telegram-3/stories/" />
+    <files-path name="telegram-3-video_notes" path="telegram-3/video_notes/" />
+    <files-path name="telegram-3-video_stories" path="telegram-3/video_stories/" />
+    <files-path name="telegram-3-videos" path="telegram-3/videos/" />
+    <files-path name="telegram-3-voice" path="telegram-3/voice/" />
 </paths>
