@@ -1,13 +1,13 @@
 # Checked for every change and every week: cargo deny check
 
 [graph]
-targets = ["x86_64-pc-windows-msvc", "aarch64-linux-android", "x86_64-linux-android"]
+targets = ["x86_64-pc-windows-msvc", "aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-linux-android", "x86_64-linux-android"]
 
 [advisories]
 # Any known hole fails the check. Libraries nobody maintains any more fail it too, unless they are named here.
 ignore = [
     { id = "RUSTSEC-2024-0436", reason = "paste: only runs while building, comes with the desktop window library" },
-    { id = "RUSTSEC-2026-0192", reason = "ttf-parser: comes with the desktop window library, reads only fonts we ship or Windows has" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser: comes with the desktop window library, reads only fonts we ship or the system has" },
     { id = "RUSTSEC-2026-0374", reason = "basic-toml: only runs while building, comes with uniffi" },
     { id = "RUSTSEC-2026-0543", reason = "chrono: dates in the desktop app, no known hole; to be replaced" },
 ]
