@@ -9,6 +9,7 @@ use crate::spam;
 use crate::settings::{self, Cache, Do, Page, Prefs};
 use crate::supervisor::{Action, Network, Reconnect, Supervisor};
 use crate::tdjson::{TdJson, Transport};
+use crate::vault;
 use crate::wallpaper::{self, Wallpaper};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -834,16 +835,15 @@ impl Engine {
         if name == "markdown" {
             self.inner.option("always_parse_markdown", json!({"@type": "optionValueBoolean", "value": value == "1"}));
         }
+        let c = &self.inner.config;
         let saved = {
             let mut prefs = lock(&self.inner.prefs);
             prefs.insert(name, value);
-            serde_json::to_vec_pretty(&*prefs)
+            // Still held, so two accounts never write the file at the same time. Tests have no folder or key.
+            if c.data_dir.is_empty() || c.key.is_empty() { Ok(()) } else { vault::save(&c.data_dir, &c.key, &prefs) }
         };
-        if let (Ok(bytes), false) = (saved, self.inner.config.data_dir.is_empty()) {
-            let _ = std::fs::create_dir_all(&self.inner.config.data_dir);
-            if let Err(e) = std::fs::write(prefs_file(&self.inner.config), bytes) {
-                self.inner.emit(Change::Problem { text: format!("The setting could not be saved: {e}") });
-            }
+        if let Err(e) = saved {
+            self.inner.emit(Change::Problem { text: format!("The setting could not be saved: {e}") });
         }
         self.inner.emit(Change::Settings);
     }
@@ -2068,24 +2068,20 @@ fn tag_slot(c: &Config, name: &str) -> String {
 /// All accounts open at the same time work on the same copy; otherwise one would write over the other's changes.
 fn shared_prefs(c: &Config) -> Arc<Mutex<Prefs>> {
     static OPEN: Mutex<Vec<(std::path::PathBuf, Weak<Mutex<Prefs>>)>> = Mutex::new(Vec::new());
-    if c.data_dir.is_empty() {
+    if c.data_dir.is_empty() || c.key.is_empty() {
         return Arc::default();
     }
-    let path = prefs_file(c);
+    let path = vault::file(&c.data_dir);
     let mut open = lock(&OPEN);
     open.retain(|(_, p)| p.strong_count() > 0);
     if let Some(p) = open.iter().find(|(at, _)| *at == path).and_then(|(_, p)| p.upgrade()) {
         return p;
     }
-    let read = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    let prefs = Arc::new(Mutex::new(read));
+    let prefs = Arc::new(Mutex::new(vault::load(&c.data_dir, &c.key)));
     open.push((path, Arc::downgrade(&prefs)));
     prefs
 }
 
-fn prefs_file(c: &Config) -> std::path::PathBuf {
-    std::path::Path::new(&c.data_dir).join("prefs.json")
-}
 
 fn file(v: &Value) -> FileRec {
     let (local, remote) = (&v["local"], &v["remote"]);

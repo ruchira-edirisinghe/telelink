@@ -146,7 +146,7 @@ class Store(private val app: Application) {
                 apiHash = BuildConfig.API_HASH,
                 dataDir = app.filesDir.resolve("telegram").path,
                 account = slot.toUByte(),
-                key = if (sample) "" else DatabaseKey.get(app),
+                key = DatabaseKey.get(app),
                 tdlibPath = "libtdjson.so",
                 device = "${Build.MANUFACTURER} ${Build.MODEL}",
                 system = "Android ${Build.VERSION.RELEASE}",

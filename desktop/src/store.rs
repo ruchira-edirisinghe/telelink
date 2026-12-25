@@ -51,7 +51,7 @@ pub fn start(slot: u8, demo: bool, run: u32, to: UnboundedSender<News>) -> Resul
             api_hash: API_HASH.into(),
             data_dir: folder().join("telegram").to_string_lossy().into_owned(),
             account: slot,
-            key: if demo { String::new() } else { key()? },
+            key: key()?,
             // A full path, so a library of the same name elsewhere is never picked up.
             tdlib_path: std::env::current_exe()?.with_file_name(library).to_string_lossy().into_owned(),
             device: "PC".into(),
