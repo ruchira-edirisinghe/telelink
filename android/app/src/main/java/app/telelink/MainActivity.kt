@@ -105,6 +105,9 @@ class MainActivity : ComponentActivity() {
             if (newer) LaunchedEffect(lock) { setRecentsScreenshotEnabled(!lock) }
             val hidden = (lock && !newer) || !store.demo && (store.open?.let { it.secret != null || it.protected } == true || store.viewing?.once == true)
             LaunchedEffect(hidden) { if (hidden) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+            // Nobody may draw over the fields for the login code and the password, or over the app lock.
+            val alone = store.login != Login.Ready || store.locked
+            if (android.os.Build.VERSION.SDK_INT >= 31) LaunchedEffect(alone) { window.setHideOverlayWindows(alone) }
             LaunchedEffect(store.live != null) { overLock() }
             val dark = when (store.pref("mode")) {
                 "light" -> false
