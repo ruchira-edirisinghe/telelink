@@ -1,0 +1,73 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+// The nested elements of a whole window go deeper than the usual limit.
+#![recursion_limit = "512"]
+
+extern crate gpui_kit as gpui;
+
+mod alert;
+mod call;
+mod chat;
+mod files;
+mod find;
+mod line;
+mod settings;
+mod sheet;
+mod sound;
+mod store;
+mod style;
+mod wall;
+mod welcome;
+mod window;
+
+use gpui_kit::component::TitleBar;
+use gpui_kit::*;
+use std::borrow::Cow;
+
+#[derive(rust_embed::RustEmbed)]
+#[folder = "../assets"]
+#[include = "icons/*.svg"]
+#[include = "fonts/*.ttf"]
+#[include = "art/*.webp"]
+#[include = "brand/icon.png"]
+struct Files;
+
+impl AssetSource for Files {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        match Files::get(path) {
+            Some(file) => Ok(Some(file.data)),
+            // The toolkit's own icons, such as the window buttons.
+            None => gpui_kit::assets::Assets.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        Ok(Files::iter().filter(|f| f.starts_with(path)).map(|f| f.to_string().into()).collect())
+    }
+}
+
+fn main() {
+    // The chat database belongs to one running copy. Tests start several with sample chats.
+    if cfg!(not(feature = "driver")) && alert::already_open() {
+        return;
+    }
+    gpui_kit::application().with_assets(Files).run(|cx| {
+        gpui_kit::init(cx);
+        if let Some(font) = Files::get("fonts/Onest.ttf") {
+            cx.text_system().add_fonts(vec![font.data]).ok();
+        }
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        let options = WindowOptions {
+            titlebar: Some(TitlebarOptions { title: Some("TeleLink".into()), ..TitleBar::title_bar_options() }),
+            window_bounds: Some(WindowBounds::centered(None, size(px(1180.), px(780.)), cx)),
+            window_min_size: Some(size(px(760.), px(560.))),
+            ..TitleBar::window_options()
+        };
+        gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| window::TeleLink::new(window, cx))).detach_and_log_err(cx);
+        cx.activate(true);
+    });
+}

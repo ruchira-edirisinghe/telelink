@@ -1,0 +1,179 @@
+//! Wallpapers as one finished picture each: the drawn ones, Telegram's and the user's own photos.
+
+use crate::style::Palette;
+use gpui_kit::{RenderImage, Rgba};
+use image::{Frame, Rgba as Px, RgbaImage, imageops};
+use std::path::Path;
+use std::sync::Arc;
+use telelink_core::{WALLPAPER_HEIGHT, WALLPAPER_WIDTH, Wallpaper, wallpaper_pixels};
+
+pub const DRAWN: [(&str, &str); 5] = [("water", "Water"), ("plain", "Plain"), ("glow", "Glow"), ("dots", "Dots"), ("waves", "Waves")];
+
+pub fn picture(mut p: RgbaImage) -> Arc<RenderImage> {
+    // The window wants blue first.
+    p.pixels_mut().for_each(|p| p.0.swap(0, 2));
+    Arc::new(RenderImage::new(vec![Frame::new(p)]))
+}
+
+/// `calm` puts the theme's own colour over it, for the first screen, where titles stand straight on it.
+pub fn paint(w: &Wallpaper, p: &Palette, size: (u32, u32), small: bool, calm: bool) -> RgbaImage {
+    let drawn = w.id.is_empty() || DRAWN.iter().any(|(id, _)| *id == w.id);
+    let mut out = if drawn { water(&w.id, p, size) } else { telegram(w, p, size, small) };
+    // A bright wallpaper at night is dimmed, as Telegram does.
+    if !drawn && p.dark && !w.dark && !small {
+        cover(&mut out, [0, 0, 0], 0.5);
+    }
+    if !drawn && calm {
+        cover(&mut out, bytes(p.base), 0.55);
+    }
+    out
+}
+
+fn bytes(c: Rgba) -> [u8; 3] {
+    [c.r, c.g, c.b].map(|v| (v * 255.).round() as u8)
+}
+
+fn blend(on: &mut Px<u8>, c: [u8; 3], a: f32) {
+    for i in 0..3 {
+        on.0[i] = (on.0[i] as f32 + (c[i] as f32 - on.0[i] as f32) * a).round() as u8;
+    }
+}
+
+fn cover(on: &mut RgbaImage, c: [u8; 3], a: f32) {
+    on.pixels_mut().for_each(|p| blend(p, c, a));
+}
+
+/// Sea from the top left and sand from the bottom right, and what the dots and waves add.
+fn water(id: &str, p: &Palette, (w, h): (u32, u32)) -> RgbaImage {
+    let [base, sea, sand, ink] = [p.base, p.sea, p.sand, p.accent].map(bytes);
+    let mut out = RgbaImage::from_pixel(w, h, Px([base[0], base[1], base[2], 255]));
+    if id == "plain" {
+        return out;
+    }
+    let strong = if id == "glow" { 1.35 } else { 1. };
+    let (fw, fh) = (w as f32, h as f32);
+    let reach = fw.max(fh);
+    let faint = if p.dark { 0.10 } else { 0.13 };
+    // Sizes are for a 1000 pixel high picture, so previews look like the real thing.
+    let unit = fh / 1000.;
+    for (x, y, px) in out.enumerate_pixels_mut() {
+        let (x, y) = (x as f32, y as f32);
+        blend(px, sea, (1. - x.hypot(y) / (reach * 0.62 * strong)).max(0.));
+        blend(px, sand, (1. - (fw - x).hypot(fh - y) / (reach * 0.55 * strong)).max(0.));
+        let mark = match id {
+            "dots" => {
+                let (step, row) = (30. * unit, (y / (26. * unit)).floor());
+                let cx = ((x - if row as i32 % 2 == 0 { 0. } else { step / 2. }) / step).fract() - 0.5;
+                let cy = (y / (26. * unit)).fract() - 0.5;
+                (2.9 * unit - (cx * step).hypot(cy * 26. * unit) + 0.5).clamp(0., 1.)
+            }
+            "waves" => {
+                let step = 40. * unit;
+                let v = y + (x / (105. * unit) * std::f32::consts::TAU).sin() * step * 0.3;
+                (1.1 * unit.max(0.6) - ((v / step).fract() - 0.5).abs() * step * 0.93 + 0.5).clamp(0., 1.)
+            }
+            _ => 0.,
+        };
+        if mark > 0. {
+            blend(px, ink, mark * faint * 1.4);
+        }
+    }
+    out
+}
+
+/// Fills the size and cuts off what is too much.
+fn fit(from: &RgbaImage, (w, h): (u32, u32)) -> RgbaImage {
+    let s = (w as f32 / from.width() as f32).max(h as f32 / from.height() as f32);
+    let (fw, fh) = (((from.width() as f32 * s).ceil() as u32).max(w), ((from.height() as f32 * s).ceil() as u32).max(h));
+    let big = imageops::resize(from, fw, fh, imageops::FilterType::Triangle);
+    imageops::crop_imm(&big, (fw - w) / 2, (fh - h) / 2, w, h).to_image()
+}
+
+/// The pattern's strength at every point. Drawn in the window's width and repeated downwards.
+fn pattern(path: &Path, (w, h): (u32, u32)) -> Option<Vec<u8>> {
+    use resvg::{tiny_skia, usvg};
+    let tree = usvg::Tree::from_data(&std::fs::read(path).ok()?, &usvg::Options::default()).ok()?;
+    // Phone patterns would be huge on a wide window, so they are tiled.
+    let wide = (h as f32 * 0.62).min(w as f32).max(1.);
+    let s = wide / tree.size().width();
+    let tall = (tree.size().height() * s).max(1.);
+    let mut one = tiny_skia::Pixmap::new(wide as u32, tall as u32)?;
+    resvg::render(&tree, tiny_skia::Transform::from_scale(s, s), &mut one.as_mut());
+    let (tw, th, data) = (one.width(), one.height(), one.data());
+    Some((0..w * h).map(|i| data[((i / w % th * tw + i % w % tw) * 4 + 3) as usize]).collect())
+}
+
+fn telegram(w: &Wallpaper, p: &Palette, size: (u32, u32), small: bool) -> RgbaImage {
+    let base = bytes(p.base);
+    let mut out = if w.colors.is_empty() {
+        RgbaImage::from_pixel(size.0, size.1, Px([base[0], base[1], base[2], 255]))
+    } else {
+        let raw = wallpaper_pixels(w.colors.clone(), w.angle);
+        RgbaImage::from_raw(WALLPAPER_WIDTH, WALLPAPER_HEIGHT, raw).map_or_else(
+            || RgbaImage::new(size.0, size.1),
+            |i| imageops::resize(&i, size.0, size.1, imageops::FilterType::Triangle),
+        )
+    };
+    let strength = w.intensity as f32 / 100.;
+    let file = |p: &Option<String>| p.as_ref().map(std::path::PathBuf::from);
+    if w.pattern {
+        let mask = file(&w.path).filter(|f| f.extension().is_some_and(|e| e == "svg")).and_then(|f| pattern(&f, size));
+        // The small preview of a pattern is a black picture with the pattern in its transparency.
+        let mask = mask.or_else(|| {
+            let i = image::open(file(&w.thumb)?).ok()?.to_rgba8();
+            Some(fit(&i, size).pixels().map(|p| p.0[3]).collect())
+        });
+        if let Some(mask) = mask {
+            for (px, m) in out.pixels_mut().zip(mask) {
+                let a = m as f32 / 255. * strength;
+                if w.inverted { blend(px, [0; 3], 1. - a) } else { blend(px, [0; 3], a * 0.5) }
+            }
+        } else if w.inverted {
+            cover(&mut out, [0; 3], 0.85);
+        }
+        return out;
+    }
+    let from = if small { file(&w.thumb).or(file(&w.path)) } else { file(&w.path).or(file(&w.thumb)) };
+    let Some(photo) = from.and_then(|f| image::open(f).ok()).map(|i| i.to_rgba8()) else { return out };
+    if w.blurred && !small {
+        // A tiny copy stretched over the window is a blur that costs nothing.
+        let s = 48. / photo.width().max(photo.height()) as f32;
+        let tiny = imageops::resize(&photo, ((photo.width() as f32 * s) as u32).max(1), ((photo.height() as f32 * s) as u32).max(1), imageops::FilterType::Triangle);
+        return fit(&tiny, size);
+    }
+    fit(&photo, size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+    use crate::style::palette;
+
+    #[test]
+    fn draws_every_kind() {
+        let p = palette("lagoon", false, true);
+        let of = |id: &str| paint(&Wallpaper { id: id.into(), ..Default::default() }, &p, (160, 100), false, false);
+        let plain = of("plain");
+        assert!(plain.pixels().all(|x| x == plain.get_pixel(0, 0)));
+        for id in ["water", "glow", "dots", "waves"] {
+            assert_ne!(of(id), plain, "{id}");
+        }
+        assert_ne!(of("dots"), of("water"));
+        assert_ne!(of("waves"), of("water"));
+    }
+
+    #[test]
+    fn pattern_shows_and_survives_a_broken_file() {
+        let f = std::env::temp_dir().join(format!("telelink-pattern-{}.svg", std::process::id()));
+        std::fs::write(&f, r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="20"><rect width="5" height="20"/></svg>"#).unwrap();
+        let mut w = Wallpaper { id: "tg:1".into(), pattern: true, colors: vec![0xFFFFFF], intensity: 100, ..Default::default() };
+        w.path = Some(f.to_string_lossy().into());
+        let p = palette("lagoon", false, true);
+        let i = paint(&w, &p, (62, 100), false, false);
+        assert!(i.get_pixel(5, 50).0[0] < 140 && i.get_pixel(50, 50).0[0] > 250);
+        std::fs::write(&f, "nothing").unwrap();
+        assert!(paint(&w, &p, (62, 100), false, false).get_pixel(5, 50).0[0] > 250);
+        std::fs::remove_file(f).unwrap();
+    }
+}

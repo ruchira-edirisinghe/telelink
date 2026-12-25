@@ -1,0 +1,46 @@
+[package]
+name = "telelink-desktop"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "telelink"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+dirs = "6"
+futures = "0.3"
+getrandom = "0.3"
+gpui-kit = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
+keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service"] }
+notify-rust = "4"
+# The desktop call engine only comes as a release candidate, so its exact version is fixed.
+ntgcalls = "=4.0.0-rc04"
+ogg = "0.9"
+opusic-c = "1.6"
+qrcode = { version = "0.14", default-features = false }
+resvg = { version = "0.49", default-features = false }
+rodio = "0.23"
+rust-embed = "8"
+serde_json = "1"
+telelink-core = { path = "../core" }
+tokio = { version = "1", features = ["rt", "sync", "macros"] }
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[features]
+# Lets a test drive the window through standard input.
+driver = ["gpui-kit/driver"]
