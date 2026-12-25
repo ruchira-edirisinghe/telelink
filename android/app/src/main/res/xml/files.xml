@@ -1,0 +1,4 @@
+<paths>
+    <cache-path name="outbox" path="outbox/" />
+    <files-path name="telegram" path="telegram/" />
+</paths>

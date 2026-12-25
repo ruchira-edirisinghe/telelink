@@ -1,0 +1,9 @@
+<resources>
+    <style name="TeleLink" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/base</item>
+        <item name="android:windowLayoutInDisplayCutoutMode" xmlns:tools="http://schemas.android.com/tools" tools:targetApi="27">shortEdges</item>
+        <!-- The app has its own launch animation, so the phone shows only the colour it starts on. -->
+        <item name="android:windowSplashScreenBackground">@color/base</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/nothing</item>
+    </style>
+</resources>
