@@ -637,7 +637,7 @@ impl TeleLink {
             })
             .when(seen && place.last, |d| {
                 let me = self.me();
-                let (who, photo) = if m.outgoing && m.face.is_none() { (me.0, me.2) } else { (m.sender_id, m.face.clone()) };
+                let (who, photo) = if m.outgoing && m.face.is_none() { (me.0, me.2) } else { (m.sender_id, m.face.clone().or_else(|| self.engine.as_ref()?.chat(m.chat_id).filter(|c| c.id > 0)?.avatar)) };
                 d.child(
                     self.tap(("face", m.id as u64), format!("About {}", m.sender))
                         .absolute()
@@ -715,30 +715,34 @@ impl TeleLink {
         let p = self.p;
         let media = m.media.clone().unwrap_or_default();
         let ratio = if media.width > 0 && media.height > 0 { (media.width as f32 / media.height as f32).clamp(0.62, 1.9) } else { 1.25 };
-        let size = size(px(340.), px(340. / ratio));
+        // A thin edge of the bubble stays around it.
+        let edge = if self.style.plain { 0. } else { 4. };
+        let (wide, round) = (340. - 2. * edge, px((self.corners - edge).max(4.)));
+        let size = size(px(wide), px(wide / ratio));
+        let framed = move |f: Tap| div().p(px(edge)).child(f).into_any_element();
         let row = m.clone();
         let frame = self
             .tap(("picture", m.id as u64), if m.body == Body::Photo { "Photo" } else { "Video" })
             .relative()
             .w(size.width)
             .h(size.height)
+            .rounded(round)
             .bg(alpha(p.muted, 0.22))
             .flex()
             .items_center()
             .justify_center()
             .on_click(cx.listener(move |this, _, window, cx| this.view(&row, window, cx)));
         if m.once {
-            return frame
+            return framed(frame
                 .bg(linear_gradient(135., linear_color_stop(p.sea, 0.), linear_color_stop(p.sand, 1.)))
                 .flex_col()
                 .gap(px(9.))
                 .child(self.disc("fire-fill", 56.))
-                .child(div().px(px(12.)).py(px(4.)).rounded_full().bg(rgba(0x00000099)).text_color(white()).text_size(px(13.)).child(if m.outgoing { "Sent to be seen once" } else { "Click to see it once" }))
-                .into_any_element();
+                .child(div().px(px(12.)).py(px(4.)).rounded_full().bg(rgba(0x00000099)).text_color(white()).text_size(px(13.)).child(if m.outgoing { "Sent to be seen once" } else { "Click to see it once" })));
         }
         let shown = if m.body == Body::Photo { media.path.clone().or(media.thumb.clone()) } else { media.thumb.clone() };
-        frame
-            .children(shown.map(|f| img(PathBuf::from(f)).absolute().inset_0().size_full().object_fit(ObjectFit::Cover)))
+        framed(frame
+            .children(shown.map(|f| img(PathBuf::from(f)).absolute().inset_0().size_full().rounded(round).object_fit(ObjectFit::Cover)))
             .map(|d| {
                 if media.active && media.path.is_none() {
                     d.child(self.moving(&media))
@@ -754,8 +758,7 @@ impl TeleLink {
             })
             .when(m.body == Body::Video, |d| {
                 d.child(div().absolute().top(px(9.)).left(px(9.)).px(px(8.)).py(px(2.)).rounded_full().bg(rgba(0x00000099)).text_color(white()).text_size(px(12.)).child(length(m.seconds)))
-            })
-            .into_any_element()
+            }))
     }
 
     fn sticker(&self, m: &MessageRow, cx: &mut Context<Self>) -> AnyElement {
