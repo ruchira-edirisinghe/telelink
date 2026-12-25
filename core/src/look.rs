@@ -68,10 +68,15 @@ const OWN: [Own; 8] = [
     ("graphite", "Graphite", [[0x3B4350, 0x343B47, 0xE4E6E9, 0xC6CCD6, 0xDAD7D2], [0xC6CEDA, 0x4A5362, 0x131416, 0x343B46, 0x3A3633]]),
 ];
 
+/// At night the glows are only a hint of their colour.
+fn calm(dark: bool, c: u32, base: u32) -> u32 {
+    if dark { mix(c, base, 0.72) } else { c }
+}
+
 /// The looks people know from Telegram's apps. Each is light or dark by itself, as it is there.
 fn telegram() -> [(&'static str, &'static str, Seed); 5] {
     let seed = |dark, accent, mine: [u32; 2], base, theirs, wall: [u32; 4]| Seed {
-        dark, accent, mine: mine[0], mine_to: mine[1], base, sea: wall[0], sand: wall[2], theirs, wall: wall.to_vec(),
+        dark, accent, mine: mine[0], mine_to: mine[1], base, sea: calm(dark, wall[0], base), sand: calm(dark, wall[2], base), theirs, wall: wall.to_vec(),
     };
     [
         ("tg-classic", "Classic", seed(false, 0x2481CC, [0xEFFDDE; 2], 0xE7ECEF, 0xFFFFFF, [0xDBDDBB, 0x6BA587, 0xD5D88D, 0x88B884])),
@@ -167,7 +172,7 @@ fn wall(s: &Seed) -> Wallpaper {
     } else {
         vec![s.sea, mix(s.sea, s.base, 0.6), s.sand, mix(s.sand, s.base, 0.6)]
     };
-    Wallpaper { id: "theme".into(), pattern: true, colors, intensity: if s.dark { 38 } else { 34 }, inverted: s.dark, dark: s.dark, ..Default::default() }
+    Wallpaper { id: "theme".into(), pattern: true, colors, intensity: if s.dark { 27 } else { 30 }, inverted: s.dark, dark: s.dark, ..Default::default() }
 }
 
 fn own(all: &Own, dark: bool) -> Seed {
@@ -186,8 +191,7 @@ fn sent(v: &Value, dark: bool) -> (Seed, Option<Wallpaper>) {
     let colors = paper.as_ref().map(|w| w.colors.clone()).unwrap_or_default();
     let glow = |i: usize| colors.get(i).copied().unwrap_or(accent);
     let base = if dark { mix(0x101316, accent, 0.05) } else { mix(0xEEF1F4, accent, 0.06) };
-    let calm = |c: u32| if dark { mix(c, base, 0.45) } else { c };
-    let seed = Seed { dark, accent, mine, mine_to, base, sea: calm(glow(0)), sand: calm(glow(2)), theirs: 0, wall: colors };
+    let seed = Seed { dark, accent, mine, mine_to, base, sea: calm(dark, glow(0), base), sand: calm(dark, glow(2), base), theirs: 0, wall: colors };
     (seed, paper)
 }
 

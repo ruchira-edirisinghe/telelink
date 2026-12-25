@@ -800,7 +800,7 @@ const MAKER: &str = "https://ruchiraedirisinghe.is-a.dev/";
 
 const SCOPE_NAMES: [(&str, &str, &str); 3] = [("people", "Private chats", "user"), ("groups", "Groups", "users-three"), ("channels", "Channels", "screencast")];
 /// The apps carry the files of all of these but the last one.
-const FONTS: [(&str, &str); 6] = [("onest", "Onest"), ("inter", "Inter"), ("nunito", "Nunito"), ("lora", "Lora"), ("atkinson", "Easy to read"), ("system", "Same as the device")];
+const FONTS: [(&str, &str); 6] = [("onest", "Onest"), ("inter", "Inter"), ("nunito", "Nunito"), ("lora", "Lora"), ("atkinson", "Easy to read"), ("system", "System")];
 const SIZES: [(&str, &str); 5] = [("85", "Small"), ("100", "Normal"), ("115", "Large"), ("130", "Larger"), ("150", "Largest")];
 const REACTIONS: [(&str, &str); 6] = [("❤", "❤"), ("👍", "👍"), ("🔥", "🔥"), ("🎉", "🎉"), ("😁", "😁"), ("😢", "😢")];
 
@@ -996,11 +996,12 @@ mod tests {
         let mut i = 0;
         while i < seen.len() {
             for row in page(&seen[i], &s, &c, &p).sections.into_iter().flat_map(|s| s.rows) {
-                if let RowKind::Link { page: to } = row.kind {
-                    if !to.starts_with("open:") && !seen.contains(&to) {
-                        assert_ne!(page(&to, &s, &c, &p).title, "Settings", "{to}");
-                        seen.push(to);
-                    }
+                if let RowKind::Link { page: to } = row.kind
+                    && !to.starts_with("open:")
+                    && !seen.contains(&to)
+                {
+                    assert_ne!(page(&to, &s, &c, &p).title, "Settings", "{to}");
+                    seen.push(to);
                 }
             }
             i += 1;
