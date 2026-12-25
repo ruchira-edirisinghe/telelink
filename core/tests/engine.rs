@@ -107,6 +107,27 @@ fn logs_in_step_by_step() {
 }
 
 #[test]
+fn other_api_details_start_the_login_again() {
+    let r = Rig::new();
+    r.push(1, auth("authorizationStateWaitTdlibParameters"));
+    r.push(1, auth("authorizationStateWaitPhoneNumber"));
+    r.until(2, "phone step", || r.engine.login() == Login::Phone);
+    r.engine.change_api(ApiKey { id: 77, hash: "y".into() });
+    r.until(2, "close", || r.count("close") == 1);
+    assert_eq!(r.engine.login(), Login::Starting);
+    r.push(1, auth("authorizationStateClosed"));
+    r.until(2, "a new client", || r.clients.load(Ordering::SeqCst) == 2);
+    r.push(2, auth("authorizationStateWaitTdlibParameters"));
+    r.until(2, "new parameters", || r.count("setTdlibParameters") == 2);
+    let sent = r.sent.lock().unwrap().iter().rfind(|(_, v)| v["@type"] == "setTdlibParameters").unwrap().1.clone();
+    assert_eq!((sent["api_id"].as_i64(), sent["api_hash"].as_str()), (Some(77), Some("y")));
+    r.push(2, auth("authorizationStateReady"));
+    r.until(2, "ready", || r.engine.login() == Login::Ready);
+    r.engine.change_api(ApiKey { id: 78, hash: "z".into() });
+    assert_eq!(r.count("close"), 1, "a finished login stays");
+}
+
+#[test]
 fn sorts_and_filters_chats() {
     let r = Rig::new();
     let person = |id: i64| json!({"@type": "chatTypePrivate", "user_id": id});

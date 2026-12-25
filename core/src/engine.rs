@@ -1,6 +1,7 @@
 mod bots;
 mod search;
 
+use crate::apikey::ApiKey;
 use crate::demo;
 use crate::model::*;
 use crate::outgoing::{self, formatted};
@@ -78,6 +79,8 @@ struct Inner {
     config: Config,
     listener: Arc<dyn Listener>,
     transport: Option<Box<dyn Transport>>,
+    /// Can change until somebody is logged in.
+    api: Mutex<ApiKey>,
     td: Mutex<Td>,
     state: Mutex<State>,
     supervisor: Mutex<Supervisor>,
@@ -793,6 +796,9 @@ impl Engine {
     }
 
     pub fn settings_page(&self, id: String) -> Page {
+        if id == "api" {
+            return settings::api_page(lock(&self.inner.api).id);
+        }
         let mut page = settings::page(&id, &lock(&self.inner.state), &lock(&self.inner.cache), &lock(&self.inner.prefs));
         if self.inner.config.demo {
             page.loading = false;
@@ -916,6 +922,19 @@ impl Engine {
         self.inner.ask("login", json!({"@type": "requestQrCodeAuthentication", "other_user_ids": []}));
     }
 
+    /// Starts the login again with other API details. A login that is finished keeps the ones it was made with.
+    pub fn change_api(&self, api: ApiKey) {
+        if self.inner.config.demo || self.login() == Login::Ready {
+            return;
+        }
+        *lock(&self.inner.api) = api;
+        lock(&self.inner.state).login = Some(Login::Starting);
+        self.inner.emit(Change::Login);
+        // Only a new client asks for the details again.
+        lock(&self.inner.td).restarting = true;
+        self.inner.send(json!({"@type": "close"}));
+    }
+
     /// Call before the app exits, so the database is closed properly.
     pub fn shut_down(&self) {
         self.inner.send(json!({"@type": "close"}));
@@ -947,7 +966,9 @@ impl Engine {
         if let Some(spam) = saved("spam").and_then(|v| serde_json::from_str(&v).ok()) {
             state.spam = spam;
         }
+        let api = Mutex::new(ApiKey { id: config.api_id, hash: config.api_hash.clone() });
         let inner = Arc::new(Inner {
+            api,
             config,
             listener,
             transport,
@@ -1487,12 +1508,12 @@ impl Inner {
                 for (name, n) in [("notification_group_count_max", 20), ("notification_group_size_max", 10)] {
                     self.option(name, json!({"@type": "optionValueInteger", "value": n}));
                 }
-                let c = &self.config;
+                let (c, api) = (&self.config, lock(&self.api).clone());
                 self.ask("login", json!({
                     "@type": "setTdlibParameters", "use_test_dc": false,
                     "database_directory": if c.account == 0 { c.data_dir.clone() } else { format!("{}-{}", c.data_dir, c.account + 1) }, "files_directory": "", "database_encryption_key": c.key,
                     "use_file_database": true, "use_chat_info_database": true, "use_message_database": true,
-                    "use_secret_chats": true, "api_id": c.api_id, "api_hash": c.api_hash,
+                    "use_secret_chats": true, "api_id": api.id, "api_hash": api.hash,
                     "system_language_code": "en", "device_model": c.device, "system_version": c.system,
                     "application_version": c.version
                 }));
@@ -2120,7 +2141,8 @@ fn explain(raw: &str) -> String {
         "PHONE_CODE_INVALID" | "EMAIL_CODE_INVALID" | "CODE_INVALID" => "That code is not right. Check it and try again.",
         "PHONE_CODE_EXPIRED" => "That code has expired. Ask for a new one.",
         "PASSWORD_HASH_INVALID" => "That password is not right.",
-        "API_ID_INVALID" => "The Telegram API keys in secrets.properties are not valid.",
+        "API_ID_INVALID" => "Telegram does not know these API details. Choose \"Change my API details\" and copy both values again.",
+        "API_ID_PUBLISHED_FLOOD" => "Telegram has blocked this API ID because it was shared. Use the one from your own account.",
         "USERNAME_OCCUPIED" => "Someone already uses that username.",
         "USERNAME_INVALID" => "Usernames need at least 5 letters, numbers or underscores.",
         "USER_PRIVACY_RESTRICTED" => "Their privacy settings do not allow this.",
