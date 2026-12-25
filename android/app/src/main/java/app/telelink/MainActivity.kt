@@ -139,7 +139,7 @@ class MainActivity : ComponentActivity() {
     private fun follow(intent: Intent?) {
         val chat = intent?.getLongExtra("chat", 0) ?: 0
         if (chat != 0L) { store.switchTo(intent?.getIntExtra("account", store.account) ?: store.account); store.openChat(chat) }
-        if (intent?.hasExtra("answer") == true) answer = true
+        if (intent?.getStringExtra("answer") == Alerts.PASS) answer = true
         intent?.removeExtra("chat")
         intent?.removeExtra("answer")
     }
