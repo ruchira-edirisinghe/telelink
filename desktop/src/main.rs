@@ -6,6 +6,7 @@ extern crate gpui_kit as gpui;
 
 mod alert;
 mod api;
+mod assist;
 mod call;
 mod chat;
 mod files;
@@ -50,6 +51,11 @@ impl AssetSource for Files {
 
 fn main() {
     guard::harden();
+    // Started by an AI assistant, to talk to the TeleLink that is open.
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    if assist::go_between(&words) {
+        return;
+    }
     // The chat database belongs to one running copy. Tests start several with sample chats.
     if cfg!(not(feature = "driver")) && alert::already_open() {
         return;

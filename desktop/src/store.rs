@@ -43,6 +43,23 @@ pub fn forget_api() {
     telelink_core::forget_api(telegram());
 }
 
+/// The rules for AI assistants. Without the password nothing is kept.
+pub fn rules() -> Option<Vec<u8>> {
+    telelink_core::kept_locked(&telegram(), RULES, &key().ok()?)
+}
+
+/// Keeps what it is given in the same encrypted form as everything else.
+pub fn rule_keeper() -> impl Fn(&[u8]) + Send + Sync {
+    let key = key().ok();
+    move |v| {
+        if let Some(k) = &key {
+            telelink_core::keep_locked(&telegram(), RULES, k, v);
+        }
+    }
+}
+
+const RULES: &str = "assistants.bin";
+
 pub fn folder() -> PathBuf {
     dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("TeleLink")
 }

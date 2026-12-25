@@ -32,6 +32,7 @@ rodio = "0.23"
 rust-embed = "8"
 serde_json = "1"
 telelink-core = { path = "../core" }
+telelink-mcp = { path = "../mcp" }
 tokio = { version = "1", features = ["rt", "sync", "macros"] }
 
 [target.'cfg(windows)'.dependencies]

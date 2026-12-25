@@ -7952,6 +7952,7 @@ dependencies = [
  "rust-embed",
  "serde_json",
  "telelink-core",
+ "telelink-mcp",
  "tokio",
  "windows 0.62.2",
  "windows-future 0.3.2",

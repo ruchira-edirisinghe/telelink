@@ -49,6 +49,10 @@ pub enum Sheet {
     NewContact,
     NewGroup,
     NewChannel,
+    /// Something an AI assistant wants to do, by its number.
+    Wish(String),
+    /// An urgent alarm.
+    Alarm(String),
 }
 
 /// What a click does, ready to be handed to any button.
@@ -79,8 +83,10 @@ fn moment(text: &str, now: i64) -> Option<i64> {
 
 impl TeleLink {
     pub fn close_sheet(&mut self, cx: &mut Context<Self>) {
+        self.put_off();
         (self.sheet, self.at) = (None, None);
         self.fields.clear();
+        self.next_wish();
         cx.notify();
     }
 
@@ -252,8 +258,18 @@ impl TeleLink {
                 self.fresh();
             }
             Sheet::Setting(page, row) => match row.kind {
-                RowKind::Form { .. } => e.set_setting(page, row.id, (0..self.fields.len()).map(|i| self.typed(i, cx)).collect()),
-                RowKind::Chats { .. } => e.set_setting(page, row.id, self.picked.iter().map(i64::to_string).collect()),
+                RowKind::Form { .. } => {
+                    let all = (0..self.fields.len()).map(|i| self.typed(i, cx)).collect();
+                    if !self.set_setting(&page, &row.id, all, window, cx) {
+                        return;
+                    }
+                }
+                RowKind::Chats { .. } => {
+                    let all = self.picked.iter().map(i64::to_string).collect();
+                    if !self.set_setting(&page, &row.id, all, window, cx) {
+                        return;
+                    }
+                }
                 _ => return,
             },
             Sheet::NewContact => {
@@ -305,11 +321,11 @@ impl TeleLink {
         self.line(id, picture, text, false).when(on, |d| d.child(icon("check-bold", self.p.accent, 17.)))
     }
 
-    fn title(&self, text: impl Into<SharedString>) -> AnyElement {
+    pub fn title(&self, text: impl Into<SharedString>) -> AnyElement {
         div().px(px(12.)).pt(px(6.)).pb(px(4.)).text_size(self.t(19.)).line_height(self.t(25.)).font_weight(FontWeight::BOLD).child(text.into()).into_any_element()
     }
 
-    fn small(&self, text: impl Into<SharedString>) -> AnyElement {
+    pub fn small(&self, text: impl Into<SharedString>) -> AnyElement {
         div().px(px(12.)).pb(px(6.)).text_size(self.t(14.)).text_color(self.p.muted).child(text.into()).into_any_element()
     }
 
@@ -322,12 +338,12 @@ impl TeleLink {
         self.pill("submit", text).mx(px(6.)).mt(px(8.)).on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))).into_any_element()
     }
 
-    fn cancel(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub fn cancel(&self, cx: &mut Context<Self>) -> AnyElement {
         self.line("cancel", "x", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.close_sheet(cx))).into_any_element()
     }
 
     /// Runs something and closes the sheet.
-    fn deed(&self, id: &'static str, picture: &str, text: impl Into<SharedString>, danger: bool, cx: &mut Context<Self>, what: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static) -> AnyElement {
+    pub fn deed(&self, id: &'static str, picture: &str, text: impl Into<SharedString>, danger: bool, cx: &mut Context<Self>, what: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static) -> AnyElement {
         self.line(id, picture, text, danger)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.close_sheet(cx);
@@ -769,11 +785,9 @@ impl TeleLink {
             Sheet::Setting(page, row) => {
                 let set = |v: Vec<String>, cx: &mut Context<Self>| -> Click {
                     let (page, id) = (page.clone(), row.id.clone());
-                    Box::new(cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
-                        if let Some(e) = &this.engine {
-                            e.set_setting(page.clone(), id.clone(), v.clone());
-                        }
+                    Box::new(cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| {
                         this.close_sheet(cx);
+                        this.set_setting(&page, &id, v.clone(), window, cx);
                     }))
                 };
                 match &row.kind {
@@ -883,6 +897,8 @@ impl TeleLink {
                     self.small(format!("If {name} sees the same picture, nobody is reading along. Compare it face to face or in a call.")),
                 ]
             }
+            Sheet::Wish(id) => self.wish_rows(id, cx),
+            Sheet::Alarm(id) => self.alarm_rows(id, cx),
             Sheet::NewContact => vec![self.title("New contact"), self.form_field(0), self.form_field(1), self.form_field(2), self.go_button("Save", cx)],
             Sheet::NewGroup => {
                 let mut rows = vec![self.title("New group"), self.form_field(0), self.go_button(if self.picked.is_empty() { "Create".into() } else { format!("Create with {}", self.picked.len()) }, cx), self.section("Who is in it")];
