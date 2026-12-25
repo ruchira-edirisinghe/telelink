@@ -1,0 +1,39 @@
+"""Downloads the Phosphor icons both apps use (MIT) and makes the Android versions. Run: py tools/icons.py"""
+import re
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SRC = "https://cdn.jsdelivr.net/npm/@phosphor-icons/core@2.1.1/assets"
+REGULAR = """arrow-bend-up-left arrow-down-left arrow-up-right bell caret-left caret-right chat-circle closed-captioning
+copy drop-half gear-six hard-drives key link lock magnifying-glass moon paperclip phone phone-x plus push-pin screencast
+sign-out smiley sparkle address-book archive arrow-bend-up-right arrow-counter-clockwise article at bell-slash
+calendar-blank camera chart-bar-horizontal check-circle clock-clockwise device-mobile devices dots-three-vertical
+download-simple envelope-simple-open file folder gift globe heart hourglass image info lightning lock-open map-pin microphone
+music-note note-pencil palette pause paper-plane-tilt play prohibit push-pin-slash qr-code question shield-check squares-four
+sort-ascending tag sticker text-aa timer user user-circle users-three translate trash user-focus users video-camera wifi-high wifi-slash x""".split()
+BOLD = "check checks clock pencil-simple warning-circle".split()
+FILL = """address-book bell bell-slash check-circle device-mobile file folder globe hard-drives key lightning lock map-pin
+music-note palette pause push-pin question shield-check sign-out sticker user-circle balloon camera-rotate chat-circle closed-captioning confetti fire gear-six heart image microphone microphone-slash
+paper-plane-tilt phone phone-disconnect play screencast sparkle speaker-high tag thumbs-up user-focus users video-camera
+video-camera-slash""".split()
+
+
+def get(item):
+    name, weight = item
+    file = name if weight == "regular" else f"{name}-{weight}"
+    svg = urllib.request.urlopen(f"{SRC}/{weight}/{file}.svg", timeout=30).read().decode()
+    (ROOT / "assets/icons" / f"{file}.svg").write_text(svg, encoding="utf-8")
+    paths = re.findall(r'<path d="([^"]+)"', svg)
+    assert paths, file
+    body = "".join(f'\n    <path android:fillColor="#FF000000" android:pathData="{d}"/>' for d in paths)
+    xml = ('<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" '
+           f'android:height="24dp" android:viewportWidth="256" android:viewportHeight="256">{body}\n</vector>\n')
+    (ROOT / "android/app/src/main/res/drawable" / f"ic_{file.replace('-', '_')}.xml").write_text(xml, encoding="utf-8")
+
+
+items = [(n, w) for w, names in (("regular", REGULAR), ("bold", BOLD), ("fill", FILL)) for n in names]
+with ThreadPoolExecutor(10) as pool:
+    list(pool.map(get, items))
+print(len(items), "icons")
