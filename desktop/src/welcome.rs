@@ -1,6 +1,5 @@
 //! Everything before the chats: the launch animation, the first look around, and logging in.
 
-use crate::store;
 use crate::style::*;
 use crate::window::TeleLink;
 use gpui_kit::prelude::*;
@@ -94,7 +93,7 @@ impl TeleLink {
     }
 
     /// A picture that breathes a little.
-    fn alive(&self, name: &'static str, size: f32) -> AnyElement {
+    pub fn alive(&self, name: &'static str, size: f32) -> AnyElement {
         let picture = art(name, size).relative();
         if !self.motion {
             return picture.into_any_element();
@@ -104,7 +103,7 @@ impl TeleLink {
             .into_any_element()
     }
 
-    fn words(&self, title: impl Into<SharedString>, text: impl Into<SharedString>) -> AnyElement {
+    pub fn words(&self, title: impl Into<SharedString>, text: impl Into<SharedString>) -> AnyElement {
         div()
             .flex()
             .flex_col()
@@ -137,7 +136,7 @@ impl TeleLink {
             .child(link("privacy-policy", "privacy policy", "PRIVACY"))
     }
 
-    fn quiet(&self, id: &'static str, text: &'static str) -> Tap {
+    pub fn quiet(&self, id: &'static str, text: &'static str) -> Tap {
         self.tap(id, text).px(px(16.)).py(px(9.)).rounded_full().hover(|s| s.bg(alpha(self.p.accent, 0.12))).text_color(self.p.accent).font_weight(FontWeight::SEMIBOLD).child(text)
     }
 
@@ -256,7 +255,7 @@ impl TeleLink {
         let page = div().flex().flex_col().items_center().gap(px(14.));
         let brand = || img("brand/icon.png").size(px(96.));
         let (key, page): (u32, Div) = match &step {
-            None => (0, page.child(self.alive("art_welcome", 230.)).child(self.words("Look around", if store::has_keys() { "The chat database could not be opened." } else { "Logging in needs a Telegram API ID, which this build does not have." }))),
+            None => (0, page.child(self.alive("art_welcome", 230.)).child(self.words("Look around", "The chat database could not be opened."))),
             Some(Login::Phone) => (
                 1,
                 page.child(brand())
@@ -304,6 +303,12 @@ impl TeleLink {
                 page.child(self.alive("art_empty", 200.)).child(self.words("You are logged out", "Your chats are safe on Telegram.")).child(dots(self.motion, "again", self.p.accent)),
             ),
             _ => (9, page.child(brand()).child(self.words("Opening", "This only takes a moment.")).child(dots(self.motion, "opening", self.p.accent))),
+        };
+        // One set of details serves every account, so it stays once one of them is logged in.
+        let page = if !several && matches!(step, Some(Login::Phone | Login::Qr { .. })) {
+            page.child(self.quiet("change-api", "Change my API details").on_click(cx.listener(|this, _, window, cx| this.change_api(window, cx))))
+        } else {
+            page
         };
         let page = if several {
             page.child(self.quiet("other-account", "Back to my other account").on_click(cx.listener(|this, _, window, cx| {
