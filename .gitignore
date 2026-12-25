@@ -1,0 +1,26 @@
+target/
+# Telegram API keys. Never commit these.
+secrets.properties
+# TDLib builds, made by tools/ from the official source
+/tdlib/
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/jniLibs/
+android/app/src/main/java/uniffi/
+android/local.properties
+android/keystore.properties
+.kotlin/
+.idea/
+
+# Signing keys and builds
+*.jks
+*.keystore
+*.p12
+*.pem
+.env*
+*.apk
+*.aab
+*.exe
+*.dll
+*.so
