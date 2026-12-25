@@ -90,9 +90,8 @@ fun SettingsScreen(store: Store) {
             }
             rows(store, if (store.demo) page.copy(sections = page.sections.map { s -> s.copy(rows = s.rows.filter { it.id != "log-out" }) }) else page) { asking = it }
             item {
-                val fixes = store.reconnects().size
                 val state = if (store.offline) "No internet" else if (store.slow) "Reconnecting" else "Connected"
-                Txt("$state. Reconnected by itself $fixes ${if (fixes == 1) "time" else "times"} since the app opened.\nTeleLink ${BuildConfig.VERSION_NAME}, an independent app that uses the Telegram API.", Modifier.padding(8.dp, 12.dp), 13, color = look.muted)
+                Txt("$state\nTeleLink ${BuildConfig.VERSION_NAME}, an independent app that uses the Telegram API.", Modifier.padding(8.dp, 12.dp), 13, color = look.muted)
             }
         }
         Asking(store, asking) { asking = null }
