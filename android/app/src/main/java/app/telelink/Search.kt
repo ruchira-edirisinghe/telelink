@@ -65,7 +65,7 @@ fun Marked(text: String, query: String, size: Int = 15, lines: Int = 2) {
         }
     } }
     val big = size * LocalTextScale.current
-    BasicText(shown, style = TextStyle(look.text, big.sp, lineHeight = (big * 1.32f).sp, fontFamily = Onest), maxLines = lines, overflow = TextOverflow.Ellipsis)
+    BasicText(shown, style = TextStyle(look.text, big.sp, lineHeight = (big * 1.32f).sp, fontFamily = type), maxLines = lines, overflow = TextOverflow.Ellipsis)
 }
 
 fun LazyListScope.results(f: Findings, query: String, store: Store, menu: (ChatRow) -> Unit) {
@@ -91,7 +91,7 @@ fun LazyListScope.results(f: Findings, query: String, store: Store, menu: (ChatR
 
 @Composable
 private fun Line(open: () -> Unit, face: @Composable () -> Unit, text: @Composable () -> Unit) = Row(
-    Modifier.fillMaxWidth().clip(Card).background(look.card).clickable(role = Role.Button, onClick = open).padding(12.dp), Arrangement.spacedBy(13.dp), Alignment.CenterVertically,
+    Modifier.fillMaxWidth().resting().clickable(role = Role.Button, onClick = open).padding(12.dp), Arrangement.spacedBy(13.dp), Alignment.CenterVertically,
 ) { face(); Column(Modifier.weight(1f)) { text() } }
 
 @Composable

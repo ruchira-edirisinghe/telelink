@@ -39,7 +39,7 @@ fun LockScreen(store: Store) {
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { if (it.resultCode == Activity.RESULT_OK) store.unlocked() }
     val unlock = {
         // Taking the screen lock off the phone already needed the PIN, so there is nothing left to ask for.
-        if (!guard.isDeviceSecure) { store.setPref("lock", "off"); store.unlocked() }
+        if (!guard.isDeviceSecure) { store.setPref("app-lock", "0"); store.unlocked() }
         else {
             // One call that shows whatever this phone has, from Android 8 on.
             @Suppress("DEPRECATION")

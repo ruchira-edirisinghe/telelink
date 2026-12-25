@@ -1,6 +1,6 @@
 package app.telelink
 
-import android.text.format.DateFormat
+import androidx.compose.ui.text.input.TextFieldValue
 import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,6 +33,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
 import java.util.Calendar
 import uniffi.telelink_core.CallRow
@@ -60,7 +62,45 @@ import uniffi.telelink_core.ChatRow
 import uniffi.telelink_core.Filter
 
 @Composable
-fun clock(seconds: Long): String = DateFormat.getTimeFormat(LocalContext.current).format(seconds * 1000)
+fun clock(seconds: Long): String = clock(seconds, LocalLongClock.current)
+
+private val short = java.text.SimpleDateFormat("h:mm a", java.util.Locale.ENGLISH)
+private val long = java.text.SimpleDateFormat("HH:mm", java.util.Locale.ENGLISH)
+fun clock(seconds: Long, h24: Boolean): String = (if (h24) long else short).format(seconds * 1000)
+
+/** "last seen 5 minutes ago". Telegram gives only a rough answer for people who hide the time. */
+fun lastSeen(seen: Long, now: Long, h24: Boolean): String? {
+    val ago = now - seen
+    fun day(s: Long) = (s * 1000).let { (it + java.util.TimeZone.getDefault().getOffset(it)) / 86_400_000L }
+    return when {
+        seen == 0L -> null
+        seen == -1L -> "last seen recently"
+        seen == -2L -> "last seen within a week"
+        seen < 0 -> "last seen within a month"
+        ago < 60 -> "last seen just now"
+        ago < 120 -> "last seen a minute ago"
+        ago < 3600 -> "last seen ${ago / 60} minutes ago"
+        day(now) == day(seen) -> "last seen at ${clock(seen, h24)}"
+        day(now) - day(seen) == 1L -> "last seen yesterday at ${clock(seen, h24)}"
+        else -> "last seen on ${java.text.SimpleDateFormat("d MMMM", java.util.Locale.ENGLISH).format(seen * 1000)}"
+    }
+}
+
+/** What stands under a name: online, last seen, or how many people are there. */
+@Composable
+fun presence(c: ChatRow): String? {
+    val h24 = LocalLongClock.current
+    // "5 minutes ago" has to grow older while it is read.
+    val now by androidx.compose.runtime.produceState(System.currentTimeMillis() / 1000, c.seen) { while (true) { value = System.currentTimeMillis() / 1000; kotlinx.coroutines.delay(30_000) } }
+    fun of(n: UInt, one: String) = if (n == 1u) "1 $one" else "%,d ${one}s".format(java.util.Locale.ENGLISH, n.toLong())
+    return when (c.kind) {
+        ChatKind.PERSON -> if (c.online) "online" else lastSeen(c.seen, now, h24)
+        ChatKind.GROUP -> if (c.members == 0u) "group" else if (c.here > 1u) "${of(c.members, "member")}, ${c.here} online" else of(c.members, "member")
+        ChatKind.CHANNEL -> if (c.members == 0u) "channel" else of(c.members, "subscriber")
+        ChatKind.BOT -> "bot"
+        ChatKind.SAVED -> null
+    }
+}
 
 @Composable
 fun shortTime(seconds: Long): String {
@@ -83,14 +123,14 @@ fun length(seconds: UInt): String = "%d:%02d".format(seconds.toInt() / 60, secon
 /** The title and whatever is in `head` stay at the top; only the list below them scrolls. It leaves room for the bars floating over its end. */
 @Composable
 fun Page(
-    title: String, bars: Dp = 96.dp, note: @Composable () -> Unit = {}, start: Dp = 20.dp, head: @Composable () -> Unit = {}, content: LazyListScope.() -> Unit,
+    title: String, bars: Dp = 96.dp, note: @Composable () -> Unit = {}, start: Dp = 20.dp, head: @Composable () -> Unit = {}, gap: Dp = 8.dp, content: LazyListScope.() -> Unit,
 ) {
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         // The same height and top as the round picture beside it.
         Box(Modifier.padding(start = start, end = 80.dp, top = 8.dp).heightIn(min = 56.dp), Alignment.CenterStart) {
             Column {
-                Txt(title, size = if (start > 20.dp) 26 else 34, weight = FontWeight.Bold, lines = 1)
+                Txt(title, size = if (start <= 20.dp) 34 else if (title.length > 17) 22 else 26, weight = FontWeight.Bold, lines = 1)
                 note()
             }
         }
@@ -98,7 +138,7 @@ fun Page(
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth().fadeStart(12.dp).fadeEnd(bottom + bars),
             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = bottom + bars),
-            verticalArrangement = Arrangement.spacedBy(8.dp), content = content,
+            verticalArrangement = Arrangement.spacedBy(gap), content = content,
         )
     }
 }
@@ -115,12 +155,37 @@ fun Field(
         if (icon != null) Icon(icon, null, look.muted, 20.dp)
         BasicTextField(
             value, change, Modifier.weight(1f).semantics { contentDescription = hint },
-            textStyle = TextStyle(color = look.text, fontSize = 16.sp, lineHeight = 21.sp, fontFamily = Onest),
+            textStyle = TextStyle(color = look.text, fontSize = 16.sp, lineHeight = 21.sp, fontFamily = type),
             singleLine = lines == 1, maxLines = lines, keyboardOptions = keyboard, visualTransformation = hide,
             cursorBrush = SolidColor(look.accent),
         ) { inner ->
             Box(contentAlignment = Alignment.CenterStart) {
                 if (value.isEmpty()) Txt(hint, size = 16, color = look.muted, lines = 1)
+                inner()
+            }
+        }
+    }
+}
+
+/** The same for a field that also has to know where its cursor is. */
+@Composable
+fun Field(
+    value: TextFieldValue, hint: String, modifier: Modifier = Modifier, icon: Int? = null, lines: Int = 1,
+    keyboard: KeyboardOptions = KeyboardOptions.Default, change: (TextFieldValue) -> Unit,
+) {
+    Row(
+        modifier.heightIn(min = 50.dp).padding(horizontal = 18.dp, vertical = 8.dp),
+        Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
+    ) {
+        if (icon != null) Icon(icon, null, look.muted, 20.dp)
+        BasicTextField(
+            value, change, Modifier.weight(1f).semantics { contentDescription = hint },
+            textStyle = TextStyle(color = look.text, fontSize = 16.sp, lineHeight = 21.sp, fontFamily = type),
+            singleLine = lines == 1, maxLines = lines, keyboardOptions = keyboard,
+            cursorBrush = SolidColor(look.accent),
+        ) { inner ->
+            Box(contentAlignment = Alignment.CenterStart) {
+                if (value.text.isEmpty()) Txt(hint, size = 16, color = look.muted, lines = 1)
                 inner()
             }
         }
@@ -137,14 +202,18 @@ fun ChatsScreen(store: Store) {
     val f = found(query, false, store)
     var menu by remember { mutableStateOf<ChatRow?>(null) }
     var tagging by remember { mutableStateOf<ChatRow?>(null) }
-    Page("Chats", 166.dp, {
+    var peeking by remember { mutableStateOf<ChatRow?>(null) }
+    Page("Chats", 96.dp, {
         // The connection is mentioned only when it has been slow for a while, never on every start.
         when {
             store.offline -> Quiet(R.drawable.ic_wifi_slash, "No internet. New messages will arrive when it is back.")
             store.slow -> Quiet(R.drawable.ic_wifi_high, "Getting new messages")
             store.demo -> Quiet(R.drawable.ic_sparkle, "Sample chats. Nothing here is sent.")
         }
-    }, head = { Field(query, "Search chats", Modifier.fillMaxWidth().clip(CircleShape).background(look.card), R.drawable.ic_magnifying_glass) { query = it } }) {
+    }, head = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Field(query, "Search chats", Modifier.fillMaxWidth().resting(CircleShape), R.drawable.ic_magnifying_glass) { query = it }
+        if (query.isBlank() && store.filter != Filter.CatchUp && store.filter != Filter.Archived) Filters(store)
+    } }, gap = 0.dp) {
         if (query.isNotBlank()) { results(f, query, store) { menu = it }; return@Page }
         if (store.filter == Filter.Archived) item {
             Row(Modifier.fillMaxWidth().clip(Card).clickable { store.show(Filter.All) }.padding(12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
@@ -165,20 +234,19 @@ fun ChatsScreen(store: Store) {
             }
         }
         if (query.isBlank() && store.filter == Filter.All) {
-            if (store.people.isNotEmpty()) item { Favourites(store) }
-            if (store.catchUp.messages > 0u && store.pref("catch-up") == "1") item { CatchUpCard(store) }
+            if (store.catchUp.messages > 0u && store.pref("catch-up") == "1") item("catch-up") { Box(Modifier.animateItem().padding(bottom = 10.dp)) { CatchUpCard(store) } }
         }
         if (store.filter == Filter.All && query.isBlank() && store.tags.isNotEmpty() && store.pref("group-tags") == "1") byTag(chats, store.tags).forEach { (t, mine) ->
             item("tag${t?.id}") {
-                Row(Modifier.animateItem().padding(start = 6.dp, top = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                Row(Modifier.animateItem().padding(start = 6.dp, top = 14.dp, bottom = 7.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                     if (t != null) TagDot(t, 11)
                     Txt(t?.name ?: "Everything else", size = 14, weight = FontWeight.SemiBold, color = look.muted)
                 }
             }
-            items(mine, { it.id }) { chat -> ChatLine(chat, Modifier.animateItem().arrive(), { menu = chat }) { store.openChat(chat.id) } }
-        } else items(chats, { it.id }) { chat -> ChatLine(chat, Modifier.animateItem().arrive(), { menu = chat }) { store.openChat(chat.id) } }
+            lines(store, mine) { menu = it }
+        } else lines(store, chats) { menu = it }
         if (query.isBlank() && store.filter == Filter.All) item {
-            Row(Modifier.fillMaxWidth().clip(Card).clickable { store.show(Filter.Archived) }.padding(18.dp, 14.dp), Arrangement.spacedBy(13.dp), Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp).clip(Card).clickable { store.show(Filter.Archived) }.padding(18.dp, 14.dp), Arrangement.spacedBy(13.dp), Alignment.CenterVertically) {
                 Icon(R.drawable.ic_archive, null, look.muted, 22.dp)
                 Txt("Archived chats", color = look.muted, weight = FontWeight.Medium)
             }
@@ -190,12 +258,42 @@ fun ChatsScreen(store: Store) {
             else Blank(R.drawable.art_empty, "No chats here yet", "They appear as soon as they arrive.")
         }
     }
-    ChatMenu(store, menu, { tagging = it }) { menu = null }
+    ChatMenu(store, menu, { tagging = it }, { peeking = it }) { menu = null }
+    Peek(store, peeking) { peeking = null }
     TagSheet(store, tagging) { tagging = null }
 }
 
+/** All chats lie on one sheet; only its first and last row have round corners. */
+private fun LazyListScope.lines(store: Store, chats: List<ChatRow>, menu: (ChatRow) -> Unit) = itemsIndexed(chats, { _, c -> c.id }, { _, _ -> "chat" }) { i, chat ->
+    ChatLine(chat, Modifier.animateItem().arrive(), { menu(chat) }, i == 0, i == chats.lastIndex, store.drafts[chat.id]) { store.openChat(chat.id) }
+}
+
+/** The newest messages of a chat, without opening it, so nobody is told they were read. */
 @Composable
-private fun ChatMenu(store: Store, c: ChatRow?, tag: (ChatRow) -> Unit, close: () -> Unit) {
+private fun Peek(store: Store, c: ChatRow?, close: () -> Unit) {
+    var last by remember { mutableStateOf(c) }
+    if (c != null) last = c
+    var rows by remember(c?.id) { mutableStateOf(c?.let { store.peek(it.id) }.orEmpty()) }
+    // Older ones arrive from Telegram a moment later.
+    LaunchedEffect(c?.id) { if (c != null) repeat(12) { kotlinx.coroutines.delay(400); rows = store.peeked(c.id) } }
+    Sheet(c != null, close) {
+        val chat = last ?: return@Sheet
+        SheetTitle(chat.title)
+        Txt("Only a look. Opening the chat marks its messages as read.", Modifier.padding(start = 6.dp, end = 6.dp, bottom = 6.dp), 14, color = look.muted)
+        Box(Modifier.fillMaxWidth().clip(Card)) {
+            Box(Modifier.matchParentSize()) { Behind(store, chat.id.toString()) }
+            Column(Modifier.padding(10.dp)) {
+                val shown = rows.takeLast(9)
+                if (shown.isEmpty()) Txt("Nothing here yet", Modifier.padding(14.dp), color = look.muted)
+                shown.forEachIndexed { i, m -> Bubble(m, joined(shown.getOrNull(i - 1), m), !joined(m, shown.getOrNull(i + 1)), chat.kind == ChatKind.GROUP, store, still = true) }
+            }
+        }
+        SheetRow(R.drawable.ic_chat_circle, "Open the chat") { close(); store.openChat(chat.id) }
+    }
+}
+
+@Composable
+private fun ChatMenu(store: Store, c: ChatRow?, tag: (ChatRow) -> Unit, peek: (ChatRow) -> Unit, close: () -> Unit) {
     var last by remember { mutableStateOf(c) }
     if (c != null) last = c
     var asking by remember(c?.id) { mutableStateOf(false) }
@@ -213,6 +311,7 @@ private fun ChatMenu(store: Store, c: ChatRow?, tag: (ChatRow) -> Unit, close: (
         if (saving) { SaveForm(store, chat, close); return@Sheet }
         SheetTitle(chat.title)
         StrangerRows(store, chat, close) { saving = true }
+        SheetRow(R.drawable.ic_eye, "Peek without opening") { act { peek(chat) } }
         SheetRow(if (chat.pinned) R.drawable.ic_push_pin_slash else R.drawable.ic_push_pin, if (chat.pinned) "Unpin" else "Pin") { act { store.pinChat(chat) } }
         SheetRow(R.drawable.ic_tag, if (chat.tags.isEmpty()) "Add tags" else "Tags: ${chat.tags.joinToString { it.name }}") { act { tag(chat) } }
         SheetRow(if (chat.muted) R.drawable.ic_bell else R.drawable.ic_bell_slash, if (chat.muted) "Unmute" else "Mute") { act { store.mute(chat) } }
@@ -221,6 +320,8 @@ private fun ChatMenu(store: Store, c: ChatRow?, tag: (ChatRow) -> Unit, close: (
             SheetRow(R.drawable.ic_lightning, if (caught) "Leave out of the catch-up message" else "Include in the catch-up message") { act { store.setCatches(chat.id, !caught) } }
         }
         if (chat.unread == 0u) SheetRow(R.drawable.ic_envelope_simple_open, "Mark as unread") { act { store.markUnread(chat) } }
+        else SheetRow(R.drawable.ic_check_bold, "Mark as read") { act { store.markUnread(chat) } }
+        if (store.chats.count { it.unread > 0u } > 1) SheetRow(R.drawable.ic_checks_bold, "Mark all chats as read") { act { store.readAll() } }
         SheetRow(R.drawable.ic_archive, if (chat.archived) "Take out of the archive" else "Archive") { act { store.archive(chat) } }
         SheetRow(R.drawable.ic_trash, if (group) "Leave" else "Delete", true) { asking = true }
     }
@@ -230,22 +331,6 @@ private fun ChatMenu(store: Store, c: ChatRow?, tag: (ChatRow) -> Unit, close: (
 private fun Quiet(icon: Int, text: String) = Row(Modifier.padding(top = 4.dp), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
     Icon(icon, null, look.muted, 17.dp)
     Txt(text, size = 14, color = look.muted)
-}
-
-@Composable
-private fun Favourites(store: Store) {
-    val people = store.people.filter { !it.unsaved }.sortedByDescending { it.pinned }.take(8)
-    Row(Modifier.bleed(14.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp), Arrangement.spacedBy(14.dp)) {
-        people.forEach { p ->
-            Column(
-                Modifier.arrive(small = .6f).clip(RoundedCornerShape(18.dp)).clickable(role = Role.Button) { store.openChat(p.id) }.padding(4.dp),
-                Arrangement.spacedBy(5.dp), Alignment.CenterHorizontally,
-            ) {
-                Face(p.id, p.title, p.avatar, 60.dp, p.online)
-                Txt(p.title.substringBefore(' '), Modifier.widthIn(max = 66.dp), 13, FontWeight.Medium, lines = 1)
-            }
-        }
-    }
 }
 
 @Composable
@@ -264,26 +349,30 @@ private fun CatchUpCard(store: Store) {
         Box(
             Modifier.clip(CircleShape).background(look.onMine).clickable(role = Role.Button) { if (c.names.size > 1) store.show(Filter.CatchUp) else c.firstChat?.let(store::openChat) }
                 .padding(horizontal = 17.dp, vertical = 11.dp),
-        ) { Txt("Catch up", weight = FontWeight.SemiBold, color = LightLook.mine) }
+        ) { Txt("Catch up", weight = FontWeight.SemiBold, color = look.mine) }
     }
 }
 
 @Composable
-fun ChatLine(c: ChatRow, modifier: Modifier, menu: () -> Unit, open: () -> Unit) {
+fun ChatLine(c: ChatRow, modifier: Modifier, menu: () -> Unit, first: Boolean = true, end: Boolean = true, draft: String? = null, open: () -> Unit) {
+    val (top, bottom) = (if (first) 24.dp else 0.dp) to (if (end) 24.dp else 0.dp)
     Row(
-        modifier.fillMaxWidth().clip(Card).background(look.card).combinedClickable(onLongClickLabel = "Chat options", onLongClick = menu, onClick = open).padding(12.dp),
+        modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(look.card)
+            .combinedClickable(onLongClickLabel = "Chat options", onLongClick = menu, onClick = open).padding(horizontal = 14.dp, vertical = 9.dp),
         Arrangement.spacedBy(13.dp), Alignment.CenterVertically,
     ) {
-        Face(c.id, c.title, c.avatar, 52.dp, c.online)
+        Face(c.id, c.title, c.avatar, 54.dp, c.online)
         Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (c.spam) SpamMark()
                 if (c.secret != null) Icon(R.drawable.ic_lock_fill, "Secret chat", look.accent, 15.dp)
                 Txt(c.title, Modifier.weight(1f, false), 17, FontWeight.SemiBold, lines = 1)
                 TagMarks(c.tags)
+                if (c.muted) Icon(R.drawable.ic_bell_slash, "Muted", look.muted, 14.dp)
                 if (c.pinned) Icon(R.drawable.ic_push_pin, "Pinned", look.muted, 15.dp)
             }
             if (c.activity == "typing") Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) { Txt("typing", size = 15, color = look.accent, lines = 1); Dots(look.accent) }
+            else if (!draft.isNullOrBlank()) Txt("Draft: $draft", size = 15, color = look.accent, lines = 1)
             else Txt(c.activity ?: c.preview, size = 15, color = if (c.activity != null) look.accent else if (c.unread > 0u) look.text else look.muted, lines = 1)
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -353,7 +442,7 @@ private fun BigButton(icon: Int, text: String, main: Boolean, modifier: Modifier
 @Composable
 private fun CallLine(c: CallRow, again: () -> Unit) {
     Row(
-        Modifier.arrive().fillMaxWidth().clip(Card).background(look.card).padding(12.dp), Arrangement.spacedBy(13.dp), Alignment.CenterVertically,
+        Modifier.arrive().fillMaxWidth().resting().padding(12.dp), Arrangement.spacedBy(13.dp), Alignment.CenterVertically,
     ) {
         Face(c.chatId, c.name, c.avatar, 58.dp)
         Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
@@ -381,13 +470,13 @@ private fun PersonLine(p: ChatRow, call: (Talk) -> Unit, tap: () -> Unit) = Pers
 @Composable
 private fun PersonLine(id: Long, name: String, avatar: String?, online: Boolean, call: (Boolean) -> Unit, tap: () -> Unit) {
     Row(
-        Modifier.arrive().fillMaxWidth().clip(Card).background(look.card).clickable(onClick = tap).padding(12.dp),
+        Modifier.arrive().fillMaxWidth().resting().clickable(onClick = tap).padding(12.dp),
         Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
     ) {
         Face(id, name, avatar, 48.dp, online)
         Column(Modifier.weight(1f)) {
             Txt(name, size = 17, weight = FontWeight.SemiBold, lines = 1)
-            if (online) Txt("Online", size = 14, color = look.muted)
+            if (online) Txt("online", size = 14, color = look.accent)
         }
         Soft(R.drawable.ic_phone_fill, "Voice call $name") { call(false) }
         Soft(R.drawable.ic_video_camera_fill, "Video call $name") { call(true) }
@@ -399,9 +488,9 @@ fun PeopleScreen(store: Store, call: (Talk) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var making by remember { mutableStateOf<String?>(null) }
     val found = store.contacts.filter { it.name.contains(query.trim(), true) }
-    Page("People", head = { Field(query, "Search people", Modifier.fillMaxWidth().clip(CircleShape).background(look.card), R.drawable.ic_magnifying_glass) { query = it } }) {
+    Page("People", head = { Field(query, "Search people", Modifier.fillMaxWidth().resting(CircleShape), R.drawable.ic_magnifying_glass) { query = it } }) {
         if (query.isBlank()) item {
-            Column(Modifier.fillMaxWidth().clip(Card).background(look.card).padding(vertical = 4.dp)) {
+            Column(Modifier.fillMaxWidth().resting().padding(vertical = 4.dp)) {
                 SheetRow(R.drawable.ic_user, "New contact") { making = "contact" }
                 SheetRow(R.drawable.ic_lock, "New secret chat") { making = "secret" }
                 SheetRow(R.drawable.ic_users_three, "New group") { making = "group" }
