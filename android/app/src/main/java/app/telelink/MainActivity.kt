@@ -73,6 +73,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -98,7 +99,11 @@ class MainActivity : ComponentActivity() {
         setContent(clock) {
             LaunchedEffect(store.pref("motion")) { Pace.want(store.pref("motion") != "0") }
             // Secret and disappearing things must not end up in screenshots or the list of recent apps.
-            val hidden = !store.demo && (store.open?.let { it.secret != null || it.protected } == true || store.viewing?.once == true)
+            // With the app lock on, the list of recent apps shows no chats either. Older phones can only do both at once.
+            val lock = store.hasLock
+            val newer = android.os.Build.VERSION.SDK_INT >= 33
+            if (newer) LaunchedEffect(lock) { setRecentsScreenshotEnabled(!lock) }
+            val hidden = (lock && !newer) || !store.demo && (store.open?.let { it.secret != null || it.protected } == true || store.viewing?.once == true)
             LaunchedEffect(hidden) { if (hidden) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
             LaunchedEffect(store.live != null) { overLock() }
             val dark = when (store.pref("mode")) {
@@ -197,7 +202,10 @@ fun TeleLink(store: Store, answer: Boolean, answered: () -> Unit) {
         else if (it.group || it.user == 0L) store.problem = "Group calls are not in this version yet."
         else wanted = it
     }
+    val covered = store.locked && store.welcomed && store.login == Login.Ready
     Box(Modifier.fillMaxSize().background(look.base)) {
+        // Screen readers must not read out what the lock covers.
+        Box(if (covered) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
         if (!store.welcomed) Onboarding(store)
         else if (!store.started || store.login != Login.Ready) LoginScreen(store)
         else {
@@ -210,6 +218,8 @@ fun TeleLink(store: Store, answer: Boolean, answered: () -> Unit) {
             if (!store.prepared && !store.demo) Prepare(store)
             Leaving(store)
         }
+        }
+        if (covered) LockScreen(store)
         AnimatedVisibility(talk != null, enter = fadeIn() + slideInVertically { it / 6 }, exit = fadeOut() + slideOutVertically { it / 6 }) {
             var last by remember { mutableStateOf(talk) }
             if (talk != null) last = talk

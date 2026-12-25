@@ -447,7 +447,8 @@ private fun Composer(modifier: Modifier, store: Store, chat: Long, reply: Messag
         } }
     }
     BackHandler(stickers) { stickers = false }
-    if (attach || timing) androidx.compose.ui.window.Dialog(
+    // This one has a window of its own, which would lie over the app lock.
+    if ((attach || timing) && !store.locked) androidx.compose.ui.window.Dialog(
         { attach = false; timing = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         Sheet(true, { attach = false; timing = false }) {

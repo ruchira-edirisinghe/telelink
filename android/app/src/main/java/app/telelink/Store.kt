@@ -8,6 +8,7 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -95,6 +96,15 @@ class Store(private val app: Application) {
     /** The photo or video on the whole screen. */
     var viewing by mutableStateOf<MessageRow?>(null)
     var profile by mutableStateOf(false)
+    /** The app lock covers everything but calls. */
+    var locked by mutableStateOf(false); private set
+    private var left = 0L
+    private val lockAfter get() = engine?.pref("lock")?.toLongOrNull()?.times(1000)
+    val hasLock: Boolean get() { revision; return lockAfter != null }
+    /** Locked, or put away long enough that it will be. */
+    val shut: Boolean get() = lockAfter?.let { locked || (!front && SystemClock.elapsedRealtime() - left >= it) } == true
+    fun unlocked() { locked = false; read() }
+
     /** Where a bot's button wants to lead. */
     var leaving by mutableStateOf<String?>(null)
     /** The web article being read. */
@@ -289,7 +299,7 @@ class Store(private val app: Application) {
         messages = engine?.messages(chat.id).orEmpty()
         ad = engine?.ad(chat.id)
         apart = engine?.isApart(chat.id) == true
-        if (front && !apart) messages.lastOrNull { !it.outgoing }?.let { engine?.markRead(chat.id, listOf(it.id)) }
+        if (front && !apart && !locked) messages.lastOrNull { !it.outgoing }?.let { engine?.markRead(chat.id, listOf(it.id)) }
     }
 
     fun show(filter: Filter) {
@@ -389,7 +399,12 @@ class Store(private val app: Application) {
     fun page(id: String): SettingsPage? { revision; return engine?.settingsPage(id) }
     fun openPage(id: String) { pages += id; engine?.openSettings(id) }
     fun closePage() { pages.removeLastOrNull() }
-    fun set(page: String, row: String, values: List<String>) = engine?.setSetting(page, row, values)
+    fun set(page: String, row: String, values: List<String>) {
+        // Without a screen lock on the phone there would be nothing to ask for.
+        if (row == "pref/lock" && values.firstOrNull() != "off" && !app.getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure) {
+            problem = "Set a PIN, pattern or password on this phone first."
+        } else engine?.setSetting(page, row, values)
+    }
 
     fun welcomed() { welcomed = true; prefs.edit { putBoolean("welcomed", true) } }
     fun prepared() { prepared = true; prefs.edit { putBoolean("prepared", true) } }
@@ -439,6 +454,7 @@ class Store(private val app: Application) {
     fun reconnects() = engine?.reconnects().orEmpty()
 
     fun foreground(on: Boolean) {
+        if (on) { if (shut) locked = true } else left = SystemClock.elapsedRealtime()
         front = on
         engine?.setForeground(on)
         if (on) read()
@@ -464,6 +480,8 @@ class Store(private val app: Application) {
             },
         )
         if (demo || hasKeys) start(demo)
+        // A start is like coming back after a long time.
+        locked = lockAfter != null
         kotlin.concurrent.thread { sweepOutbox(app) }
     }
 }

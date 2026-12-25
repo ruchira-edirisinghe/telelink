@@ -72,6 +72,16 @@ class Alerts(private val app: Context) {
     /** `account` is given when there are several, so it is clear who was written to. */
     fun message(slot: Int, n: Change.Notify, showOnLock: Boolean, account: String? = null) {
         val key = key(slot, n.chatId)
+        // Behind the app lock not even the name is shown, and nobody can answer from here.
+        if ((app as TeleLinkApp).store.shut) {
+            threads.remove(key)
+            return post(
+                key.hashCode(),
+                NotificationCompat.Builder(app, if (n.silent) "quiet" else "messages").setSmallIcon(R.drawable.ic_paper_plane_tilt_fill)
+                    .setContentTitle("TeleLink").setContentText("New message").setContentIntent(tap(slot, n.chatId)).setAutoCancel(true)
+                    .setCategory(NotificationCompat.CATEGORY_MESSAGE).build(),
+            )
+        }
         val style = threads.getOrPut(key) { NotificationCompat.MessagingStyle(me) }
         if (n.sender.isNotEmpty()) style.setConversationTitle(n.title).setGroupConversation(true)
         val from = Person.Builder().setName(n.sender.ifEmpty { n.title }.ifEmpty { "Someone" }).setKey("${n.chatId}${n.sender}").build()
