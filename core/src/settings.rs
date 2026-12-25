@@ -515,6 +515,8 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
                 section("", "", vec![form("folder/new", "New folder", "", "plus", "Create", &[("Name", "", false)])]),
             ])
         }
+        // The engine knows the number and fills it in.
+        "api" => return api_page(0),
         "help" => ("Help", vec![
             section("TeleLink", "TeleLink is a free, open source and independent app that uses the Telegram API. It is not made by Telegram.", vec![
                 link(&format!("open:{REPO}"), "Source code", "Free for everyone under the GPL", "globe"),
@@ -565,12 +567,26 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
                 link("power", "Power saving", "", "lightning"),
             ]),
             section("", "", vec![
+                link("api", "Your Telegram API", "The details TeleLink logs in with", "key"),
                 link("help", "Help", "", "question"),
                 action("log-out", "Log out", "", "sign-out", "Log out of this device? Your chats stay in Telegram's cloud. Secret chats are lost.", true),
             ]),
         ]),
     };
     Page { id: id.into(), title: title.into(), loading, sections }
+}
+
+/// The hash is never shown again: whoever sees the screen could use it.
+pub fn api_page(id: i32) -> Page {
+    let shown = if id > 0 { id.to_string() } else { "Not added yet. The login screen asks for it.".into() };
+    let sections = vec![
+        section("", "TeleLink logs in with an app of your own, made at my.telegram.org. The details are kept encrypted on this device and go to Telegram only.", vec![
+            row("api-id", "Your API ID", shown, "key", RowKind::Info),
+            link("open:https://my.telegram.org/apps", "Open my.telegram.org", "See your app and its details", "globe"),
+        ]),
+        section("", "To use other details, log out first. You can change them before you log in again.", vec![]),
+    ];
+    Page { id: "api".into(), title: "Your Telegram API".into(), loading: false, sections }
 }
 
 const REPO: &str = env!("CARGO_PKG_REPOSITORY");

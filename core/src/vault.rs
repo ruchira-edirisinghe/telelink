@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 /// Says what the file is and which version, and is checked together with the content.
 const HEAD: &[u8] = b"TeleLink prefs 1";
 const NONCE: usize = 24;
+const PREFS: &str = "prefs.bin";
 
 fn cipher(key: &str) -> Option<XChaCha20Poly1305> {
     let raw = BASE64_STANDARD.decode(key).ok().filter(|k| k.len() >= 32)?;
@@ -32,7 +33,11 @@ fn unlock(key: &str, all: &[u8]) -> Option<Vec<u8>> {
 }
 
 pub(crate) fn file(folder: &str) -> PathBuf {
-    Path::new(folder).join("prefs.bin")
+    path(folder, PREFS)
+}
+
+pub(crate) fn path(folder: &str, name: &str) -> PathBuf {
+    Path::new(folder).join(name)
 }
 
 /// The first versions kept the settings as readable text.
@@ -42,12 +47,21 @@ fn old_file(folder: &str) -> PathBuf {
 
 pub(crate) fn save(folder: &str, key: &str, prefs: &Prefs) -> Result<(), String> {
     let plain = serde_json::to_vec(prefs).map_err(|e| e.to_string())?;
-    let body = lock(key, &plain).ok_or("the key is missing")?;
+    write(folder, PREFS, key, &plain)
+}
+
+/// Locks anything small into a file of its own.
+pub(crate) fn write(folder: &str, name: &str, key: &str, plain: &[u8]) -> Result<(), String> {
+    let body = lock(key, plain).ok_or("the key is missing")?;
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-    let to = file(folder);
+    let to = path(folder, name);
     // Written next to it first, so a crash never leaves half a file.
     let part = to.with_extension("part");
     std::fs::write(&part, body).and_then(|_| std::fs::rename(&part, &to)).map_err(|e| e.to_string())
+}
+
+pub(crate) fn read(folder: &str, name: &str, key: &str) -> Option<Vec<u8>> {
+    unlock(key, &std::fs::read(path(folder, name)).ok()?)
 }
 
 pub(crate) fn load(folder: &str, key: &str) -> Prefs {
