@@ -1,7 +1,7 @@
 //! Every settings page, as rows both apps can draw. Server settings are read from and written to the account,
 //! so they are the same in all of its Telegram apps; appearance and downloads stay on this device.
 
-use crate::model::{CatchRules, State};
+use crate::model::{CatchRules, ChatKind, State};
 use crate::outgoing::formatted;
 use crate::parse::{int, kind, text};
 use serde_json::{Value, json};
@@ -41,13 +41,36 @@ pub struct Row {
     pub detail: String,
     /// A Phosphor icon name, or empty.
     pub icon: String,
+    /// 1 to 8 draws the icon white on a coloured tile; 0 leaves it plain.
+    pub tint: u8,
     pub kind: RowKind,
+}
+
+/// One part of a ring that shows what takes how much.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Slice {
+    pub label: String,
+    pub value: i64,
+    pub shown: String,
+}
+
+/// A setting the search found.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct SettingHit {
+    pub page: String,
+    pub row: String,
+    pub title: String,
+    /// The way to it, such as "Appearance, Text and bubbles".
+    pub path: String,
+    pub icon: String,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct Section {
     pub title: String,
     pub note: String,
+    /// Drawn as a ring above the rows.
+    pub chart: Vec<Slice>,
     pub rows: Vec<Row>,
 }
 
@@ -57,6 +80,9 @@ pub struct Page {
     pub title: String,
     /// Still waiting for the account's values.
     pub loading: bool,
+    /// One sentence and a picture (an art name) that say what the page is for.
+    pub intro: String,
+    pub picture: String,
     pub sections: Vec<Section>,
 }
 
@@ -163,20 +189,17 @@ pub fn needs(page: &str) -> Vec<(String, Value)> {
     let one = |name: &str, request: Value| (name.to_owned(), request);
     match page {
         "profile" => vec![one("me", ask("getMe")), one("full", json!({"@type": "getUserFullInfo", "user_id": 0}))],
-        "privacy" => {
-            let mut all: Vec<_> = PRIVACY
-                .iter()
-                .map(|(id, _, setting, _)| {
-                    one(&format!("privacy/{id}"), json!({"@type": "getUserPrivacySettingRules", "setting": ask(setting)}))
-                })
-                .collect();
-            all.push(one("password", ask("getPasswordState")));
-            all.push(one("read-date", ask("getReadDatePrivacySettings")));
-            all.push(one("ttl", ask("getAccountTtl")));
-            all.push(one("auto-delete", ask("getDefaultMessageAutoDeleteTime")));
-            all.push(one("archive", ask("getArchiveChatListSettings")));
-            all
-        }
+        "visible" => PRIVACY
+            .iter()
+            .map(|(id, _, setting, _)| one(&format!("privacy/{id}"), json!({"@type": "getUserPrivacySettingRules", "setting": ask(setting)})))
+            .chain([one("read-date", ask("getReadDatePrivacySettings"))])
+            .collect(),
+        "privacy" => vec![one("password", ask("getPasswordState"))],
+        "privacy-more" => vec![
+            one("ttl", ask("getAccountTtl")),
+            one("auto-delete", ask("getDefaultMessageAutoDeleteTime")),
+            one("archive", ask("getArchiveChatListSettings")),
+        ],
         "password" => vec![one("password", ask("getPasswordState"))],
         "blocked" => vec![one(
             "blocked",
@@ -184,13 +207,14 @@ pub fn needs(page: &str) -> Vec<(String, Value)> {
         )],
         "devices" => vec![one("sessions", ask("getActiveSessions"))],
         "websites" => vec![one("websites", ask("getConnectedWebsites"))],
-        "notifications" => SCOPES
+        "notifications" | "notifications-more" => SCOPES
             .iter()
             .map(|(id, _, scope)| {
                 one(&format!("scope/{id}"), json!({"@type": "getScopeNotificationSettings", "scope": ask(scope)}))
             })
             .collect(),
-        "data" => vec![one("storage", ask("getStorageStatisticsFast")), one("network", json!({"@type": "getNetworkStatistics", "only_current": false}))],
+        "data" => vec![one("storage", ask("getStorageStatisticsFast")), one(SLOW, json!({"@type": "getStorageStatistics", "chat_limit": 0}))],
+        "network" => vec![one("network", json!({"@type": "getNetworkStatistics", "only_current": false}))],
         "proxy" => vec![one("proxies", ask("getProxies"))],
         "stickers" => vec![one("sets", json!({"@type": "getInstalledStickerSets", "sticker_type": ask("stickerTypeRegular")}))],
         p => match p.strip_prefix("folder/") {
@@ -200,8 +224,15 @@ pub fn needs(page: &str) -> Vec<(String, Value)> {
     }
 }
 
+/// Counting every file can take a while, so the page does not wait for it.
+const SLOW: &str = "storage-kinds";
+
+fn tinted(tint: u8, r: Row) -> Row {
+    Row { tint, ..r }
+}
+
 fn row(id: &str, title: &str, detail: impl Into<String>, icon: &str, kind: RowKind) -> Row {
-    Row { id: id.into(), title: title.into(), detail: detail.into(), icon: icon.into(), kind }
+    Row { id: id.into(), title: title.into(), detail: detail.into(), icon: icon.into(), tint: 0, kind }
 }
 
 fn link(page: &str, title: &str, detail: impl Into<String>, icon: &str) -> Row {
@@ -228,7 +259,7 @@ fn action(id: &str, title: &str, detail: impl Into<String>, icon: &str, confirm:
 }
 
 fn section(title: &str, note: &str, rows: Vec<Row>) -> Section {
-    Section { title: title.into(), note: note.into(), rows }
+    Section { title: title.into(), note: note.into(), chart: vec![], rows }
 }
 
 pub fn bytes(n: i64) -> String {
@@ -292,7 +323,7 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
     let get = |name: &str| cache.get(name).unwrap_or(&none);
     let p = |name: &str| pref(prefs, name);
     let on = |name: &str| pref(prefs, name) == "1";
-    let loading = needs(id).iter().any(|(name, _)| !cache.contains_key(name));
+    let loading = needs(id).iter().any(|(name, _)| name != SLOW && !cache.contains_key(name));
     let (title, sections) = match id {
         "profile" => {
             let (me, full) = (get("me"), get("full"));
@@ -330,9 +361,27 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
         "look-more" => ("More looks", vec![
             section("", "", vec![
                 choice("pref/corners", "Bubble corners", "chat-circle", &[("6", "Sharp"), ("14", "Soft"), ("20", "Round")], p("corners")),
-                toggle("pref/enter", "Enter sends the message", "On a keyboard", on("enter")),
+                choice("pref/icon", "App icon", "squares-four", &[("neon", "Neon"), ("light", "Daylight"), ("sunset", "Sunset"), ("mono", "Mono")], p("icon")),
+            ]),
+            section("", "Turning these off helps on older devices and saves battery.", vec![
+                toggle("pref/motion", "Animations", "", on("motion")),
+                toggle("pref/glass", "Glass bars", "Bars let the chat shine through", on("glass")),
+                toggle("pref/autoplay", "Play GIFs and stickers by themselves", "", on("autoplay")),
+            ]),
+        ]),
+        "chats" => ("Chats", vec![
+            section("Sort your chats", "", vec![
+                link("folders", "Folders", "Tabs above your chats, on every device", "folder"),
+                link("tags", "Tags", "Your own words, such as Work or Family", "tag"),
+                link("catch-up", "Catch-up card", "What is new, in one place", "envelope-simple-open"),
+            ]),
+            section("Writing", "", vec![
+                toggle("pref/enter", "Enter sends the message", "", on("enter")),
                 toggle("pref/markdown", "Style as I type", "**bold**, __italic__ and `code`", on("markdown")),
-                toggle("pref/stickers", "Suggest stickers", "When I type an emoji", on("stickers")),
+                toggle("pref/stickers", "Suggest stickers for emoji", "", on("stickers")),
+            ]),
+            section("", "", vec![
+                link("stickers", "Stickers and reactions", "", "sticker"),
                 choice("pref/translate", "Translate messages to", "translate", &[("en", "English"), ("si", "Sinhala"), ("ta", "Tamil"), ("hi", "Hindi"), ("es", "Spanish"), ("fr", "French"), ("de", "German"), ("ar", "Arabic"), ("ja", "Japanese")], p("translate")),
             ]),
         ]),
@@ -366,10 +415,6 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
         "wallpaper" => ("Chat wallpaper", vec![]),
         "wallpaper/home" => ("Home screen wallpaper", vec![]),
         w if w.starts_with("wallpaper/") => ("Wallpaper for this chat", vec![]),
-        "power" => ("Power saving", vec![section("", "Turning these off helps on older phones.", vec![
-            toggle("pref/motion", "Animations", "Moving backgrounds and transitions", on("motion")),
-            toggle("pref/autoplay", "Play GIFs and stickers by themselves", "", on("autoplay")),
-        ])]),
         "privacy" => {
             let password = get("password")["has_password"] == true;
             let mut mine = vec![toggle("app-lock", "App lock", "Ask for this device's fingerprint, face or PIN", on("app-lock"))];
@@ -390,13 +435,11 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
         "visible" => {
             let who = PRIVACY.iter().map(|(id, title, _, icon)| {
                 let rules = get(&format!("privacy/{id}"));
-                let all = [("all", "Everybody"), ("contacts", "My contacts"), ("none", "Nobody")];
+                let all = [("all", "Everybody"), ("contacts", "Contacts"), ("none", "Nobody")];
                 // Telegram has no "nobody" for finding someone by number.
                 let mut r = choice(&format!("privacy/{id}"), title, icon, if *id == "find" { &all[..2] } else { &all }, audience(rules).into());
                 let n = exceptions(rules);
-                if n > 0 {
-                    r.detail = format!("{}, {n} exceptions", r.detail);
-                }
+                r.detail = if n > 0 { format!("{n} exceptions") } else { String::new() };
                 r
             });
             ("Who can see me", vec![
@@ -404,17 +447,23 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
                 section("", "When this is off, you can't see other people's read times either.", vec![
                     toggle("read-date", "Show when I read messages", "", get("read-date")["show_read_date"] == true),
                 ]),
-                section("New chats from strangers", "The SPAM tag is a guess made on this device. It goes away when you save the person, and you can take it off or put it on by holding the chat.", vec![
-                    toggle("pref/spam-tags", "Mark likely spam", "", on("spam-tags")),
-                    toggle("archive", "Archive and mute them", "", archive["archive_and_mute_new_chats_from_unknown_users"] == true),
-                ]),
-                section("Account", "", vec![
-                    choice("ttl", "Delete my account if I'm away for", "hourglass", &[("30", "1 month"), ("90", "3 months"), ("180", "6 months"), ("365", "1 year"), ("548", "18 months"), ("730", "2 years")], int(&get("ttl")["days"]).to_string()),
-                    action("clear-contacts", "Delete synced contacts", "", "address-book", "Delete the contacts this account has uploaded to Telegram?", true),
-                    action("clear-drafts", "Delete all drafts", "", "note-pencil", "Delete every unsent draft?", true),
-                ]),
             ])
         }
+        "privacy-more" => ("More privacy", vec![
+            section("Messages", "", vec![
+                choice("auto-delete", "Delete messages in new chats", "timer", &[("0", "Never"), ("86400", "After 1 day"), ("604800", "After 1 week"), ("2678400", "After 1 month")], int(&get("auto-delete")["time"]).to_string()),
+            ]),
+            section("Strangers", "The SPAM tag is a guess made on this device. It goes away when you save the person, and you can take it off by holding the chat.", vec![
+                toggle("pref/spam-tags", "Mark likely spam", "", on("spam-tags")),
+                toggle("archive", "Archive and mute new chats from strangers", "", get("archive")["archive_and_mute_new_chats_from_unknown_users"] == true),
+            ]),
+            section("Account", "", vec![
+                link("websites", "Logged-in websites", "", "globe"),
+                choice("ttl", "Delete my account if I'm away for", "hourglass", &[("30", "1 month"), ("90", "3 months"), ("180", "6 months"), ("365", "1 year"), ("548", "18 months"), ("730", "2 years")], int(&get("ttl")["days"]).to_string()),
+                action("clear-contacts", "Delete synced contacts", "", "address-book", "Delete the contacts this account has uploaded to Telegram?", true),
+                action("clear-drafts", "Delete all drafts", "", "note-pencil", "Delete every unsent draft?", true),
+            ]),
+        ]),
         "password" => {
             let v = get("password");
             let has = v["has_password"] == true;
@@ -426,7 +475,7 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
             } else {
                 vec![form("password/on", "Set a password", "", "key", "Turn on", &[("Password", "", true), ("Hint", "", false), ("Recovery email", "", false)])]
             };
-            ("Two-step verification", vec![section("", "You are asked for this password when you log in on a new device, after the code.", rows)])
+            ("Two-step password", vec![section("", "This is a Telegram password, not the one of this device. You are asked for it when you log in on a new device, after the code.", rows)])
         }
         "blocked" => {
             let rows: Vec<_> = array(&get("blocked")["senders"]).iter().map(|v| {
@@ -464,23 +513,31 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
             ("Logged-in websites", vec![section("", if rows.is_empty() { "You haven't logged in to any website with Telegram." } else { "" }, rows)])
         }
         "notifications" => {
+            let scopes = SCOPES.iter().map(|(id, title, _)| toggle(&format!("scope/{id}/on"), title, "", int(&get(&format!("scope/{id}"))["mute_for"]) == 0)).collect();
+            ("Notifications", vec![
+                section("Tell me about new messages in", "To quiet one chat, hold it and choose Mute.", scopes),
+                section("This device", "Stay connected keeps messages and calls coming in without Google services.", vec![
+                    toggle("pref/background", "Stay connected in the background", "", on("background")),
+                    toggle("pref/previews", "Show the text of messages", "Off shows only that there is one", on("previews")),
+                ]),
+                section("", "", vec![
+                    link("notifications-more", "More", "Sounds, mentions, pinned messages", "sliders-horizontal"),
+                    action("try-call", "Try an incoming call", "Rings in 5 seconds", "phone", "Ring this device in 5 seconds? Nobody else is called.", false),
+                ]),
+            ])
+        }
+        "notifications-more" => {
             let mut out: Vec<_> = SCOPES.iter().map(|(id, title, _)| {
                 let v = get(&format!("scope/{id}"));
                 section(title, "", vec![
-                    toggle(&format!("scope/{id}/on"), "Notifications", "", int(&v["mute_for"]) == 0),
-                    toggle(&format!("scope/{id}/show_preview"), "Show the message text", "", v["show_preview"] == true),
                     toggle(&format!("scope/{id}/sound"), "Sound", "", text(&v["sound_id"]) != "0"),
-                    toggle(&format!("scope/{id}/pins"), "Pinned messages", "", v["disable_pinned_message_notifications"] != true),
+                    toggle(&format!("scope/{id}/show_preview"), "Show the message text", "", v["show_preview"] == true),
                     toggle(&format!("scope/{id}/mentions"), "Mentions", "Even when the chat is muted", v["disable_mention_notifications"] != true),
+                    toggle(&format!("scope/{id}/pins"), "Pinned messages", "", v["disable_pinned_message_notifications"] != true),
                 ])
             }).collect();
-            out.push(section("This device", "Stay connected keeps messages and calls coming in without Google services.", vec![
-                toggle("pref/background", "Stay connected in the background", "", on("background")),
-                toggle("pref/previews", "Show the text on the lock screen", "", on("previews")),
-                action("try-call", "Try an incoming call", "Rings in 5 seconds, so you can lock the screen first", "phone", "Ring this device in 5 seconds? Nobody else is called.", false),
-            ]));
             out.push(section("", "", vec![action("reset-notifications", "Reset all notifications", "", "arrow-counter-clockwise", "Undo every custom notification setting?", true)]));
-            ("Notifications and sounds", out)
+            ("More notifications", out)
         }
         "data" => {
             let v = get("storage");
@@ -532,25 +589,9 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
                 down += int(&e["received_bytes"]);
                 up += int(&e["sent_bytes"]);
             }
-            let when = [("always", "Wi-Fi and mobile data"), ("wifi", "Only on Wi-Fi"), ("never", "Never")];
-            ("Data and storage", vec![
-                section("Storage", "Cleared files stay in Telegram's cloud and can be downloaded again.", vec![
-                    row("", "Photos, videos and files", bytes(int(&v["files_size"])), "hard-drives", RowKind::Info),
-                    row("", "Messages", bytes(int(&v["database_size"])), "chat-circle", RowKind::Info),
-                    action("clear-cache", "Clear downloaded files", "", "trash", "Delete the downloaded files from this device?", true),
-                ]),
-                section("Data used", "", vec![
-                    row("", "Received", bytes(down), "arrow-down-left", RowKind::Info),
-                    row("", "Sent", bytes(up), "arrow-up-right", RowKind::Info),
-                    action("reset-network", "Reset", "", "arrow-counter-clockwise", "Start counting from zero?", false),
-                ]),
-                section("Download by itself", "", vec![
-                    choice("pref/photos", "Photos", "image", &when, p("photos")),
-                    choice("pref/videos", "Videos", "video-camera", &when, p("videos")),
-                    choice("pref/files", "Files and music", "file", &when, p("files")),
-                ]),
-                section("Connection", "", vec![link("proxy", "Proxy", "", "shield-check")]),
-            ])
+            let mut used = section("Data used", "", vec![action("reset-network", "Start counting again", "", "arrow-counter-clockwise", "Start counting from zero?", false)]);
+            used.chart = [("Received", down), ("Sent", up)].into_iter().filter(|k| k.1 > 0).map(|(label, value)| Slice { label: label.into(), value, shown: bytes(value) }).collect();
+            ("Network", vec![used, section("", "", vec![link("proxy", "Proxy", "For networks that block Telegram", "shield-check")])])
         }
         "proxy" => {
             let all = array(&get("proxies")["proxies"]);
@@ -606,14 +647,16 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
                 link(&format!("open:{REPO}/blob/main/THIRD-PARTY-NOTICES.txt"), "Open source licences", "The work TeleLink is built on", "article"),
             ]),
         ]),
-        "help" => ("Help", vec![
-            section("TeleLink", "To report a message, hold it and choose Report. To report a person, group or channel, open its profile.", vec![
+        "help" => ("Help and about", vec![
+            section("", "To report a message, hold it and choose Report. To report a person, group or channel, open its profile.", vec![
+                link("open:https://telegram.org/faq", "Questions about Telegram", "", "question"),
                 link(&format!("open:{REPO}/issues"), "Tell us about a problem", "", "chat-circle"),
-                link(&format!("open:{REPO}/blob/main/SECURITY.md"), "Report a security problem", "In private", "lock"),
+                link(&format!("open:{REPO}/blob/main/SECURITY.md"), "Report a security problem", "In private", "shield-check"),
             ]),
-            section("Telegram", "", vec![
-                link("open:https://telegram.org/faq", "Questions and answers", "", "question"),
-                link("open:https://telegram.org/privacy", "Telegram's privacy policy", "", "shield-check"),
+            section("", "", vec![
+                link("about", "About TeleLink", "Version, privacy policy, terms of use", "info"),
+                link("api", "Your Telegram API", "The details TeleLink logs in with", "key"),
+                link("open:https://telegram.org/privacy", "Telegram's privacy policy", "", "file"),
                 link("open:https://telegram.org/tos", "Telegram's terms of service", "", "file"),
             ]),
         ]),
@@ -749,7 +792,7 @@ pub fn api_page(id: i32) -> Page {
         ]),
         section("", "To use other details, log out first. You can change them before you log in again.", vec![]),
     ];
-    Page { id: "api".into(), title: "Your Telegram API".into(), loading: false, sections }
+    Page { id: "api".into(), title: "Your Telegram API".into(), loading: false, intro: String::new(), picture: String::new(), sections }
 }
 
 const REPO: &str = env!("CARGO_PKG_REPOSITORY");

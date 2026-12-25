@@ -1232,7 +1232,7 @@ impl Inner {
             (wallpaper::picked(&prefs, &self.place(place)), settings::pref(&prefs, "wallpaper"))
         };
         let from_chat = || lock(&self.state).chat_walls.get(&place.parse().ok()?).cloned();
-        let mut w = match own {
+        let w = match own {
             Some(id) => self.known_wallpaper(id),
             None if place == "home" => return Wallpaper::default(),
             None => from_chat().unwrap_or_else(|| self.known_wallpaper(all)),
@@ -1356,6 +1356,8 @@ impl Inner {
     fn complete(&self, chat_id: i64) {
         let (mut files, mut quotes) = (Vec::new(), Vec::new());
         {
+            let prefs = lock(&self.prefs).clone();
+            let mobile = *lock(&self.network) == Network::Mobile;
             let s = lock(&self.state);
             if s.open != Some(chat_id) {
                 return;
@@ -1372,11 +1374,12 @@ impl Inner {
                     if missing(media.thumb_file) {
                         files.push(media.thumb_file);
                     }
+                    let size = s.files.get(&media.file).map_or(media.size, |f| f.size);
                     let wanted = match m.body {
-                        Body::Photo | Body::Gif => photos,
+                        Body::Photo => may("photos", 0),
                         Body::Voice | Body::Sticker => true,
-                        Body::Video | Body::VideoNote => videos,
-                        _ => others,
+                        Body::Video | Body::VideoNote | Body::Gif => may("videos", size),
+                        _ => may("files", size),
                     };
                     if wanted && missing(media.file) {
                         files.push(media.file);
@@ -1535,6 +1538,8 @@ impl Inner {
     }
 
     fn run(&self) {
+        let _ = self.thread.set(std::thread::current().id());
+        let mut since = None;
         while !self.stop.load(Ordering::Relaxed) {
             let wait = if since.is_some() { 0.015 } else { 0.25 };
             let update = self.transport.as_ref().and_then(|t| t.receive(wait));
@@ -1879,15 +1884,11 @@ impl Inner {
     fn take_history(&self, v: &Value, chat_id: i64) {
         self.absorb(v, chat_id);
         self.learn(v);
-        {
-            let mut s = lock(&self.state);
-            for m in v["messages"].as_array()? {
-                let row = message(&s, m);
-                s.messages.entry(chat_id).or_default().insert(row.id, row);
-            }
+        let mut s = lock(&self.state);
+        for m in v["messages"].as_array().into_iter().flatten() {
+            let row = message(&s, m);
+            s.messages.entry(chat_id).or_default().insert(row.id, row);
         }
-        self.complete(chat_id);
-        Some(Change::Messages { chat_id })
     }
 
     fn on_calls(&self, v: &Value) -> Option<Change> {
