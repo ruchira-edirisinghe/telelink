@@ -1,6 +1,6 @@
 # TeleLink terms of use
 
-**Effective 25 December 2026**
+**Effective 26 December 2026**
 
 TeleLink is a free, open source app made by **Ruchira Edirisinghe**. By using it you agree to these terms. If you do not agree, please do not use the app.
 
@@ -30,7 +30,7 @@ There is no tolerance for abusive content or abusive people. You can **report** 
 
 ## AI assistants
 
-If you let an AI assistant use your account in TeleLink for Windows, you are responsible for what it reads and sends, as if you did it yourself. Telegram's API terms forbid using data from Telegram to train AI, so only connect an assistant that does not do that. Do not use one to send unwanted messages.
+If you let an AI assistant use your account in TeleLink on a computer, you are responsible for what it reads and sends, as if you did it yourself. Telegram's API terms forbid using data from Telegram to train AI, so only connect an assistant that does not do that. Do not use one to send unwanted messages.
 
 ## Calls
 
