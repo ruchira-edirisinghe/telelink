@@ -45,7 +45,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import uniffi.telelink_core.Outgoing
 
-private val pictures = object : LruCache<String, ImageBitmap>((Runtime.getRuntime().maxMemory() / 6).toInt()) {
+internal val pictures = object : LruCache<String, ImageBitmap>((Runtime.getRuntime().maxMemory() / 6).toInt()) {
     override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
 }
 
@@ -178,6 +178,7 @@ object Player {
 
     fun seek(to: Float) { player?.let { it.seekTo((it.duration * to).toInt()); place = to } }
 
+    fun pace(to: Float) { speed = to.coerceIn(1f, 2f) }
     fun faster() {
         speed = when (speed) { 1f -> 1.5f; 1.5f -> 2f; else -> 1f }
         if (playing) player?.let { it.playbackParams = it.playbackParams.setSpeed(speed) }

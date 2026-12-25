@@ -1,5 +1,7 @@
 package app.telelink
 
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeIn
@@ -23,6 +25,7 @@ import android.net.Uri
 import android.provider.ContactsContract
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.focus.focusRequester
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -163,7 +166,7 @@ fun ChatScreen(store: Store, call: (Talk) -> Unit) {
     val commands = remember(chat.id, store.commands) { store.commands }
 
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().layerBackdrop(behind)) {
+        Box(Modifier.fillMaxSize().seen(behind)) {
             Behind(store, chat.id.toString())
             LazyColumn(
                 Modifier.fillMaxSize().fadeStart(top + 84.dp), scroll, reverseLayout = true,
@@ -173,7 +176,7 @@ fun ChatScreen(store: Store, call: (Talk) -> Unit) {
                 store.ad?.let { ad ->
                     item("ad") {
                         val context = LocalContext.current
-                        Column(Modifier.padding(top = 12.dp).fillMaxWidth().clip(Card).background(look.card).padding(16.dp), Arrangement.spacedBy(4.dp)) {
+                        Column(Modifier.padding(top = 12.dp).fillMaxWidth().resting().padding(16.dp), Arrangement.spacedBy(4.dp)) {
                             Txt("Sponsored", size = 13, color = look.muted)
                             Txt(ad.title, size = 16, weight = FontWeight.SemiBold)
                             Txt(ad.text)
@@ -181,16 +184,18 @@ fun ChatScreen(store: Store, call: (Talk) -> Unit) {
                         }
                     }
                 }
-                itemsIndexed(list, { _, m -> m.id }) { i, m ->
+                itemsIndexed(list, { _, m -> m.id }, { _, m -> m.body }) { i, m ->
                     val older = list.getOrNull(i + 1)
                     val newDay = older == null || day(older.time) != day(m.time)
-                    val follows = !newDay && older?.outgoing == m.outgoing && older.sender == m.sender && older.body != Body.NOTICE
+                    val follows = joined(older, m)
                     val glow by animateFloatAsState(if (lit == m.id) .22f else 0f)
                     Column((if (LocalMotion.current) Modifier.animateItem(fadeInSpec = null) else Modifier).background(look.accent.copy(alpha = glow), RoundedCornerShape(20.dp))) {
                         if (newDay) Day(m.time)
                         // A sent message gets a new number later; it must not appear a second time.
                         val fresh = i < 3 && m.id != before && before != 0L && (!m.outgoing || store.demo || m.delivery == uniffi.telelink_core.Delivery.SENDING)
-                        Box(Modifier.fillMaxWidth().grow(fresh, m.outgoing)) { Bubble(m, follows, chat.kind == ChatKind.GROUP && !follows, store, ::jump) { if (m.body != Body.NOTICE) menu = m } }
+                        Box(Modifier.fillMaxWidth().grow(fresh, m.outgoing)) { Bubble(
+                            m, follows, !joined(m, list.getOrNull(i - 1)), chat.kind == ChatKind.GROUP, store, false, ::jump, { if (chat.canSend) { reply = it; edit = null } }, { forward = it },
+                        ) { if (m.body != Body.NOTICE) menu = m } }
                     }
                 }
             }
@@ -209,7 +214,7 @@ fun ChatScreen(store: Store, call: (Talk) -> Unit) {
                         Modifier.weight(1f).height(52.dp).glass().clickable(onClickLabel = "Chat details") { store.profile = true }.padding(start = 6.dp, end = 12.dp),
                         Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
                     ) {
-                        Face(chat.id, chat.title, chat.avatar, 40.dp)
+                        Face(chat.id, chat.title, chat.avatar, 40.dp, chat.online)
                         Column {
                             Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                                 if (chat.spam) SpamMark()
@@ -217,8 +222,8 @@ fun ChatScreen(store: Store, call: (Talk) -> Unit) {
                                 Txt(chat.title, size = 16, weight = FontWeight.SemiBold, lines = 1)
                             }
                             if (chat.activity == "typing") Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) { Txt("typing", size = 13, color = look.accent); Dots(look.accent, 4.dp) }
-                            else (chat.activity ?: if (chat.timer > 0) "Messages last ${timerName(chat.timer)}" else null ?: if (chat.online) "Online" else chat.kind.label)?.let {
-                                Txt(it, size = 13, color = if (chat.activity != null) look.accent else look.muted, lines = 1)
+                            else (chat.activity ?: if (chat.timer > 0) "Messages last ${timerName(chat.timer)}" else presence(chat))?.let {
+                                Txt(it, size = 13, color = if (chat.activity != null || chat.online && chat.timer == 0) look.accent else look.muted, lines = 1)
                             }
                         }
                     }
@@ -278,7 +283,7 @@ fun CallChoice(on: Boolean, chat: uniffi.telelink_core.ChatRow, close: () -> Uni
     SheetRow(R.drawable.ic_video_camera_fill, "Video call") { close(); call(chat.talk(true)) }
 }
 
-private fun day(seconds: Long) = (seconds * 1000).let { (it + java.util.TimeZone.getDefault().getOffset(it)) / 86_400_000L }
+internal fun day(seconds: Long) = (seconds * 1000).let { (it + java.util.TimeZone.getDefault().getOffset(it)) / 86_400_000L }
 
 @Composable
 private fun Day(seconds: Long) = Box(Modifier.fillMaxWidth().padding(vertical = 14.dp), Alignment.Center) {
@@ -359,34 +364,60 @@ private suspend fun heard(store: Store, m: MessageRow): String? {
 
 @Composable
 private fun Composer(modifier: Modifier, store: Store, chat: Long, reply: MessageRow?, edit: MessageRow?, commands: List<uniffi.telelink_core.Command>, done: () -> Unit) {
-    var text by rememberSaveable(chat) { mutableStateOf("") }
+    var field by rememberSaveable(chat, stateSaver = TextFieldValue.Saver) { mutableStateOf(store.drafts[chat].orEmpty().let { TextFieldValue(it, TextRange(it.length)) }) }
+    val text = field.text
+    fun write(new: String) { field = TextFieldValue(new, TextRange(new.length)) }
+    /** Where the cursor is, not at the end. */
+    fun insert(what: String) { val at = field.selection; field = TextFieldValue(text.replaceRange(at.min, at.max, what), TextRange(at.min + what.length)) }
+    fun erase() {
+        val at = field.selection
+        if (!at.collapsed) return insert("")
+        if (at.min == 0) return
+        // A family or a flag is one picture made of many letters.
+        val cut = java.text.BreakIterator.getCharacterInstance().run { setText(text); preceding(at.min) }.coerceAtLeast(0)
+        field = TextFieldValue(text.removeRange(cut, at.min), TextRange(cut))
+    }
+    /** The assistant on the user's computer writes the next answer. */
+    var wishing by remember(chat) { mutableStateOf(false) }
+    // A draft shows in the list, and is there when the chat is opened again.
+    androidx.compose.runtime.DisposableEffect(chat) { onDispose { if (!wishing && edit == null) { if (field.text.isBlank()) store.drafts.remove(chat) else store.drafts[chat] = field.text } } }
     var attach by remember { mutableStateOf(false) }
     var stickers by remember { mutableStateOf(false) }
     var timing by remember { mutableStateOf(false) }
     var typed by remember { mutableStateOf(0L) }
     val context = LocalContext.current
     val focus = LocalFocusManager.current
+    val typing = remember { androidx.compose.ui.focus.FocusRequester() }
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val recorder = remember { Recorder(context) }
     var recording by remember { mutableStateOf(false) }
     val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) { if (recorder.start()) recording = true } else store.problem = "Voice messages need the microphone." }
     LaunchedEffect(recording) { if (recording) recorder.listen() }
-    LaunchedEffect(edit?.id) { if (edit != null) text = edit.text }
+    LaunchedEffect(edit?.id) { if (edit != null) { wishing = false; write(edit.text) } }
     androidx.compose.runtime.DisposableEffect(chat) { onDispose { recorder.stop(false) } }
 
     fun options(silent: Boolean = false, at: Long = 0) = SendOptions(reply?.id ?: 0, silent, at)
     fun go(how: SendOptions = options()) {
         if (text.isBlank()) return
         haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+        val typed = text.trim()
+        val wish = if (wishing) typed else if (edit == null && typed.startsWith("/tgmcp", true) && typed.getOrNull(6)?.isWhitespace() != false) typed.drop(6).trim() else null
+        if (wish != null) {
+            if (wish.isEmpty()) { wishing = true; write(""); return }
+            store.wish(chat, wish)
+            wishing = false
+            write("")
+            return done()
+        }
         if (edit != null) store.edit(edit.id, text.trim()) else store.send(Outgoing.Text(text.trim()), how)
-        text = ""
+        write("")
         done()
     }
 
     Column(modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
         val fits = if (edit == null) fitting(commands, text) else emptyList()
-        if (fits.isNotEmpty()) Commands(fits, Modifier.arrive(), { text = it.text + " " }) { store.send(Outgoing.Text(it.text), options()); text = ""; done() }
+        if (fits.isNotEmpty()) Commands(fits, Modifier.arrive(), { write(it.text + " ") }) { store.send(Outgoing.Text(it.text), options()); write(""); done() }
         val about = edit ?: reply
         Shown(about, expandVertically() + fadeIn(), shrinkVertically() + fadeOut()) { about -> Row(
             Modifier.fillMaxWidth().glass(RoundedCornerShape(20.dp)).padding(start = 16.dp, end = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
@@ -396,8 +427,18 @@ private fun Composer(modifier: Modifier, store: Store, chat: Long, reply: Messag
                 Txt(if (edit != null) "Editing" else "Replying to ${if (about.outgoing) "yourself" else about.sender}", size = 13, weight = FontWeight.SemiBold, color = look.accent, lines = 1)
                 Txt(about.text.ifBlank { about.body.name.lowercase().replace('_', ' ').replaceFirstChar(Char::uppercase) }, size = 14, lines = 1)
             }
-            Round(R.drawable.ic_x, "Cancel", fill = androidx.compose.ui.graphics.Color.Transparent) { if (edit != null) text = ""; done() }
+            Round(R.drawable.ic_x, "Cancel", fill = androidx.compose.ui.graphics.Color.Transparent) { if (edit != null) write(""); done() }
         } }
+        AnimatedVisibility(wishing, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(20.dp)).padding(start = 16.dp, end = 4.dp), Arrangement.spacedBy(11.dp), Alignment.CenterVertically) {
+                Icon(R.drawable.ic_robot, null, look.accent, 22.dp)
+                Column(Modifier.weight(1f).padding(vertical = 9.dp)) {
+                    Txt("Your AI assistant answers here", size = 14, weight = FontWeight.SemiBold, color = look.accent)
+                    Txt("It works in TeleLink on your computer, which has to be open. Only its answer is sent.", size = 13, color = look.muted)
+                }
+                Round(R.drawable.ic_x, "Cancel", fill = androidx.compose.ui.graphics.Color.Transparent) { wishing = false }
+            }
+        }
         if (recording) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Round(R.drawable.ic_trash, "Throw away", size = 52.dp, tint = look.danger) { recorder.stop(false); recording = false }
             Row(Modifier.weight(1f).height(52.dp).glass().padding(horizontal = 18.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
@@ -421,21 +462,25 @@ private fun Composer(modifier: Modifier, store: Store, chat: Long, reply: Messag
             Round(R.drawable.ic_paperclip, "Attach", size = 52.dp) { focus.clearFocus(); stickers = false; attach = true }
             Row(Modifier.weight(1f).glass(RoundedCornerShape(26.dp)), verticalAlignment = Alignment.Bottom) {
                 Field(
-                    text, "Message", Modifier.weight(1f), lines = 6,
+                    field, if (wishing) "What should it say?" else "Message", Modifier.weight(1f).focusRequester(typing), lines = 6,
                     keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 ) {
-                    text = it
+                    val new = it.text != text
+                    field = it
                     val now = System.currentTimeMillis()
-                    if (it.isNotEmpty() && now - typed > 4000) { typed = now; store.typing() }
+                    if (new && !wishing && it.text.isNotEmpty() && now - typed > 4000) { typed = now; store.typing() }
                 }
                 if (commands.isNotEmpty() && (text.isEmpty() || text == "/")) Box(
-                    Modifier.size(42.dp, 50.dp).clip(CircleShape).clickable(role = Role.Button) { text = if (text.isEmpty()) "/" else "" }.semantics { contentDescription = "Bot commands" }, Alignment.Center,
+                    Modifier.size(42.dp, 50.dp).clip(CircleShape).clickable(role = Role.Button) { write(if (text.isEmpty()) "/" else "") }.semantics { contentDescription = "Bot commands" }, Alignment.Center,
                 ) { Txt("/", size = 21, weight = FontWeight.Bold, color = if (text == "/") look.accent else look.muted) }
-                Box(Modifier.size(50.dp).clip(CircleShape).clickable(role = Role.Button) { focus.clearFocus(); stickers = !stickers; if (stickers) store.loadStickers() }.semantics { contentDescription = "Stickers" }, Alignment.Center) {
-                    Icon(R.drawable.ic_sticker, null, if (stickers) look.accent else look.muted)
+                if (text.isEmpty() && edit == null) Box(Modifier.size(42.dp, 50.dp).clip(CircleShape).clickable(role = Role.Button) { wishing = !wishing; if (wishing) runCatching { typing.requestFocus() } }.semantics { contentDescription = "Let your AI assistant answer" }, Alignment.Center) {
+                    Icon(R.drawable.ic_robot, null, if (wishing) look.accent else look.muted, 23.dp)
+                }
+                Box(Modifier.size(46.dp, 50.dp).clip(CircleShape).clickable(role = Role.Button) { focus.clearFocus(); stickers = !stickers }.semantics { contentDescription = "Emoji, stickers and GIFs" }, Alignment.Center) {
+                    Icon(R.drawable.ic_smiley, null, if (stickers) look.accent else look.muted)
                 }
             }
-            AnimatedContent(text.isBlank(), transitionSpec = { (scaleIn(spring(.55f, Spring.StiffnessMediumLow), .4f) + fadeIn()) togetherWith (scaleOut(targetScale = .4f) + fadeOut()) }) { empty -> if (empty) Round(R.drawable.ic_microphone_fill, "Record a voice message", size = 52.dp, tint = look.onAccent, fill = look.accent) {
+            AnimatedContent(text.isBlank() && !wishing, transitionSpec = { (scaleIn(spring(.55f, Spring.StiffnessMediumLow), .4f) + fadeIn()) togetherWith (scaleOut(targetScale = .4f) + fadeOut()) }) { empty -> if (empty) Round(R.drawable.ic_microphone_fill, "Record a voice message", size = 52.dp, tint = look.onAccent, fill = look.accent) {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) mic.launch(Manifest.permission.RECORD_AUDIO)
                 else if (recorder.start()) recording = true else store.problem = "The microphone is busy."
@@ -444,12 +489,10 @@ private fun Composer(modifier: Modifier, store: Store, chat: Long, reply: Messag
                     .semantics { contentDescription = "Send" }, Alignment.Center,
             ) { Icon(R.drawable.ic_paper_plane_tilt_fill, null, look.onAccent) } }
         }
-        AnimatedVisibility(stickers, enter = expandVertically(spring(.85f, Spring.StiffnessMediumLow)) + fadeIn(), exit = shrinkVertically() + fadeOut()) { StickerPanel(store) { s ->
-            store.send(Outgoing.Sticker(s.file, s.width, s.height, s.emoji), options())
-            done()
-        } }
+        AnimatedVisibility(stickers, enter = expandVertically(spring(.85f, Spring.StiffnessMediumLow)) + fadeIn(), exit = shrinkVertically() + fadeOut()) { Picker(store, ::insert, ::erase) { store.send(it, options()); done() } }
     }
     BackHandler(stickers) { stickers = false }
+    BackHandler(wishing) { wishing = false }
     // This one has a window of its own, which would lie over the app lock.
     if ((attach || timing) && !store.locked) androidx.compose.ui.window.Dialog(
         { attach = false; timing = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -573,46 +616,4 @@ private fun here(context: Context, done: (Outgoing?) -> Unit) {
             done((l ?: known)?.let { Outgoing.Location(it.latitude, it.longitude) })
         }
     }.onFailure { done(null) }
-}
-
-@Composable
-private fun StickerPanel(store: Store, send: (Sticker) -> Unit) {
-    val shelf = store.stickers
-    var set by remember { mutableStateOf(0L) }
-    val shown = when (set) {
-        0L -> shelf.recent.ifEmpty { shelf.favourites }
-        1L -> shelf.favourites
-        else -> shelf.sets.find { it.id == set }?.stickers.orEmpty()
-    }
-    LaunchedEffect(set, shelf.sets.size) {
-        if (set == 0L && shelf.recent.isEmpty() && shelf.favourites.isEmpty()) shelf.sets.firstOrNull()?.let { set = it.id }
-        if (set > 1L && shown.isEmpty()) store.loadSet(set)
-    }
-    LaunchedEffect(shown.map { it.file }) { store.want(shown.take(60).flatMap { listOf(it.thumbFile, it.file) }) }
-    Column(Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(26.dp)).background(look.solid)) {
-        LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(8.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            @Composable
-            fun tab(id: Long, name: String) {
-                val on = set == id
-                Box(Modifier.clip(CircleShape).background(if (on) look.accent else look.muted.copy(alpha = .14f)).clickable { set = id }.padding(14.dp, 9.dp)) {
-                    Txt(name, size = 14, weight = FontWeight.SemiBold, color = if (on) look.onAccent else look.text, lines = 1)
-                }
-            }
-            item { tab(0, "Recent") }
-            if (shelf.favourites.isNotEmpty()) item { tab(1, "Favourites") }
-            items(shelf.sets, { it.id }) { tab(it.id, it.title) }
-        }
-        if (shown.isEmpty()) Box(Modifier.fillMaxSize(), Alignment.Center) {
-            Txt(if (store.demo) "Your own stickers show up here after you log in." else if (shelf.sets.isEmpty()) "No stickers on this account yet." else "Loading", color = look.muted)
-        }
-        LazyVerticalGrid(GridCells.Adaptive(76.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
-            items(shown, { it.file }) { s ->
-                Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(14.dp)).clickable { send(s) }.padding(5.dp)) {
-                    // Still pictures while choosing; fifty moving ones at once would only heat the phone.
-                    if (s.thumb != null || s.format == "webp") Picture(s.thumb ?: s.path, "${s.emoji} Sticker", Modifier.fillMaxSize(), 160, androidx.compose.ui.layout.ContentScale.Fit)
-                    else StickerView(s.path, s.thumb, s.format, "${s.emoji} Sticker", Modifier.fillMaxSize(), 160)
-                }
-            }
-        }
-    }
 }
