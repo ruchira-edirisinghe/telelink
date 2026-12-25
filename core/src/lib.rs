@@ -12,6 +12,7 @@ mod spam;
 pub mod supervisor;
 mod wallpaper;
 mod tdjson;
+mod vault;
 
 pub use engine::{Answer, Config, Engine, Found, Listener, Pixels};
 pub use model::*;

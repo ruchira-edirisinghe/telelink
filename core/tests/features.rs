@@ -43,7 +43,7 @@ fn config(demo: bool) -> Config {
         api_hash: "x".into(),
         data_dir: String::new(),
         account: 0,
-        key: String::new(),
+        key: "a2V5IGZvciB0aGUgdGVzdHMgb2YgdGhlIGZlYXR1cmVzIQ==".into(),
         tdlib_path: String::new(),
         device: "t".into(),
         system: "t".into(),
