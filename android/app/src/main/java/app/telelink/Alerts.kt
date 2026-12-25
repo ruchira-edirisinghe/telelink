@@ -97,7 +97,7 @@ class Alerts(private val app: Context) {
     fun incoming(call: LiveCall) {
         val who = Person.Builder().setName(call.name.ifEmpty { "Someone" }).setImportant(true).build()
         val open = PendingIntent.getActivity(
-            app, 7, Intent(app, MainActivity::class.java).putExtra("answer", call.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            app, 7, Intent(app, MainActivity::class.java).putExtra("answer", PASS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val show = PendingIntent.getActivity(
@@ -138,7 +138,14 @@ class Alerts(private val app: Context) {
         .setContentTitle(text).setOngoing(true).setSilent(true)
         .setContentIntent(PendingIntent.getActivity(app, 9, Intent(app, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).build()
 
-    private companion object { const val RINGING = 2 }
+    companion object {
+        private const val RINGING = 2
+        /**
+         * Any app may open TeleLink's first screen and add what it likes. Only our own notification knows
+         * this word, so nobody else can pick up a call and listen in.
+         */
+        val PASS: String = java.util.UUID.randomUUID().toString()
+    }
 }
 
 /** The buttons on a notification. */
