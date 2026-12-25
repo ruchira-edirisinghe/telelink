@@ -15,6 +15,14 @@ use std::path::PathBuf;
 use std::time::Duration;
 use telelink_core::*;
 
+/// Where a message stands among the others of the same person.
+#[derive(Clone, Copy)]
+struct Place {
+    first: bool,
+    last: bool,
+    group: bool,
+}
+
 /// What a message looks like in one line.
 pub fn in_short(m: &MessageRow) -> String {
     if !m.text.trim().is_empty() {
@@ -290,14 +298,18 @@ impl TeleLink {
         };
         let before = i.checked_sub(1).and_then(|i| self.messages.get(i));
         let new_day = before.is_none_or(|b| local(b.time).date_naive() != local(m.time).date_naive());
-        let follows = !new_day && before.is_some_and(|b| b.outgoing == m.outgoing && b.sender == m.sender && b.body != Body::Notice);
-        let group = self.chat().is_some_and(|c| c.kind == ChatKind::Group);
+        let after = self.messages.get(i + 1);
+        // Messages of one person that came shortly after each other stand together, with one face at the end.
+        let together = |a: &MessageRow, b: &MessageRow| {
+            a.outgoing == b.outgoing && a.sender_id == b.sender_id && a.sender == b.sender && a.body != Body::Notice && b.body != Body::Notice && b.time - a.time < 900 && local(a.time).date_naive() == local(b.time).date_naive()
+        };
+        let place = Place { first: before.is_none_or(|b| !together(b, &m)), last: after.is_none_or(|a| !together(&m, a)), group: self.in_group() };
         // A sent message gets a new number later; it must not come in a second time.
         let fresh = i + 3 >= self.messages.len() && self.known != 0 && m.id > self.known && (!m.outgoing || self.choices.demo || m.delivery == Delivery::Sending);
         let lit = self.lit == Some(m.id);
-        let row = div().relative().child(self.bubble(&m, follows, group && !follows, cx));
+        let row = div().relative().child(self.bubble(&m, place, cx));
         div()
-            .px(px(18.))
+            .px(px(14.))
             .when(lit, |d| d.bg(alpha(p.accent, 0.22)).rounded(px(20.)))
             .when(new_day, |d| {
                 d.child(
@@ -370,36 +382,55 @@ impl TeleLink {
 
     // Bubbles
 
-    fn bubble(&self, m: &MessageRow, follows: bool, named: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn bubble(&self, m: &MessageRow, place: Place, cx: &mut Context<Self>) -> AnyElement {
         let p = self.p;
+        let named = place.group && place.first && !m.outgoing;
         if m.body == Body::Notice {
             let text = if m.sender.trim().is_empty() { m.text.clone() } else { format!("{}: {}", m.sender, m.text) };
             return div().py(px(8.)).flex().justify_center().child(div().px(px(12.)).py(px(3.)).rounded_full().bg(alpha(p.solid, 0.7)).text_size(self.t(13.)).text_color(p.muted).child(text)).into_any_element();
         }
-        let (ink, quiet): (Rgba, Rgba) = if m.outgoing { (rgb(0xFFFFFF), p.mine_muted) } else { (p.text, p.muted) };
-        let tight = self.corners.min(7.);
-        let near = px(if follows { tight } else { self.corners });
-        let (big, tight) = (px(self.corners), px(tight));
+        let (ink, quiet): (Rgba, Rgba) = if m.outgoing { (p.on_mine, p.mine_muted) } else { (p.text, p.muted) };
+        // Next to the others of a run the corners are sharper, and the last one has the tail.
+        let tight = px(self.corners.min(6.));
+        let big = px(self.corners);
+        let (above, below) = (if place.first { big } else { tight }, if place.last { px(0.) } else { tight });
         let bare = matches!(m.body, Body::Sticker | Body::VideoNote);
         let picture = matches!(m.body, Body::Photo | Body::Video | Body::Gif);
         let mark = match m.delivery {
             Delivery::Sending => Some(("clock-bold", quiet)),
             Delivery::Sent => Some(("check-bold", quiet)),
-            Delivery::Read => Some(("checks-bold", if bare { p.accent } else { rgb(READ) })),
+            Delivery::Read => Some(("checks-bold", if bare { p.accent } else { p.read })),
             Delivery::Failed => Some(("warning-circle-bold", if bare { p.danger } else { rgb(UNREAD) })),
             Delivery::Received => None,
         };
         let faint = if bare { p.muted } else { quiet };
-        let mut inside = div().flex().flex_col();
-        if (named && !m.outgoing) || m.forwarded.is_some() || m.reply.is_some() {
+        let worded = !m.text.trim().is_empty() && !matches!(m.body, Body::Poll | Body::Call);
+        let card = m.link.as_ref().is_some_and(|l| !l.title.is_empty() || !l.text.is_empty());
+        // The time stands beside the last line of a text, or on the picture.
+        let beside = worded && !card && !bare;
+        let over = picture && !worded && !card;
+        let mut inside = div().relative().flex().flex_col();
+        if named || m.forwarded.is_some() || m.reply.is_some() {
             inside = inside.child(
                 div()
-                    .px(px(14.))
-                    .pt(px(8.))
+                    .px(px(12.))
+                    .pt(px(6.))
                     .flex()
                     .flex_col()
                     .gap(px(4.))
-                    .when(named && !m.outgoing, |d| d.child(div().text_size(self.t(13.)).font_weight(FontWeight::SEMIBOLD).text_color(p.accent).child(m.sender.clone())))
+                    .when(named, |d| {
+                        let green = if p.dark { rgb(0x6CC25F) } else { rgb(0x2A6E22) };
+                        d.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(7.))
+                                .child(div().min_w_0().truncate().text_size(self.t(14.)).font_weight(FontWeight::SEMIBOLD).text_color(name_ink(&p, m.sender_id)).child(m.sender.clone()))
+                                .when(!m.role.is_empty(), |d| {
+                                    d.child(div().flex_none().px(px(7.)).rounded_full().bg(alpha(green, if p.dark { 0.17 } else { 0.13 })).text_color(green).text_size(self.t(12.)).font_weight(FontWeight::MEDIUM).child(m.role.clone()))
+                                }),
+                        )
+                    })
                     .when_some(m.forwarded.clone(), |d, from| d.child(div().text_size(self.t(13.)).font_weight(FontWeight::MEDIUM).text_color(faint).child(format!("Forwarded from {from}"))))
                     .when_some(m.reply.clone(), |d, r| {
                         let to = r.message_id;
@@ -451,9 +482,12 @@ impl TeleLink {
             ),
             _ => inside,
         };
-        if !m.text.trim().is_empty() && !matches!(m.body, Body::Poll | Body::Call) {
+        if worded {
             let large = m.body == Body::Text && only_emoji(&m.text);
-            inside = inside.child(div().px(px(14.)).pt(px(8.)).when(large, |d| d.text_size(self.t(38.)).line_height(self.t(48.))).child(self.linked(("text", m.id as u64), &m.text, cx)));
+            // Room for the time at the end of the last line. If it does not fit there, it gets a line of its own.
+            let room = if beside && !large { self.gap_for(m) } else { String::new() };
+            let top = px(if named || m.forwarded.is_some() || m.reply.is_some() { 2. } else { 6. });
+            inside = inside.child(div().px(px(12.)).pt(top).when(beside, |d| d.pb(px(6.))).when(large, |d| d.text_size(self.t(38.)).line_height(self.t(48.)).pb(px(18.))).child(self.linked(("text", m.id as u64), &m.text, &room, cx)));
         }
         if let Some(l) = m.link.as_ref().filter(|l| !l.title.is_empty() || !l.text.is_empty()) {
             let url = l.url.clone();
@@ -473,21 +507,23 @@ impl TeleLink {
             );
         }
         inside = inside.child(
-            div().flex().justify_end().child(
+            div().flex().justify_end().when(beside || over, |d| d.absolute().right_0().bottom_0()).child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(4.))
                     .pl(px(14.))
-                    .pr(px(12.))
+                    .pr(px(10.))
                     .pt(px(2.))
-                    .pb(px(7.))
+                    .pb(px(5.))
                     .when(bare, |d| d.px(px(9.)).py(px(3.)).rounded_full().bg(p.solid))
+                    .when(over, |d| d.m(px(7.)).px(px(8.)).py(px(2.)).rounded_full().bg(rgba(0x00000099)))
                     .text_size(self.t(12.))
-                    .text_color(faint)
-                    .when(m.edited, |d| d.child("Edited"))
+                    .line_height(self.t(16.))
+                    .text_color(if over { rgb(0xFFFFFF) } else { faint })
+                    .when(m.edited, |d| d.child("edited"))
                     .child(clock(m.time))
-                    .when_some(mark, |d, (name, color)| d.child(icon(name, color, 14.))),
+                    .when_some(mark, |d, (name, color)| d.child(icon(name, if over { rgb(0xFFFFFF) } else { color }, 14.))),
             ),
         );
         let row = m.clone();
@@ -496,12 +532,13 @@ impl TeleLink {
             .id(("message", m.id as u64))
             .max_w(px(500.))
             .when(picture, |d| d.w(px(340.)))
-            .when(!bare, |d| d.bg(if m.outgoing { p.mine } else { p.theirs }))
+            .when(!bare, |d| if m.outgoing { d.bg(p.own()) } else { d.bg(p.theirs) })
+            .when(!bare && !p.dark, |d| d.shadow(vec![BoxShadow { color: hsla(0., 0., 0., 0.10), offset: point(px(0.), px(1.)), blur_radius: px(1.5), spread_radius: px(0.), inset: false }]))
             .map(|d| {
                 if m.outgoing {
-                    d.rounded_l(big).rounded_tr(near).rounded_br(tight)
+                    d.rounded_l(big).rounded_tr(above).rounded_br(below)
                 } else {
-                    d.rounded_r(big).rounded_tl(near).rounded_bl(tight)
+                    d.rounded_r(big).rounded_tl(above).rounded_bl(below)
                 }
             })
             .overflow_hidden()
@@ -518,12 +555,19 @@ impl TeleLink {
                     this.react(&heart, "❤", cx);
                 }
             }));
+        // The tail points at whoever wrote it.
+        let tail = (place.last && !bare).then(|| {
+            let (name, color) = if m.outgoing { ("tail-right", p.mine_to) } else { ("tail-left", p.theirs) };
+            icon(name, color, 14.).absolute().bottom_0().map(|t| if m.outgoing { t.right(px(-7.)) } else { t.left(px(-7.)) })
+        });
+        let seen = place.group && !m.outgoing;
         div()
+            .relative()
             .flex()
             .flex_col()
-            .map(|d| if m.outgoing { d.items_end() } else { d.items_start() })
-            .mt(px(if follows { 3. } else { 9. }))
-            .child(body)
+            .map(|d| if m.outgoing { d.items_end().pr(px(6.)).pl(px(50.)) } else { d.items_start().pr(px(50.)).pl(px(if seen { 48. } else { 6. })) })
+            .mt(px(if place.first { 9. } else { 3. }))
+            .child(div().relative().children(tail).child(body))
             .children(m.buttons.iter().enumerate().map(|(r, row)| {
                 div().w_full().max_w(px(400.)).pt(px(5.)).flex().gap(px(5.)).children(row.iter().enumerate().map(|(i, b)| {
                     let (id, press) = (m.id, b.clone());
@@ -567,6 +611,21 @@ impl TeleLink {
                         .on_click(cx.listener(move |this, _, _, cx| this.react(&row, &emoji, cx)))
                 })))
             })
+            .when(seen && place.last, |d| {
+                let who = m.sender_id;
+                d.child(
+                    self.tap(("face", m.id as u64), format!("About {}", m.sender))
+                        .absolute()
+                        .left_0()
+                        .bottom_0()
+                        .child(face(&p, who, &m.sender, m.face.as_deref(), 36., false))
+                        .on_click(cx.listener(move |this, _, _, _| {
+                            if let (Some(e), true) = (&this.engine, who > 0) {
+                                e.open_person(who);
+                            }
+                        })),
+                )
+            })
             .into_any_element()
     }
 
@@ -584,8 +643,15 @@ impl TeleLink {
         cx.notify();
     }
 
+    /// Hard spaces as wide as the time under a message.
+    fn gap_for(&self, m: &MessageRow) -> String {
+        let mark = if m.delivery == Delivery::Received { 0. } else { 18. };
+        let wide = (clock(m.time).len() as f32 * 6.6 + if m.edited { 40. } else { 0. }) * self.scale + mark + 6.;
+        format!(" {}", "\u{a0}".repeat((wide / self.gap).ceil() as usize))
+    }
+
     /// Text whose addresses can be clicked.
-    fn linked(&self, id: impl Into<ElementId>, text: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn linked(&self, id: impl Into<ElementId>, text: &str, room: &str, cx: &mut Context<Self>) -> AnyElement {
         let mut found = links(text);
         // In a chat with bots a "/word" can be pressed, as in Telegram.
         if !self.commands.is_empty() {
@@ -593,11 +659,11 @@ impl TeleLink {
             found.sort_by_key(|f| f.0.start);
         }
         if found.is_empty() {
-            return SharedString::from(text.to_owned()).into_any_element();
+            return SharedString::from(format!("{text}{room}")).into_any_element();
         }
         let line = HighlightStyle { underline: Some(UnderlineStyle { thickness: px(1.), color: None, wavy: false }), ..Default::default() };
         let (places, urls): (Vec<_>, Vec<_>) = found.into_iter().unzip();
-        InteractiveText::new(id, StyledText::new(text.to_owned()).with_highlights(places.iter().cloned().map(|r| (r, line))))
+        InteractiveText::new(id, StyledText::new(format!("{text}{room}")).with_highlights(places.iter().cloned().map(|r| (r, line))))
             .on_click(places, {
                 let here = cx.entity().downgrade();
                 move |i, window, cx| {
@@ -1451,6 +1517,9 @@ impl TeleLink {
             if chat.secret.is_none_or(|s| s == Secret::Ready) {
                 lines.push(self.line("timer", "timer", format!("Delete new messages after: {}", timer_name(chat.timer)), false).on_click(sheet(Sheet::Timer(id), cx)).into_any_element());
             }
+        }
+        if chat.secret.is_none() {
+            lines.push(self.line("downloads", "download-simple", format!("Media downloads: {}", crate::sheet::download_name(&e.auto_download(id))), false).on_click(sheet(Sheet::Downloads(id), cx)).into_any_element());
         }
         if user != 0 {
             lines.push(self.line("block", "prohibit", "Block", true).on_click(sheet(Sheet::Block(user, name.clone()), cx)).into_any_element());
