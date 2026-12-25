@@ -782,9 +782,15 @@ impl TeleLink {
                         rows.extend(options.iter().enumerate().map(|(i, o)| self.choice(("option", i), "", o.label.clone(), o.value == *selected).on_click(set(vec![o.value.clone()], cx)).into_any_element()));
                         rows
                     }
-                    RowKind::Form { submit, .. } => {
+                    RowKind::Form { fields, submit } => {
                         let mut rows = vec![self.title(row.title.clone())];
-                        rows.extend((0..self.fields.len()).map(|i| self.form_field(i)));
+                        for (i, f) in fields.iter().enumerate() {
+                            // A field that is filled no longer says what it is for.
+                            if fields.len() > 1 || !f.value.is_empty() {
+                                rows.push(div().px(px(12.)).pt(px(6.)).text_size(self.t(13.)).text_color(p.muted).child(f.label.clone()).into_any_element());
+                            }
+                            rows.push(self.form_field(i));
+                        }
                         rows.push(self.go_button(submit.clone(), cx));
                         rows
                     }
