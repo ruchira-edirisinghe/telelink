@@ -431,6 +431,15 @@ impl Engine {
         }
     }
 
+    /// Fetches the newest messages without telling anybody that the chat was opened.
+    pub fn peek(&self, chat_id: i64) {
+        if !self.inner.config.demo {
+            for only_local in [true, false] {
+                self.inner.history(chat_id, 0, only_local);
+            }
+        }
+    }
+
     pub fn load_older(&self, chat_id: i64) {
         let first = lock(&self.inner.state).messages.get(&chat_id).and_then(|m| m.keys().next().copied());
         if let Some(first) = first {
@@ -1058,6 +1067,11 @@ impl Engine {
         if let Some(spam) = saved("spam").and_then(|v| serde_json::from_str(&v).ok()) {
             state.spam = spam;
         }
+        let mut sample = demo::Server::default();
+        if config.demo && !config.data_dir.is_empty() {
+            // Without them the letters of the names stand there.
+            let _ = demo::pictures(&mut state, &mut sample, &config.data_dir);
+        }
         let api = Mutex::new(ApiKey { id: config.api_id, hash: config.api_hash.clone() });
         let inner = Arc::new(Inner {
             api,
@@ -1075,7 +1089,7 @@ impl Engine {
             cache: Mutex::default(),
             prefs,
             front: AtomicBool::new(false),
-            sample: Mutex::default(),
+            sample: Mutex::new(sample),
             network: Mutex::new(Network::Other),
             slow: AtomicBool::new(false),
             stop: AtomicBool::new(false),
