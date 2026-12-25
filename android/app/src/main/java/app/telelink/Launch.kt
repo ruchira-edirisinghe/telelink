@@ -7,15 +7,12 @@ import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -33,7 +30,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -41,24 +37,8 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.sin
 
-/** One piece of the welcome picture: where it belongs (of 840), when it comes and from which side. */
-private class Part3(val art: Int, val left: Int, val top: Int, val right: Int, val bottom: Int, val at: Float, val fromX: Float = 0f, val fromY: Float = 0f, val turn: Float = 0f)
-
-private val parts3 = listOf(
-    Part3(R.drawable.launch_1, 576, 67, 722, 161, 0f, .5f),
-    Part3(R.drawable.launch_7, 471, 657, 632, 763, .04f, .6f),
-    Part3(R.drawable.launch_3, 0, 167, 674, 797, .02f, -.75f, .55f, -38f),
-    Part3(R.drawable.launch_0, 162, 42, 354, 213, .30f, turn = -25f),
-    Part3(R.drawable.launch_4, 671, 240, 840, 400, .38f, turn = 25f),
-    Part3(R.drawable.launch_5, 617, 526, 782, 682, .46f, turn = -20f),
-    Part3(R.drawable.launch_2, 380, 127, 408, 157, .42f),
-    Part3(R.drawable.launch_6, 111, 565, 146, 600, .48f),
-    Part3(R.drawable.launch_8, 324, 702, 364, 742, .52f),
-    Part3(R.drawable.launch_9, 403, 751, 426, 776, .56f),
-)
-
 /** Goes a little past its goal and settles. */
-private val over = CubicBezierEasing(.2f, 1.45f, .4f, 1f)
+val over = CubicBezierEasing(.2f, 1.45f, .4f, 1f)
 
 /**
  * The first two seconds. The chats load behind it, so it hides the wait instead of adding one.
@@ -84,22 +64,14 @@ fun Launch(leave: () -> Unit, done: () -> Unit) {
         Water(lively = true)
         val side = minOf(maxWidth * .9f, maxHeight * .52f)
         Column(Modifier.graphicsLayer { val s = 1f + out.value * .5f; scaleX = s; scaleY = s }, Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
-            Box(Modifier.size(side)) {
-                parts3.forEachIndexed { i, p ->
-                    Image(
-                        painterResource(p.art), null,
-                        Modifier.offset(side * (p.left / 840f), side * (p.top / 840f)).size(side * ((p.right - p.left) / 840f), side * ((p.bottom - p.top) / 840f)).graphicsLayer {
-                            val raw = ((time.value - p.at) / .36f).coerceIn(0f, 1f)
-                            val t = over.transform(raw)
-                            val pop = p.fromX == 0f
-                            alpha = (raw * 4).coerceAtMost(1f)
-                            if (pop) { scaleX = t; scaleY = t }
-                            translationX = (1f - t) * p.fromX * side.toPx()
-                            translationY = (1f - t) * p.fromY * side.toPx() + sin(float * 2 + i) * 5.dp.toPx() * raw
-                            rotationZ = (1f - t) * p.turn
-                        },
-                    )
-                }
+            Pieces("welcome", side) { i ->
+                val raw = ((time.value - if (i == 0) 0f else .2f + i * .045f) / .36f).coerceIn(0f, 1f)
+                val t = over.transform(raw)
+                alpha = (raw * 4).coerceAtMost(1f)
+                scaleX = t; scaleY = t
+                if (i == 0) translationY = (1f - t) * side.toPx() * .4f
+                else translationY = sin(float * 2 + i) * 5.dp.toPx() * raw
+                rotationZ = (1f - t) * (if (i % 2 == 0) -25f else 25f)
             }
             Row {
                 "TeleLink".forEachIndexed { i, c ->

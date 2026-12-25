@@ -96,9 +96,10 @@ fun Onboarding(store: Store) {
         Water(lively = true)
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp), Arrangement.End, Alignment.CenterVertically) {
-                if (!last) Txt("Skip", Modifier.clip(CircleShape).clickable(role = Role.Button) { store.welcomed() }.padding(16.dp, 12.dp), 16, FontWeight.SemiBold)
+                if (!last && store.agreed) Txt("Skip", Modifier.clip(CircleShape).clickable(role = Role.Button) { store.welcomed() }.padding(16.dp, 12.dp), 16, FontWeight.SemiBold)
             }
-            HorizontalPager(pager, Modifier.weight(1f)) { i ->
+            // Nothing else opens before the terms and the privacy policy are accepted.
+            HorizontalPager(pager, Modifier.weight(1f), userScrollEnabled = store.agreed) { i ->
                 val lean = (pager.currentPage - i + pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
                 Column(
                     Modifier.fillMaxSize().padding(horizontal = 26.dp).graphicsLayer { alpha = 1f - abs(lean) * .7f }, Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
@@ -109,6 +110,7 @@ fun Onboarding(store: Store) {
                         Txt(cards[i].text, size = 17, color = look.muted, align = TextAlign.Center)
                         // Telegram asks every independent app to say this up front.
                         if (i == 0) Txt("An independent app that uses the Telegram API. It is not made by Telegram.", size = 14, color = look.muted, align = TextAlign.Center)
+                        if (i == 0 && !store.agreed) Papers("continuing")
                     } else {
                         Image(painterResource(R.drawable.brand), null, Modifier.size(92.dp))
                         Txt("Pick your colours", size = 32, weight = FontWeight.Bold, align = TextAlign.Center)
@@ -131,8 +133,9 @@ fun Onboarding(store: Store) {
                     Box(Modifier.height(8.dp).width(w).clip(CircleShape).background(if (i == pager.currentPage) look.accent else look.muted.copy(alpha = .35f)))
                 }
             }
-            Pill(if (last) "Start" else "Next", Modifier.fillMaxWidth().padding(24.dp, 4.dp, 24.dp, 22.dp)) {
-                if (last) store.welcomed() else scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
+            Pill(if (!store.agreed) "Agree and continue" else if (last) "Start" else "Next", Modifier.fillMaxWidth().padding(24.dp, 4.dp, 24.dp, 22.dp)) {
+                store.agree()
+                if (last || store.welcomed) store.welcomed() else scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
             }
         }
     }
@@ -158,7 +161,6 @@ fun LoginScreen(store: Store) {
                     is Login.Phone -> {
                         Image(painterResource(R.drawable.brand), "TeleLink", Modifier.size(104.dp))
                         Ask("Your phone number", "Telegram sends a code to a device where you are signed in, or by text message.", "+94 77 123 4567", KeyboardType.Phone, "Send code") { store.phone(it) }
-                        Papers()
                     }
                     is Login.Code -> {
                         Art(R.drawable.art_code, 210.dp)
@@ -184,6 +186,7 @@ fun LoginScreen(store: Store) {
                     }
                     else -> { Image(painterResource(R.drawable.brand), null, Modifier.size(104.dp)); Words("Opening", "This only takes a moment.") }
                 }
+                if (step is Login.Phone || step is Login.Code || step is Login.Password || step is Login.Email || step is Login.EmailCode) Papers("logging in")
                 // One set of details serves every account, so it stays once one of them is logged in.
                 if (step is Login.Phone && store.accounts.size == 1) Quiet("Change my API details") { store.changeApi() }
                 if (store.accounts.size > 1) Quiet("Back to my other account") { store.dropAccount() }
@@ -194,12 +197,12 @@ fun LoginScreen(store: Store) {
 }
 
 @Composable
-private fun Papers() {
+fun Papers(by: String) {
     val context = LocalContext.current
     val link = TextLinkStyles(SpanStyle(color = look.accent, fontWeight = FontWeight.SemiBold))
     val text = remember(look) {
         buildAnnotatedString {
-            append("By logging in you agree to TeleLink's ")
+            append("By $by you agree to TeleLink's ")
             withLink(LinkAnnotation.Clickable("terms", link) { openLink(context, paper("TERMS")) }) { append("terms") }
             append(" and ")
             withLink(LinkAnnotation.Clickable("privacy", link) { openLink(context, paper("PRIVACY")) }) { append("privacy policy") }

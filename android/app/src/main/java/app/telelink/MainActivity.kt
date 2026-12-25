@@ -205,11 +205,11 @@ fun TeleLink(store: Store, answer: Boolean, answered: () -> Unit) {
         else if (it.group || it.user == 0L) store.problem = "Group calls are not in this version yet."
         else wanted = it
     }
-    val covered = store.locked && store.welcomed && store.login == Login.Ready
+    val covered = store.locked && store.welcomed && store.agreed && store.login == Login.Ready
     Box(Modifier.fillMaxSize().background(look.base)) {
         // Screen readers must not read out what the lock covers.
         Box(if (covered) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
-        if (!store.welcomed) Onboarding(store)
+        if (!store.welcomed || !store.agreed) Onboarding(store)
         else if (store.needsGuide) ApiGuide(store)
         else if (!store.started || store.login != Login.Ready) LoginScreen(store)
         else {

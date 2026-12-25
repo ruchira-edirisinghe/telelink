@@ -105,6 +105,8 @@ fn key() -> Result<String> {
 pub struct Choices {
     pub demo: bool,
     pub welcomed: bool,
+    /// The terms and the privacy policy were accepted.
+    pub agreed: bool,
     pub accounts: Vec<u8>,
     pub now: u8,
 }
@@ -121,13 +123,13 @@ impl Choices {
             accounts.push(0);
         }
         let now = value("now").parse().ok().filter(|n| accounts.contains(n)).unwrap_or(accounts[0]);
-        Self { demo: value("demo") == "yes", welcomed: value("welcomed") == "yes", accounts, now }
+        Self { demo: value("demo") == "yes", welcomed: value("welcomed") == "yes", agreed: value("agreed") == "yes", accounts, now }
     }
 
     fn text(&self) -> String {
         let yes = |on| if on { "yes" } else { "no" };
         let accounts = self.accounts.iter().map(u8::to_string).collect::<Vec<_>>().join(",");
-        format!("demo={}\nwelcomed={}\naccounts={accounts}\nnow={}\n", yes(self.demo), yes(self.welcomed), self.now)
+        format!("demo={}\nwelcomed={}\nagreed={}\naccounts={accounts}\nnow={}\n", yes(self.demo), yes(self.welcomed), yes(self.agreed), self.now)
     }
 
     pub fn save(&self) {
@@ -147,10 +149,10 @@ mod tests {
 
     #[test]
     fn remembers_accounts() {
-        let c = Choices { demo: true, welcomed: true, accounts: vec![0, 2], now: 2 };
+        let c = Choices { demo: true, welcomed: true, agreed: true, accounts: vec![0, 2], now: 2 };
         assert_eq!(Choices::read(&c.text()), c);
         // Files of older versions, and an account that is gone.
-        assert_eq!(Choices::read("look=dark\ndemo=no\n"), Choices { demo: false, welcomed: false, accounts: vec![0], now: 0 });
+        assert_eq!(Choices::read("look=dark\ndemo=no\n"), Choices { demo: false, welcomed: false, agreed: false, accounts: vec![0], now: 0 });
         assert_eq!(Choices::read("accounts=1,9\nnow=5").now, 1);
     }
 }

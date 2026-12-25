@@ -52,6 +52,14 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.platform.LocalContext
+import uniffi.telelink_core.artParts
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -108,16 +116,54 @@ fun ColumnScope.Form(title: String, fields: List<Triple<String, String, Boolean>
     Pill(submit, Modifier.fillMaxWidth().padding(top = 8.dp)) { done(values.toList()) }
 }
 
-/** An illustration that floats gently, so a still screen feels alive. */
+/** The pieces of a picture, each where it belongs. [move] is asked for every piece and frame, and pivots on the middle of the picture. */
+@android.annotation.SuppressLint("DiscouragedApi")
+@Composable
+fun Pieces(name: String, side: Dp, modifier: Modifier = Modifier, move: androidx.compose.ui.graphics.GraphicsLayerScope.(Int) -> Unit) {
+    val context = LocalContext.current
+    val parts = remember(name) { artParts(name).mapIndexed { i, b -> b to context.resources.getIdentifier("part_${name}_$i", "drawable", context.packageName) } }
+    Box(modifier.size(side)) {
+        parts.forEachIndexed { i, (b, id) ->
+            val (w, h) = (b.right - b.left) to (b.bottom - b.top)
+            Image(
+                painterResource(id), null,
+                Modifier.offset(side * (b.left / 840f), side * (b.top / 840f)).size(side * (w / 840f), side * (h / 840f)).graphicsLayer {
+                    transformOrigin = TransformOrigin((420f - b.left) / w, (420f - b.top) / h)
+                    move(i)
+                },
+            )
+        }
+    }
+}
+
+/** An illustration whose pieces spring out of its middle, and then float, each in its own time. */
 @Composable
 fun Art(id: Int, size: Dp, modifier: Modifier = Modifier, lean: Float = 0f) {
-    val t = drift(6) * 2 * PI.toFloat()
-    Image(painterResource(id), null, modifier.size(size).graphicsLayer {
-        translationY = sin(t) * 9.dp.toPx()
-        rotationZ = sin(t + 1f) * 1.6f + lean * 7f
-        translationX = -lean * size.toPx() * .35f
-        (1f - kotlin.math.abs(lean) * .22f).let { scaleX = it; scaleY = it }
-    })
+    if (!Pace.on) return Image(painterResource(id), null, modifier.size(size))
+    val resources = LocalContext.current.resources
+    val name = remember(id) { resources.getResourceEntryName(id).removePrefix("art_") }
+    val float = drift(6) * 2 * PI.toFloat()
+    val time = remember(id) { Animatable(0f) }
+    LaunchedEffect(id) { time.animateTo(1f, tween(1500, easing = LinearEasing)) }
+    val light = look.accent
+    Pieces(
+        name, size,
+        modifier.graphicsLayer {
+            rotationZ = lean * 5f
+            (1f - kotlin.math.abs(lean) * .18f).let { scaleX = it; scaleY = it }
+        }.drawBehind {
+            val r = this.size.minDimension * (.5f + sin(float) * .03f)
+            drawCircle(Brush.radialGradient(listOf(light.copy(alpha = .26f), Color.Transparent), radius = r), r)
+        },
+    ) { i ->
+        val raw = ((time.value - (i * .05f).coerceAtMost(.45f)) / .5f).coerceIn(0f, 1f)
+        val t = over.transform(raw)
+        alpha = (raw * 4).coerceAtMost(1f)
+        scaleX = t; scaleY = t
+        // The pieces in front move further, so the picture gets depth when it is swiped.
+        translationX = -lean * size.toPx() * (.3f + i * .07f)
+        translationY = sin(float + i * 1.7f) * (if (i == 0) 5.dp else 9.dp).toPx() * raw
+    }
 }
 
 @Composable

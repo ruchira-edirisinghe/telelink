@@ -4,6 +4,7 @@ use crate::style::*;
 use crate::window::TeleLink;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use std::f32::consts::TAU;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use telelink_core::*;
@@ -16,22 +17,32 @@ const CARDS: [(&str, &str, &str); 5] = [
     ("art_private", "Yours alone", "Chats are locked on this PC with a key only this PC holds."),
 ];
 
-/// One piece of the launch picture: where it belongs (of 840), when it comes and from which side.
-struct Part(u8, [f32; 4], f32, f32, f32);
-const PARTS: [Part; 10] = [
-    Part(1, [576., 67., 722., 161.], 0., 0.5, 0.),
-    Part(7, [471., 657., 632., 763.], 0.04, 0.6, 0.),
-    Part(3, [0., 167., 674., 797.], 0.02, -0.75, 0.55),
-    Part(0, [162., 42., 354., 213.], 0.30, 0., 0.),
-    Part(4, [671., 240., 840., 400.], 0.38, 0., 0.),
-    Part(5, [617., 526., 782., 682.], 0.46, 0., 0.),
-    Part(2, [380., 127., 408., 157.], 0.42, 0., 0.),
-    Part(6, [111., 565., 146., 600.], 0.48, 0., 0.),
-    Part(8, [324., 702., 364., 742.], 0.52, 0., 0.),
-    Part(9, [403., 751., 426., 776.], 0.56, 0., 0.),
-];
 const LONG: f32 = 1.75;
 const LEAVE: f32 = 0.38;
+
+fn piece(picture: &str, n: usize) -> Img {
+    img(SharedString::from(format!("art/part_{picture}_{n}.webp"))).absolute()
+}
+
+/// Puts a piece where it belongs. While it grows it comes out of the middle of the picture.
+fn place(piece: Img, b: ArtPart, side: f32, grown: f32, lower: f32) -> Img {
+    let scale = side / 840.;
+    let grown = grown.max(0.);
+    let at = |from: f32, to: f32| (420. + ((from + to) / 2. - 420.) * grown - (to - from) * grown / 2.) * scale;
+    piece.left(px(at(b.left, b.right))).top(px(at(b.top, b.bottom) + lower)).w(px((b.right - b.left) * scale * grown)).h(px((b.bottom - b.top) * scale * grown))
+}
+
+/// Soft light behind a picture.
+fn glow(color: Rgba, side: f32) -> Div {
+    let size = side * 0.36;
+    div().absolute().left(px((side - size) / 2.)).top(px((side - size) / 2.)).size(px(size)).rounded_full().shadow(vec![BoxShadow {
+        color: alpha(color, 0.3).into(),
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(side * 0.22),
+        spread_radius: px(side * 0.06),
+        inset: false,
+    }])
+}
 
 impl TeleLink {
     /// The first two seconds. The chats load behind it, so it hides the wait instead of adding one.
@@ -47,21 +58,11 @@ impl TeleLink {
         let gone = ((since - LONG) / LEAVE).clamp(0., 1.);
         let room = window.viewport_size();
         let side = (f32::from(room.height) * 0.5).min(f32::from(room.width) * 0.6) * (1. + gone * 0.4);
-        let scale = side / 840.;
-        let parts = PARTS.iter().enumerate().map(|(i, Part(n, [l, t, r, b], at, x, y))| {
-            let raw = ((time - at) / 0.36).clamp(0., 1.);
-            let grown = over(raw);
-            let size = if *x == 0. { grown.max(0.) } else { 1. };
-            let (w, h) = ((r - l) * scale, (b - t) * scale);
+        let parts = art_parts("welcome".into()).into_iter().enumerate().map(|(i, b)| {
+            let raw = ((time - if i == 0 { 0. } else { 0.2 + i as f32 * 0.045 }) / 0.36).clamp(0., 1.);
             // Small waves, each piece in its own time.
             let float = (since * 2.6 + i as f32).sin() * 4. * raw;
-            img(SharedString::from(format!("art/launch_{n}.webp")))
-                .absolute()
-                .left(px(l * scale + w * (1. - size) / 2. + (1. - grown) * x * side))
-                .top(px(t * scale + h * (1. - size) / 2. + (1. - grown) * y * side + float))
-                .w(px(w * size))
-                .h(px(h * size))
-                .opacity((raw * 4.).min(1.))
+            place(piece("welcome", i), b, side, over(raw), if i == 0 { (1. - over(raw)) * side * 0.4 } else { float }).opacity((raw * 4.).min(1.))
         });
         let letters = "TeleLink".chars().enumerate().map(|(i, c)| {
             let raw = ((time - 0.4 - i as f32 * 0.03) / 0.26).clamp(0., 1.);
@@ -92,15 +93,44 @@ impl TeleLink {
         )
     }
 
-    /// A picture that breathes a little.
-    pub fn alive(&self, name: &'static str, size: f32) -> AnyElement {
-        let picture = art(name, size).relative();
-        if !self.motion {
-            return picture.into_any_element();
+    /// A picture whose pieces spring out of its middle, and then float, each in its own time.
+    pub fn alive(&self, name: &'static str, side: f32) -> AnyElement {
+        let short = name.trim_start_matches("art_");
+        let parts = art_parts(short.into());
+        if !self.motion || parts.is_empty() {
+            return art(name, side).into_any_element();
         }
-        picture
-            .with_animation(name, Animation::new(Duration::from_secs(5)).repeat(), |i, t| i.top(px((t * std::f32::consts::TAU).sin() * 7.)))
+        const POP: f32 = 0.8;
+        div()
+            .relative()
+            .flex_none()
+            .size(px(side))
+            .child(glow(self.p.accent, side).with_animation((name, parts.len()), Animation::new(Duration::from_secs(5)).repeat(), |d, t| d.opacity(0.75 + (t * TAU).sin() * 0.25)))
+            .children(parts.into_iter().enumerate().map(|(i, b)| {
+                let wait = (i as f32 * 0.07).min(0.7);
+                let long = POP + wait;
+                let phase = i as f32 * 1.7;
+                let small = (b.right - b.left).max(b.bottom - b.top) < 100.;
+                let reach = if i == 0 { 4. } else { 8. };
+                let turn = Duration::from_millis(4200 + 550 * (i as u64 % 4));
+                piece(short, i).with_animations((name, i), vec![Animation::new(Duration::from_secs_f32(long)), Animation::new(turn).repeat()], move |e, stage, t| {
+                    if stage == 0 {
+                        let raw = ((t * long - wait) / POP).clamp(0., 1.);
+                        return place(e, b, side, over(raw), 0.).opacity((raw * 4.).min(1.));
+                    }
+                    // It starts where the first part ended.
+                    let wave = (t * TAU + phase).sin() - phase.sin();
+                    place(e, b, side, 1., wave * reach * side / 300.).opacity(if small { 1. - (t * TAU).sin().powi(2) * 0.45 } else { 1. })
+                })
+            }))
             .into_any_element()
+    }
+
+    /// Loads the pieces of the next page's picture, so that they are there when it opens.
+    pub fn soon(&self, name: &str) -> Div {
+        let short = name.trim_start_matches("art_");
+        let parts = if self.motion { art_parts(short.into()).len() } else { 0 };
+        div().absolute().size(px(1.)).overflow_hidden().opacity(0.).children((0..parts).map(|i| piece(short, i).size(px(1.))))
     }
 
     pub fn words(&self, title: impl Into<SharedString>, text: impl Into<SharedString>) -> AnyElement {
@@ -115,8 +145,8 @@ impl TeleLink {
             .into_any_element()
     }
 
-    /// What somebody agrees to by logging in.
-    fn papers(&self) -> Div {
+    /// What somebody agrees to. It stands on every page before the chats.
+    pub fn papers(&self, by: &'static str) -> Div {
         let link = |id: &'static str, text: &'static str, name: &'static str| {
             self.tap(id, text)
                 .text_color(self.p.accent)
@@ -127,10 +157,12 @@ impl TeleLink {
         };
         div()
             .flex()
-            .gap(px(4.))
+            .flex_wrap()
+            .justify_center()
+            .gap_x(px(4.))
             .text_size(self.t(13.))
             .text_color(self.p.muted)
-            .child("By logging in you agree to TeleLink's")
+            .child(format!("By {by} you agree to TeleLink's"))
             .child(link("terms", "terms", "TERMS"))
             .child("and")
             .child(link("privacy-policy", "privacy policy", "PRIVACY"))
@@ -148,7 +180,9 @@ impl TeleLink {
 
     pub fn welcome(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.p;
-        let step = self.step.min(CARDS.len());
+        // Nothing else opens before the terms and the privacy policy are accepted.
+        let agreed = self.choices.agreed;
+        let step = if agreed { self.step.min(CARDS.len()) } else { 0 };
         let last = step == CARDS.len();
         // The colours are kept by an account's engine, so without one there is nothing to choose yet.
         let choice = self.engine.is_some();
@@ -162,6 +196,7 @@ impl TeleLink {
                 .child(self.words(*title, *text))
                 // Telegram asks every independent app to say this up front.
                 .when(step == 0, |d| d.child(div().text_size(self.t(14.)).text_color(p.muted).child("An independent app that uses the Telegram API. It is not made by Telegram.")))
+                .when(!agreed, |d| d.child(self.papers("continuing")))
         } else {
             div()
                 .flex()
@@ -178,7 +213,8 @@ impl TeleLink {
             .flex()
             .flex_col()
             .items_center()
-            .child(div().w_full().h(px(44.)).px(px(16.)).flex().justify_end().when(!last, |d| d.child(self.quiet("skip", "Skip").on_click(cx.listener(|this, _, _, cx| this.welcomed(cx))))))
+            .child(self.soon(CARDS.get(step + 1).map_or("art_private", |c| c.0)))
+            .child(div().w_full().h(px(44.)).px(px(16.)).flex().justify_end().when(!last && agreed, |d| d.child(self.quiet("skip", "Skip").on_click(cx.listener(|this, _, _, cx| this.welcomed(cx))))))
             .child(div().flex_1().min_h_0().flex().items_center().child(arrive(self.motion, ("card", step), 0., body.relative())))
             .child(div().p(px(16.)).flex().gap(px(7.)).children((0..=CARDS.len()).map(|i| div().h(px(8.)).w(px(if i == step { 26. } else { 8. })).rounded_full().bg(if i == step { p.accent } else { alpha(p.muted, 0.35) }))))
             .child(
@@ -192,9 +228,13 @@ impl TeleLink {
                             cx.notify();
                         })))
                     })
-                    .child(self.pill("next", if last { "Start" } else { "Next" }).w(px(220.)).on_click(cx.listener(move |this, _, _, cx| {
+                    .child(self.pill("next", if !agreed { "Agree and continue" } else if last { "Start" } else { "Next" }).w(px(220.)).on_click(cx.listener(move |this, _, _, cx| {
                         if last {
                             return this.welcomed(cx);
+                        }
+                        if !agreed {
+                            this.choices.agreed = true;
+                            this.choices.save();
                         }
                         this.step = step + 1;
                         cx.notify();
@@ -262,7 +302,6 @@ impl TeleLink {
                     .child(self.words("Your phone number", "Telegram sends a code to a device where you are signed in, or by text message."))
                     .child(ask("Send code", cx))
                     .child(self.quiet("use-qr", "Scan a code with my phone instead").on_click(on_engine(|e| e.use_qr(), cx)))
-                    .child(self.papers()),
             ),
             Some(Login::Code { sent_to }) => (
                 2,
@@ -293,8 +332,7 @@ impl TeleLink {
                                 e.log_out();
                             }
                             cx.notify();
-                        })))
-                        .child(self.papers()),
+                        }))),
                 )
             }
             Some(Login::Unsupported { reason }) => (7, page.child(self.alive("art_empty", 200.)).child(self.words("One more step elsewhere", reason.clone()))),
@@ -310,6 +348,8 @@ impl TeleLink {
         } else {
             page
         };
+        let asks = matches!(step, Some(Login::Phone | Login::Qr { .. } | Login::Code { .. } | Login::Password { .. } | Login::Email | Login::EmailCode { .. }));
+        let page = page.when(asks, |d| d.child(self.papers("logging in")));
         let page = if several {
             page.child(self.quiet("other-account", "Back to my other account").on_click(cx.listener(|this, _, window, cx| {
                 this.drop_account(window, cx);

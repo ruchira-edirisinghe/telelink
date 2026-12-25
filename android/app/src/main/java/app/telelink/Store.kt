@@ -82,7 +82,8 @@ class Store(private val app: Application) {
     fun keepApi(key: ApiKey): Boolean {
         if (!runCatching { keepApi(folder, DatabaseKey.get(app), key) }.getOrDefault(false)) return false
         api = key
-        closeGuide()
+        // The page that says it worked. The login waits behind it.
+        openGuide(uniffi.telelink_core.apiSteps().size + 2)
         // The database belongs to the running engine, so it takes them over itself.
         engine?.changeApi(key) ?: start(false)
         return true
@@ -439,6 +440,9 @@ class Store(private val app: Application) {
         } else engine?.setSetting(page, row, values)
     }
 
+    /** The terms and the privacy policy were accepted. */
+    var agreed by mutableStateOf(prefs.getBoolean("agreed", false)); private set
+    fun agree() { agreed = true; prefs.edit { putBoolean("agreed", true) } }
     fun welcomed() { welcomed = true; prefs.edit { putBoolean("welcomed", true) } }
     fun prepared() { prepared = true; prefs.edit { putBoolean("prepared", true) } }
 
