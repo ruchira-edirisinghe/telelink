@@ -422,6 +422,7 @@ impl Engine {
             self.inner.load_ad(chat_id);
         }
         self.inner.load_commands(chat_id);
+        self.inner.load_admins(chat_id);
         // What is already on the device comes first, then whatever the server has.
         for only_local in [true, false] {
             self.inner.history(chat_id, 0, only_local);
@@ -1301,12 +1302,20 @@ impl Inner {
         }
     }
 
-    fn may_download(&self, pref: &str) -> bool {
-        match settings::pref(&lock(&self.prefs), pref).as_str() {
-            "always" => true,
-            "wifi" => *lock(&self.network) != Network::Mobile,
-            _ => false,
+    /// Who runs a group, for the small word next to their names.
+    fn load_admins(&self, chat_id: i64) {
+        if lock(&self.state).chats.get(&chat_id).is_none_or(|c| c.kind != Some(ChatKind::Group)) {
+            return;
         }
+        self.call(json!({"@type": "getChatAdministrators", "chat_id": chat_id}), move |me, v| {
+            let Some(all) = v["administrators"].as_array() else { return };
+            let roles = all.iter().map(|a| {
+                let own = text(&a["custom_title"]);
+                (int(&a["user_id"]), if !own.is_empty() { own } else if a["is_owner"] == true { "owner".into() } else { "admin".into() })
+            });
+            lock(&me.state).admins.insert(chat_id, roles.collect());
+            me.emit(Change::Messages { chat_id });
+        });
     }
 
     /// Downloads what the open chat shows, and looks up the messages it quotes.
@@ -1317,6 +1326,12 @@ impl Inner {
             let s = lock(&self.state);
             if s.open != Some(chat_id) {
                 return;
+            }
+            let Some(scope) = s.chats.get(&chat_id).map(|c| s.kind(c)) else { return };
+            let may = |what: &str, size: i64| settings::downloads(&prefs, scope, chat_id, what, size, mobile);
+            if scope == ChatKind::Group {
+                let senders: std::collections::HashSet<i64> = s.messages.get(&chat_id).into_iter().flat_map(|m| m.values()).filter(|m| !m.outgoing).map(|m| m.sender_id).collect();
+                files.extend(senders.iter().filter_map(|u| s.users.get(u)).map(|u| u.photo_file).filter(|f| *f != 0 && s.files.get(f).is_some_and(|f| f.path.is_none() && !f.active)));
             }
             let missing = |id: i64| id != 0 && s.files.get(&id).is_some_and(|f| f.path.is_none() && !f.active);
             for m in s.messages.get(&chat_id).into_iter().flat_map(|m| m.values()) {
@@ -1779,6 +1794,9 @@ impl Inner {
             s.chats.get_mut(chat)?.avatar = Some(path.clone());
             return Some(Change::Chats);
         }
+        if new.path.is_some() && s.face_files.contains_key(&id) {
+            return s.open.map(|chat_id| Change::Messages { chat_id });
+        }
         // Progress is reported in steps of a tenth, so a fast download does not redraw the chat all the time.
         let tenth = |f: &FileRec| f.moved * 10 / f.size.max(1);
         let same = old.is_some_and(|o| o.path == new.path && o.active == new.active && tenth(&o) == tenth(&new));
@@ -1868,8 +1886,13 @@ impl Inner {
                 s.users.insert(me, user);
             }
             "updateUser" => {
-                let u = &v["user"];
-                s.users.insert(int(&u["id"]), parse::user(u));
+                let (id, small) = (int(&v["user"]["id"]), &v["user"]["profile_photo"]["small"]);
+                s.users.insert(id, parse::user(&v["user"]));
+                let number = int(&small["id"]);
+                if number != 0 {
+                    s.files.entry(number).or_insert_with(|| file(small));
+                    s.face_files.insert(number, id);
+                }
             }
             "updateUserStatus" => {
                 s.users.get_mut(&int(&v["user_id"]))?.online = kind(&v["status"]) == "userStatusOnline";
@@ -2081,6 +2104,11 @@ fn positions(c: &mut ChatRec, v: &Value) {
     }
 }
 
+/// A person's or a chat's number. Chats have negative ones, so the two never meet.
+fn sender_id(v: &Value) -> i64 {
+    if v["user_id"].is_null() { int(&v["chat_id"]) } else { int(&v["user_id"]) }
+}
+
 fn sender(s: &State, m: &Value) -> String {
     let v = &m["sender_id"];
     match kind(v) {
@@ -2145,6 +2173,9 @@ fn message(s: &State, m: &Value) -> MessageRow {
         id: int(&m["id"]),
         chat_id,
         sender: sender(s, m),
+        sender_id: sender_id(&m["sender_id"]),
+        face: None,
+        role: String::new(),
         text: c.text,
         time: int(&m["date"]),
         outgoing: m["is_outgoing"] == true,

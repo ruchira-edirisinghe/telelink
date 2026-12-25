@@ -352,6 +352,22 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
         ])]),
         "privacy" => {
             let password = get("password")["has_password"] == true;
+            let mut mine = vec![toggle("app-lock", "App lock", "Ask for this device's fingerprint, face or PIN", on("app-lock"))];
+            if on("app-lock") {
+                mine.push(choice("pref/lock-after", "Lock when I'm away for", "timer", &[("0", "No time at all"), ("60", "1 minute"), ("300", "5 minutes"), ("3600", "1 hour")], p("lock-after")));
+            }
+            ("Privacy", vec![
+                section("On this device", if on("app-lock") { "" } else { "Off. TeleLink never asks for a password unless you turn this on." }, mine),
+                section("Your account", "", vec![
+                    link("visible", "Who can see and reach me", "Last seen, photo, number, calls", "eye"),
+                    link("password", "Two-step password", if password { "On" } else { "Off" }, "key"),
+                    link("devices", "Devices", "Where you are logged in", "devices"),
+                    link("blocked", "Blocked people", "", "prohibit"),
+                ]),
+                section("", "", vec![link("privacy-more", "More", "Self-deleting messages, strangers, websites", "sliders-horizontal")]),
+            ])
+        }
+        "visible" => {
             let who = PRIVACY.iter().map(|(id, title, _, icon)| {
                 let rules = get(&format!("privacy/{id}"));
                 let all = [("all", "Everybody"), ("contacts", "My contacts"), ("none", "Nobody")];
@@ -363,17 +379,8 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
                 }
                 r
             });
-            let archive = get("archive");
-            ("Privacy and security", vec![
-                section("Security", "The app lock asks for your fingerprint, face or PIN when you come back. It is for this device only.", vec![
-                    choice("pref/lock", "App lock", "lock", &[("off", "Off"), ("0", "As soon as I leave"), ("60", "After 1 minute"), ("300", "After 5 minutes"), ("3600", "After 1 hour")], p("lock")),
-                    link("password", "Two-step verification", if password { "On" } else { "Off" }, "key"),
-                    choice("auto-delete", "Auto-delete messages in new chats", "timer", &[("0", "Off"), ("86400", "After 1 day"), ("604800", "After 1 week"), ("2678400", "After 1 month")], int(&get("auto-delete")["time"]).to_string()),
-                    link("blocked", "Blocked people", "", "prohibit"),
-                    link("devices", "Devices", "", "devices"),
-                    link("websites", "Logged-in websites", "", "globe"),
-                ]),
-                section("Who can see or use my", "Exceptions you set in another Telegram app are kept.", who.collect()),
+            ("Who can see me", vec![
+                section("", "Exceptions you set in another Telegram app are kept.", who.collect()),
                 section("", "When this is off, you can't see other people's read times either.", vec![
                     toggle("read-date", "Show when I read messages", "", get("read-date")["show_read_date"] == true),
                 ]),

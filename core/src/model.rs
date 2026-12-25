@@ -316,6 +316,12 @@ pub struct MessageRow {
     pub id: i64,
     pub chat_id: i64,
     pub sender: String,
+    /// The person, or the group or channel speaking in its own name.
+    pub sender_id: i64,
+    /// Their picture, once it is on this device.
+    pub face: Option<String>,
+    /// "admin", "owner" or the title a group gave them; mostly empty.
+    pub role: String,
     pub text: String,
     pub time: i64,
     pub outgoing: bool,
@@ -519,6 +525,7 @@ pub(crate) struct UserRec {
     pub online: bool,
     pub contact: bool,
     pub username: String,
+    pub photo_file: i64,
     /// Verified by Telegram, or Telegram's own support.
     pub trusted: bool,
     /// Telegram warns about this account.
@@ -751,6 +758,16 @@ impl State {
 
     /// Adds what is only known now: whether it was read and where its files are.
     fn filled(&self, mut m: MessageRow, read: i64) -> MessageRow {
+        if !m.outgoing && m.sender_id != 0 {
+            let photo = self.users.get(&m.sender_id).and_then(|u| self.files.get(&u.photo_file)).and_then(|f| f.path.clone());
+            m.face = photo.or_else(|| self.chats.get(&m.sender_id).and_then(|c| c.avatar.clone()));
+            m.role = match self.admins.get(&m.chat_id).and_then(|a| a.get(&m.sender_id)) {
+                Some(role) => role.clone(),
+                // Speaking in the group's own name is something only its admins can do.
+                None if m.sender_id == m.chat_id && self.chats.get(&m.chat_id).is_some_and(|c| c.kind == Some(ChatKind::Group)) => "admin".into(),
+                None => String::new(),
+            };
+        }
         {
                 if m.delivery == Delivery::Sent && m.id <= read {
                     m.delivery = Delivery::Read;
