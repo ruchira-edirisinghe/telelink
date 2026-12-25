@@ -13,6 +13,7 @@ put() { # <folder that becomes />
     install -m 644 tdlib/linux/libtdjson.so "$1/usr/lib/telelink/libtdjson.so"
     ln -s ../lib/telelink/telelink "$1/usr/bin/telelink"
     install -m 644 LICENSE "$1/usr/share/doc/telelink/copyright"
+    install -m 644 NOTICE THIRD-PARTY-NOTICES.txt LICENSES/LGPL-3.0.txt "$1/usr/share/doc/telelink/"
     for size in 64 128 256 512; do
         mkdir -p "$1/usr/share/icons/hicolor/${size}x$size/apps"
         convert assets/brand/icon.png -resize "${size}x$size" "$1/usr/share/icons/hicolor/${size}x$size/apps/telelink.png"
@@ -52,7 +53,7 @@ mkdir -p dist
 dpkg-deb --root-owner-group --build "$work/deb" "dist/telelink_${version}_amd64.deb" > /dev/null
 
 mkdir "$work/TeleLink-$version"
-cp target/release/telelink tdlib/linux/libtdjson.so LICENSE assets/brand/icon.png "$work/TeleLink-$version/"
+cp target/release/telelink tdlib/linux/libtdjson.so LICENSE NOTICE THIRD-PARTY-NOTICES.txt LICENSES/LGPL-3.0.txt assets/brand/icon.png "$work/TeleLink-$version/"
 tar -C "$work" -czf "dist/TeleLink-$version-linux-x86_64.tar.gz" "TeleLink-$version"
 
 put "$work/app"
