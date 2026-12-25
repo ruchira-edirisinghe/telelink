@@ -55,7 +55,7 @@ impl Engine {
             return vec![];
         }
         let path = |f: i64| s.files.get(&f).and_then(|f| f.path.clone());
-        s.pictures.1.iter().cloned().map(|p| Picture { path: path(p.file), thumb: path(p.thumb_file), ..p }).collect()
+        s.pictures.1.iter().map(|p| Picture { path: path(p.file), thumb: path(p.thumb_file), ..p.clone() }).collect()
     }
 
     pub fn load_pictures(&self, chat_id: i64) {

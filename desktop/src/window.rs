@@ -1968,7 +1968,7 @@ pub fn last_seen(seen: i64, now: i64) -> Option<String> {
 pub fn many(n: u32) -> String {
     let text = n.to_string();
     text.char_indices().fold(String::new(), |mut out, (i, c)| {
-        if i > 0 && (text.len() - i) % 3 == 0 {
+        if i > 0 && (text.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);

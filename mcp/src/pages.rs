@@ -2,7 +2,7 @@
 //! same way. Their ids begin with "ai".
 
 use crate::away::{DAYS, MOST, Schedule, local};
-use crate::config::{Config, Desk, Entry, FOOTER, List, Policy, Ref, bad_desk, bad_footer, bad_name, bare_name};
+use crate::config::{Config, Entry, FOOTER, List, Policy, Ref, bad_desk, bad_footer, bad_name, bare_name};
 use crate::service::{Service, desk_session};
 use crate::text::{cut, field, minutes, one_line};
 use serde_json::json;
@@ -540,7 +540,7 @@ impl Service {
                 if bad_desk(&n) {
                     return Err("Use a short name of letters, digits, - and _.".into());
                 }
-                c.desks.entry(n).or_insert_with(Desk::default);
+                c.desks.entry(n).or_default();
             }
             "ai-desk-gone" => {
                 c.desks.remove(rest);
