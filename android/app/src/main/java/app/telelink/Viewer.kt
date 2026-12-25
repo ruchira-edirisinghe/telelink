@@ -1,5 +1,9 @@
 package app.telelink
 
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import androidx.compose.foundation.layout.aspectRatio
 import android.content.ContentValues
 import android.content.Context
 import android.os.Build
@@ -24,7 +28,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -76,8 +79,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.io.File
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.telelink_core.Body
 import uniffi.telelink_core.ChatKind
@@ -251,6 +252,8 @@ fun ProfileScreen(store: Store, call: (Talk) -> Unit) {
             line = listOfNotNull(name.ifBlank { null }?.let { "@$it" }, phone.ifBlank { null }?.let { "+$it" }).joinToString(", ")
         }
     }
+    LaunchedEffect(chat.id) { store.lookAt(chat.id) }
+    var getting by remember { mutableStateOf(false) }
     LaunchedEffect(chat.id, tab) { store.loadShared(tab) }
     DisposableEffect(Unit) { onDispose { store.closeShared() } }
     val end by remember { derivedStateOf { (scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= scroll.layoutInfo.totalItemsCount - 6 } }
@@ -266,11 +269,16 @@ fun ProfileScreen(store: Store, call: (Talk) -> Unit) {
             val wide: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(3) }
             item(span = wide) {
                 Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(5.dp), Alignment.CenterHorizontally) {
-                    Row(Modifier.fillMaxWidth()) { Round(R.drawable.ic_caret_left, "Back") { store.profile = false } }
-                    Face(chat.id, chat.title, chat.avatar, 112.dp, chat.online)
-                    Txt(chat.title, Modifier.padding(top = 8.dp), 27, FontWeight.Bold, align = androidx.compose.ui.text.style.TextAlign.Center)
+                    Box(Modifier.fillMaxWidth()) {
+                        val all = if (store.slides.first == chat.id) store.slides.second else emptyList()
+                        if (all.isEmpty()) Box(Modifier.fillMaxWidth().padding(top = 30.dp), Alignment.Center) { Face(chat.id, chat.title, chat.avatar, 128.dp, chat.online) }
+                        else Slides(store, all, chat.title)
+                        Round(R.drawable.ic_caret_left, "Back", Modifier.padding(8.dp)) { store.profile = false }
+                    }
+                    Txt(chat.title, Modifier.padding(top = 10.dp), 27, FontWeight.Bold, align = androidx.compose.ui.text.style.TextAlign.Center)
                     if (chat.spam) SpamMark()
-                    Txt(line.ifBlank { if (chat.online) "Online" else chat.kind.label.orEmpty() }, color = look.muted)
+                    presence(chat)?.let { Txt(it, color = if (chat.online) look.accent else look.muted) }
+                    if (line.isNotBlank()) Txt(line, size = 14, color = look.muted)
                     if (about.isNotBlank()) Txt(about, Modifier.padding(top = 4.dp), align = androidx.compose.ui.text.style.TextAlign.Center)
                     Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 10.dp), Arrangement.spacedBy(8.dp)) {
                         if (chat.kind == ChatKind.PERSON) {
@@ -284,14 +292,18 @@ fun ProfileScreen(store: Store, call: (Talk) -> Unit) {
                 }
             }
             item(span = wide) { Box(Modifier.padding(bottom = 8.dp)) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth().clip(Card).background(look.card).clickable(role = androidx.compose.ui.semantics.Role.Button) { tagging = true }.padding(18.dp, 14.dp), Arrangement.spacedBy(15.dp), Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().resting().clickable(role = androidx.compose.ui.semantics.Role.Button) { tagging = true }.padding(18.dp, 14.dp), Arrangement.spacedBy(15.dp), Alignment.CenterVertically) {
                     Icon(R.drawable.ic_tag, null, look.text, 22.dp)
                     Txt(if (chat.tags.isEmpty()) "Add tags" else "Tags", Modifier.weight(1f), 16, FontWeight.Medium)
                     TagMarks(chat.tags)
                 }
-                if (chat.unsaved || chat.spam) Column(Modifier.fillMaxWidth().clip(Card).background(look.card).padding(vertical = 4.dp)) { StrangerRows(store, chat, {}) { saving = true } }
+                if (chat.unsaved || chat.spam) Column(Modifier.fillMaxWidth().resting().padding(vertical = 4.dp)) { StrangerRows(store, chat, {}) { saving = true } }
+                val how = store.autoDownload(chat.id)
+                Column(Modifier.fillMaxWidth().resting().padding(vertical = 4.dp)) {
+                    SheetRow(R.drawable.ic_download_simple, "Media downloads: " + when (how) { "always" -> "Always"; "never" -> "Never"; else -> "As in the settings" }) { getting = true }
+                }
                 Privately(store, chat) { privately = it }
-                if (chat.secret == null && chat.kind != ChatKind.SAVED) Column(Modifier.fillMaxWidth().clip(Card).background(look.card).padding(vertical = 4.dp)) { SheetRow(R.drawable.ic_flag, "Report", true) { reporting = true } }
+                if (chat.secret == null && chat.kind != ChatKind.SAVED) Column(Modifier.fillMaxWidth().resting().padding(vertical = 4.dp)) { SheetRow(R.drawable.ic_flag, "Report", true) { reporting = true } }
             } } }
             item(span = wide) {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), Arrangement.spacedBy(5.dp)) {
@@ -311,7 +323,7 @@ fun ProfileScreen(store: Store, call: (Talk) -> Unit) {
                     if (m.body == Body.VIDEO) Txt(length(m.seconds), Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(CircleShape).background(Color(0x99000000)).padding(7.dp, 2.dp), 12, color = Color.White)
                 }
             } else items(found, { it.id }, { GridItemSpan(3) }) { m ->
-                Box(Modifier.fillMaxWidth().clip(Card).background(look.card).clickable(m.link != null) { m.link?.let { openLink(context, it.url) } }.padding(14.dp)) {
+                Box(Modifier.fillMaxWidth().resting().clickable(m.link != null) { m.link?.let { openLink(context, it.url) } }.padding(14.dp)) {
                     // The rows are the bubbles' own, so playing, downloading and opening work the same here.
                     val plain = m.copy(outgoing = false)
                     when (tab) {
@@ -327,6 +339,11 @@ fun ProfileScreen(store: Store, call: (Talk) -> Unit) {
             if (found.isEmpty()) item(span = wide) { Blank(R.drawable.art_media, "Nothing here yet", "What you share in this chat is collected here.") }
         }
         CallChoice(calling, chat, { calling = false }, call)
+        Sheet(getting, { getting = false }) {
+            val how = store.autoDownload(chat.id)
+            SheetTitle("Download media in this chat")
+            listOf("" to "As in the settings", "always" to "Always", "never" to "Never").forEach { (v, name) -> SheetRow(null, name, mark = how == v) { store.setAutoDownload(chat.id, v); getting = false } }
+        }
         TagSheet(store, chat.takeIf { tagging }) { tagging = false }
         Sheet(saving, { saving = false }) { SaveForm(store, chat) { saving = false } }
         ReportSheet(store, chat.id, if (reporting) emptyList() else null) { reporting = false }
@@ -338,7 +355,7 @@ fun ProfileScreen(store: Store, call: (Talk) -> Unit) {
             SheetRow(if (block) R.drawable.ic_prohibit else R.drawable.ic_trash, if (block) "Block" else "Yes", true) {
                 asking = null
                 if (block) store.ask(org.json.JSONObject("""{"@type":"setMessageSenderBlockList","sender_id":{"@type":"messageSenderUser","user_id":${chat.userId}},"block_list":{"@type":"blockListMain"}}""")) {
-                    store.problem = if (it.optString("@type") == "ok") "Blocked. You can undo it under Privacy and security." else it.optString("message", "It did not work.")
+                    store.problem = if (it.optString("@type") == "ok") "Blocked. You can undo it in the settings, under Privacy." else it.optString("message", "It did not work.")
                 } else { store.remove(chat); store.closeChat() }
             }
             SheetRow(R.drawable.ic_x, "Cancel") { asking = null }
@@ -348,8 +365,32 @@ fun ProfileScreen(store: Store, call: (Talk) -> Unit) {
 
 @Composable
 private fun Deed(icon: Int, text: String, modifier: Modifier, tap: () -> Unit) = Column(
-    modifier.clip(RoundedCornerShape(20.dp)).background(look.card).clickable(onClick = tap).padding(vertical = 12.dp), Arrangement.spacedBy(5.dp), Alignment.CenterHorizontally,
+    modifier.resting(RoundedCornerShape(20.dp)).clickable(onClick = tap).padding(vertical = 12.dp), Arrangement.spacedBy(5.dp), Alignment.CenterHorizontally,
 ) {
     Icon(icon, null, look.accent, 23.dp)
     Txt(text, size = 13, weight = FontWeight.Medium, lines = 1)
+}
+
+/** All profile pictures of somebody. They go on by themselves; a tap or a swipe moves them too. */
+@Composable
+fun Slides(store: Store, all: List<uniffi.telelink_core.Picture>, name: String, moved: (Int) -> Unit = {}) {
+    val pager = androidx.compose.foundation.pager.rememberPagerState { all.size }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val held by pager.interactionSource.let { it.collectIsDraggedAsState() }
+    LaunchedEffect(all.map { it.file }) { store.want(all.take(12).flatMap { listOf(it.thumbFile, it.file) }) }
+    LaunchedEffect(pager.currentPage) { moved(pager.currentPage) }
+    if (all.size > 1 && LocalMotion.current) LaunchedEffect(pager.settledPage, held) { if (!held) { delay(4500); pager.animateScrollToPage((pager.currentPage + 1) % all.size) } }
+    Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(28.dp)).background(look.muted.copy(alpha = .2f))) {
+        androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxSize()) { i ->
+            Box(Modifier.fillMaxSize().pointerInput(all.size) {
+                detectTapGestures { at -> scope.launch { pager.animateScrollToPage((pager.currentPage + if (at.x < size.width / 3) all.size - 1 else 1) % all.size) } }
+            }) {
+                Picture(all[i].thumb, null, Modifier.fillMaxSize(), 320)
+                Picture(all[i].path, "Picture ${i + 1} of ${all.size} of $name", Modifier.fillMaxSize(), 1000)
+            }
+        }
+        if (all.size > 1) Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(16.dp, 12.dp), Arrangement.spacedBy(4.dp)) {
+            all.indices.forEach { Box(Modifier.weight(1f).height(3.dp).clip(CircleShape).background(Color.White.copy(alpha = if (it == pager.currentPage) .95f else .4f))) }
+        }
+    }
 }
