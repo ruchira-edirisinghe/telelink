@@ -26,7 +26,7 @@ TeleLink follows [Telegram's API terms](https://core.telegram.org/api/terms), be
 - Say on which device you tried it. The sample chats work without an account or an API ID.
 - Keep the promises in the [privacy policy](PRIVACY.md): no tracking, no ads of our own, no server of our own.
 - A change to permissions, storage, links or files also needs a change to the [threat model](docs/THREAT-MODEL.md).
-- Never commit an API ID, a key or a login, not even an old one.
+- Never commit or build in an API ID, a key or a login, not even an old one.
 - Only add code and pictures that you made or that have a licence allowing this use.
 - Your change is published under the same [licence](LICENSE) as the rest, GPL-3.0-or-later.
 
