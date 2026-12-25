@@ -586,7 +586,7 @@ impl TeleLink {
         if self.api.is_some() {
             self.start(false, window, cx);
         }
-        cx.notify();
+        self.paint(window, cx);
     }
 
     /// Slot, number, name, picture and unread messages.
