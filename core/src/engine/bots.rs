@@ -42,7 +42,7 @@ impl Engine {
                 if !said.is_empty() {
                     me.emit(Change::Problem { text: said });
                 }
-                if url.starts_with("https://") || url.starts_with("http://") {
+                if let Some(url) = crate::safe_link(url) {
                     me.emit(Change::Web { url });
                 }
             }),

@@ -57,7 +57,9 @@ pub fn buttons(markup: &Value) -> Vec<Vec<Button>> {
             "keyboardButtonTypeText" => ButtonAct::Say,
             "inlineKeyboardButtonTypeCallback" => ButtonAct::Call { data: text(&t["data"]) },
             // Without the login step the page opens like any other link.
-            "inlineKeyboardButtonTypeUrl" | "inlineKeyboardButtonTypeLoginUrl" => ButtonAct::Open { url: text(&t["url"]) },
+            "inlineKeyboardButtonTypeUrl" | "inlineKeyboardButtonTypeLoginUrl" => {
+                crate::safe_link(text(&t["url"])).map_or(ButtonAct::Other, |url| ButtonAct::Open { url })
+            }
             _ => ButtonAct::Other,
         };
         Button { text: text(&b["text"]), act }
@@ -133,9 +135,8 @@ fn sticker_media(v: &Value) -> Media {
 }
 
 fn link(v: &Value) -> Option<LinkCard> {
-    let url = text(&v["url"]);
-    (!url.is_empty()).then(|| LinkCard {
-        url,
+    Some(LinkCard {
+        url: crate::safe_link(text(&v["url"]))?,
         site: text(&v["site_name"]),
         title: text(&v["title"]),
         text: text(&v["description"]["text"]),
