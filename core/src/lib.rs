@@ -5,6 +5,7 @@ mod apikey;
 mod art;
 mod demo;
 mod engine;
+mod look;
 mod model;
 mod outgoing;
 mod parse;
@@ -19,7 +20,8 @@ mod vault;
 
 pub use art::{ArtPart, art_parts};
 pub use apikey::{ApiCheck, ApiKey, ApiStep, ApiValue, api_steps, check_api, forget_api, keep_api, kept_api};
-pub use engine::{Answer, Config, Engine, Found, Listener, Pixels, UpdateTap};
+pub use engine::{Answer, Config, Engine, Found, Listener, Pixels, Setup, UpdateTap};
+pub use look::{Colors, Theme, contrast, plain_theme};
 pub use model::*;
 pub use report::{ReportOption, ReportStep, report_request, report_step};
 pub use safety::{paper, safe_link};

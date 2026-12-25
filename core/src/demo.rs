@@ -294,6 +294,30 @@ pub fn state(account: u8) -> State {
         (row.body, row.text) = (body, if body == Body::Photo { String::new() } else { text.into() });
         s.messages.insert(chat_id, [(8, row)].into());
     }
+    // A group with people who write several messages in a row.
+    let mut group = |chat: i64, first: i64, said: &[(i64, &str, &str, i64)]| {
+        for (n, (who, name, text, minutes)) in (first..).zip(said) {
+            let mut m = blank(chat, n, name, *who == 5, t - minutes * 60);
+            (m.sender_id, m.text) = (*who, (*text).into());
+            s.messages.entry(chat).or_default().insert(n, m);
+        }
+    };
+    group(2, 1, &[
+        (4, "Kasun", "Good morning everyone", 61), (4, "Kasun", "The new screens are in the shared folder", 60), (4, "Kasun", "Please have a look before lunch", 60),
+        (6, "Asha", "On it", 48), (6, "Asha", "The colours look much better now", 47), (5, "", "I like the second one", 40), (5, "", "Let's go with that", 40),
+    ]);
+    group(2, 8, &[(6, "Asha", "the build is ready", 24)]);
+    group(8, 1, &[(17, "Amma", "Dinner is at seven", 1520), (18, "Thaththa", "I will bring the dessert", 1510)]);
+    group(8, 8, &[(17, "Amma", "call me tonight", 1500)]);
+    s.admins.insert(2, [(4, "admin".to_owned()), (6, "owner".to_owned())].into());
+    s.admins.insert(8, [(17, "admin".to_owned())].into());
+    let look = |accent: u32, mine: [u32; 2], colors: [u32; 4]| json!({"accent_color": accent,
+        "outgoing_message_fill": {"@type": "backgroundFillGradient", "top_color": mine[0], "bottom_color": mine[1]},
+        "background": {"id": "0", "type": {"@type": "backgroundTypeFill", "fill": {"@type": "backgroundFillFreeformGradient", "colors": colors}}}});
+    s.themes = vec![
+        json!({"name": "🐥", "light_settings": look(0xC98500, [0xFFF3C4, 0xFFE9A0], [0xEAA36E, 0xF0E486, 0xF29EBF, 0xE8C06E]), "dark_settings": look(0xE8B04A, [0x9A6A1E, 0x8A4F2A], [0x3A2A16, 0x4A3A1C, 0x40242E, 0x3A2F18])}),
+        json!({"name": "⛄", "light_settings": look(0x2A8FC9, [0xDDF3FF, 0xCDE8FF], [0x8DC0EB, 0xB9D1EA, 0xC6B1EF, 0xEBD7EF]), "dark_settings": look(0x6CC0F0, [0x2F6FA8, 0x3F5FA8], [0x1B2F45, 0x23384F, 0x2C2B4A, 0x1D3347])}),
+    ];
     let commands: Vec<_> = [("start", "Begin again"), ("trips", "Trips near you"), ("weather", "The weather for a place"), ("train", "The next trains"), ("help", "What this bot can do")]
         .iter().map(|(c, d)| (16, c.to_string(), d.to_string())).collect();
     s.commands.insert(2, commands[1..].to_vec());
