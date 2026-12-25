@@ -41,7 +41,7 @@ const LISTS: [(List, &str, &str, &str, &str); 4] = [
 ];
 
 fn row(id: impl Into<String>, title: impl Into<String>, detail: impl Into<String>, icon: &str, kind: RowKind) -> Row {
-    Row { id: id.into(), title: title.into(), detail: detail.into(), icon: icon.into(), kind }
+    Row { id: id.into(), title: title.into(), detail: detail.into(), icon: icon.into(), tint: 0, kind }
 }
 
 fn link(page: impl Into<String>, title: impl Into<String>, detail: impl Into<String>, icon: &str) -> Row {
@@ -63,7 +63,7 @@ fn form(id: impl Into<String>, title: impl Into<String>, detail: impl Into<Strin
 }
 
 fn section(title: &str, note: impl Into<String>, rows: Vec<Row>) -> Section {
-    Section { title: title.into(), note: note.into(), rows }
+    Section { title: title.into(), note: note.into(), chart: vec![], rows }
 }
 
 fn count(n: usize, one: &str, many: &str) -> String {
@@ -299,7 +299,7 @@ impl Service {
             }
             _ => ("AI assistants".into(), self.first_page(c, a, &list)),
         };
-        Page { id: id.into(), title, loading: false, sections }
+        Page { id: id.into(), title, loading: false, intro: String::new(), picture: String::new(), sections }
     }
 
     fn first_page(&self, c: &Config, a: &Around, list: &dyn Fn(&str, &str, &str, &str, &[Ref]) -> Row) -> Vec<Section> {
