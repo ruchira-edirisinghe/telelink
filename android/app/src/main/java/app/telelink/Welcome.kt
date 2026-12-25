@@ -51,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -152,7 +153,7 @@ fun LoginScreen(store: Store) {
                 when (step) {
                     null -> {
                         Art(R.drawable.art_welcome, 250.dp)
-                        Words("Look around", "Logging in needs a Telegram API ID, which this build does not have.")
+                        Words("Look around", "The chat database could not be opened.")
                     }
                     is Login.Phone -> {
                         Image(painterResource(R.drawable.brand), "TeleLink", Modifier.size(104.dp))
@@ -183,6 +184,8 @@ fun LoginScreen(store: Store) {
                     }
                     else -> { Image(painterResource(R.drawable.brand), null, Modifier.size(104.dp)); Words("Opening", "This only takes a moment.") }
                 }
+                // One set of details serves every account, so it stays once one of them is logged in.
+                if (step is Login.Phone && store.accounts.size == 1) Quiet("Change my API details") { store.changeApi() }
                 if (store.accounts.size > 1) Quiet("Back to my other account") { store.dropAccount() }
                 else if (step == null || step is Login.Phone || step is Login.Unsupported) Quiet("Look around with sample chats") { store.start(true) }
             }
@@ -207,10 +210,10 @@ private fun Papers() {
 }
 
 @Composable
-private fun Quiet(text: String, tap: () -> Unit) = Txt(text, Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = tap).padding(18.dp, 12.dp), 16, FontWeight.SemiBold, look.accent)
+fun Quiet(text: String, color: Color = look.accent, tap: () -> Unit) = Txt(text, Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = tap).padding(18.dp, 12.dp), 16, FontWeight.SemiBold, color)
 
 @Composable
-private fun Words(title: String, text: String) {
+fun Words(title: String, text: String) {
     Txt(title, size = 31, weight = FontWeight.Bold, align = TextAlign.Center)
     Txt(text, Modifier.padding(bottom = 6.dp), 16, color = look.muted, align = TextAlign.Center)
 }

@@ -7,12 +7,6 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// The Telegram API keys live outside git. Without them the app still opens with sample chats.
-val secrets = Properties().apply {
-    val file = rootProject.file("../secrets.properties")
-    if (file.exists()) file.inputStream().use { load(it) }
-}
-
 // The release key stays outside git. Without android/keystore.properties a release build is unsigned.
 val key = Properties().apply { rootProject.file("keystore.properties").takeIf { it.exists() }?.inputStream()?.use(::load) }
 
@@ -26,8 +20,6 @@ android {
         targetSdk = 36
         versionCode = 3
         versionName = "0.3.0"
-        buildConfigField("int", "API_ID", secrets.getProperty("api_id").orEmpty().trim().ifEmpty { "0" })
-        buildConfigField("String", "API_HASH", "\"${secrets.getProperty("api_hash").orEmpty().trim()}\"")
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
     signingConfigs {

@@ -34,6 +34,7 @@ import uniffi.telelink_core.Login
 import uniffi.telelink_core.MessageRow
 import uniffi.telelink_core.Ad
 import uniffi.telelink_core.Answer
+import uniffi.telelink_core.ApiKey
 import uniffi.telelink_core.CallProtocol
 import uniffi.telelink_core.CallStage
 import uniffi.telelink_core.Folder
@@ -50,6 +51,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import org.json.JSONObject
 import uniffi.telelink_core.Network as Net
+import uniffi.telelink_core.keepApi
+import uniffi.telelink_core.keptApi
 
 class TeleLinkApp : Application() {
     val store by lazy { Store(this) }
@@ -64,7 +67,40 @@ class Store(private val app: Application) {
     private var front = false
     private var net = Net.OTHER
 
-    val hasKeys = BuildConfig.API_ID != 0 && BuildConfig.API_HASH.isNotEmpty()
+    private val folder = app.filesDir.resolve("telegram").path
+    /** The API details of the user's own Telegram app. Without them only the sample chats can be shown. */
+    var api by mutableStateOf(runCatching { keptApi(folder, DatabaseKey.get(app)) }.getOrNull()); private set
+    /** The open page of the guide to these details. Kept, because Android may close the app while the browser is in front. */
+    var guide by mutableStateOf(prefs.getInt("guide", -1).takeIf { it >= 0 }); private set
+    val needsGuide get() = !demo && (api == null || guide != null)
+
+    fun openGuide(page: Int) { guide = page; prefs.edit { putInt("guide", page) } }
+    fun changeApi() = openGuide(uniffi.telelink_core.apiSteps().size + 1)
+    fun closeGuide() { guide = null; prefs.edit { remove("guide") } }
+    fun skipGuide() { closeGuide(); start(true); problem = "These are sample chats. Settings, Leave sample chats brings you back." }
+
+    fun keepApi(key: ApiKey): Boolean {
+        if (!runCatching { keepApi(folder, DatabaseKey.get(app), key) }.getOrDefault(false)) return false
+        api = key
+        closeGuide()
+        // The database belongs to the running engine, so it takes them over itself.
+        engine?.changeApi(key) ?: start(false)
+        return true
+    }
+
+    fun forgetApi() {
+        uniffi.telelink_core.forgetApi(folder)
+        stop()
+        api = null
+        closeGuide()
+    }
+
+    private fun stop() {
+        engines.values.forEach { it.shutDown() }
+        engines.clear()
+        engine = null
+        started = false
+    }
 
     var demo by mutableStateOf(prefs.getBoolean("demo", false)); private set
     var started by mutableStateOf(false); private set
@@ -154,9 +190,9 @@ class Store(private val app: Application) {
         Engine(
             Config(
                 demo = sample,
-                apiId = BuildConfig.API_ID,
-                apiHash = BuildConfig.API_HASH,
-                dataDir = app.filesDir.resolve("telegram").path,
+                apiId = api?.id ?: 0,
+                apiHash = api?.hash.orEmpty(),
+                dataDir = folder,
                 account = slot.toUByte(),
                 key = DatabaseKey.get(app),
                 tdlibPath = "libtdjson.so",
@@ -237,16 +273,13 @@ class Store(private val app: Application) {
     }
 
     fun leaveDemo() {
-        engines.values.forEach { it.shutDown() }
-        engines.clear()
-        engine = null
-        started = false
+        stop()
         demo = false
         open = null
         pages.clear()
         remember(listOf(0), 0)
         prefs.edit { putBoolean("demo", false) }
-        if (hasKeys) start(false)
+        if (api != null) start(false)
     }
 
     private fun refresh(change: Change) {
@@ -479,7 +512,7 @@ class Store(private val app: Application) {
                 }
             },
         )
-        if (demo || hasKeys) start(demo)
+        if (demo || api != null) start(demo)
         // A start is like coming back after a long time.
         locked = lockAfter != null
         kotlin.concurrent.thread { sweepOutbox(app) }
