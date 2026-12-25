@@ -189,7 +189,7 @@ class Stay : Service() {
         val app = application as TeleLinkApp
         val busy = app.store.calling.active
         var type = 0
-        if (Build.VERSION.SDK_INT >= 34) type = ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING
+        if (Build.VERSION.SDK_INT >= 34) type = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         // Android only lets a closed app use the microphone when its service says so.
         if (busy && Build.VERSION.SDK_INT >= 30) {
             fun has(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
