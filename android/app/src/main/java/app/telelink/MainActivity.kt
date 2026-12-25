@@ -210,6 +210,7 @@ fun TeleLink(store: Store, answer: Boolean, answered: () -> Unit) {
         // Screen readers must not read out what the lock covers.
         Box(if (covered) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
         if (!store.welcomed) Onboarding(store)
+        else if (store.needsGuide) ApiGuide(store)
         else if (!store.started || store.login != Login.Ready) LoginScreen(store)
         else {
             // The list steps back a little while a chat comes in over it.
