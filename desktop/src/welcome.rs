@@ -116,6 +116,27 @@ impl TeleLink {
             .into_any_element()
     }
 
+    /// What somebody agrees to by logging in.
+    fn papers(&self) -> Div {
+        let link = |id: &'static str, text: &'static str, name: &'static str| {
+            self.tap(id, text)
+                .text_color(self.p.accent)
+                .font_weight(FontWeight::SEMIBOLD)
+                .hover(|s| s.opacity(0.75))
+                .child(text)
+                .on_click(move |_, _, cx| crate::files::open_link(&telelink_core::paper(name.into()), cx))
+        };
+        div()
+            .flex()
+            .gap(px(4.))
+            .text_size(self.t(13.))
+            .text_color(self.p.muted)
+            .child("By logging in you agree to TeleLink's")
+            .child(link("terms", "terms", "TERMS"))
+            .child("and")
+            .child(link("privacy-policy", "privacy policy", "PRIVACY"))
+    }
+
     fn quiet(&self, id: &'static str, text: &'static str) -> Tap {
         self.tap(id, text).px(px(16.)).py(px(9.)).rounded_full().hover(|s| s.bg(alpha(self.p.accent, 0.12))).text_color(self.p.accent).font_weight(FontWeight::SEMIBOLD).child(text)
     }
@@ -241,7 +262,8 @@ impl TeleLink {
                 page.child(brand())
                     .child(self.words("Your phone number", "Telegram sends a code to a device where you are signed in, or by text message."))
                     .child(ask("Send code", cx))
-                    .child(self.quiet("use-qr", "Scan a code with my phone instead").on_click(on_engine(|e| e.use_qr(), cx))),
+                    .child(self.quiet("use-qr", "Scan a code with my phone instead").on_click(on_engine(|e| e.use_qr(), cx)))
+                    .child(self.papers()),
             ),
             Some(Login::Code { sent_to }) => (
                 2,
@@ -272,7 +294,8 @@ impl TeleLink {
                                 e.log_out();
                             }
                             cx.notify();
-                        }))),
+                        })))
+                        .child(self.papers()),
                 )
             }
             Some(Login::Unsupported { reason }) => (7, page.child(self.alive("art_empty", 200.)).child(self.words("One more step elsewhere", reason.clone()))),

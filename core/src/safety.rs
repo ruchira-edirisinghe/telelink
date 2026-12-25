@@ -34,6 +34,12 @@ pub fn safe_link(url: String) -> Option<String> {
     Some(out)
 }
 
+/// Where the app's own terms ("TERMS") and privacy policy ("PRIVACY") are.
+#[uniffi::export]
+pub fn paper(name: String) -> String {
+    format!("{}/blob/main/{name}.md", env!("CARGO_PKG_REPOSITORY"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

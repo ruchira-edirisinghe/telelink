@@ -39,6 +39,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -54,13 +55,21 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import uniffi.telelink_core.paper
 import kotlin.math.abs
 import kotlinx.coroutines.launch
 import uniffi.telelink_core.Login
@@ -148,6 +157,7 @@ fun LoginScreen(store: Store) {
                     is Login.Phone -> {
                         Image(painterResource(R.drawable.brand), "TeleLink", Modifier.size(104.dp))
                         Ask("Your phone number", "Telegram sends a code to a device where you are signed in, or by text message.", "+94 77 123 4567", KeyboardType.Phone, "Send code") { store.phone(it) }
+                        Papers()
                     }
                     is Login.Code -> {
                         Art(R.drawable.art_code, 210.dp)
@@ -178,6 +188,22 @@ fun LoginScreen(store: Store) {
             }
         }
     }
+}
+
+@Composable
+private fun Papers() {
+    val context = LocalContext.current
+    val link = TextLinkStyles(SpanStyle(color = look.accent, fontWeight = FontWeight.SemiBold))
+    val text = remember(look) {
+        buildAnnotatedString {
+            append("By logging in you agree to TeleLink's ")
+            withLink(LinkAnnotation.Clickable("terms", link) { openLink(context, paper("TERMS")) }) { append("terms") }
+            append(" and ")
+            withLink(LinkAnnotation.Clickable("privacy", link) { openLink(context, paper("PRIVACY")) }) { append("privacy policy") }
+            append(".")
+        }
+    }
+    BasicText(text, Modifier.padding(horizontal = 10.dp), TextStyle(color = look.muted, fontSize = 14.sp, lineHeight = 20.sp, fontFamily = Onest, textAlign = TextAlign.Center))
 }
 
 @Composable

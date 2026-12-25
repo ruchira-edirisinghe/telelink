@@ -516,12 +516,19 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
             ])
         }
         "help" => ("Help", vec![
-            section("", "", vec![
-                link("open:https://telegram.org/faq", "Telegram questions and answers", "", "question"),
-                link("open:https://telegram.org/privacy", "Privacy policy", "", "shield-check"),
-                link("open:https://telegram.org/tos", "Terms of service", "", "file"),
+            section("TeleLink", "TeleLink is a free, open source and independent app that uses the Telegram API. It is not made by Telegram.", vec![
+                link(&format!("open:{REPO}"), "Source code", "Free for everyone under the GPL", "globe"),
+                link(&format!("open:{REPO}/blob/main/PRIVACY.md"), "Privacy policy", "", "shield-check"),
+                link(&format!("open:{REPO}/blob/main/TERMS.md"), "Terms of use", "", "file"),
+                link(&format!("open:{REPO}/blob/main/THIRD-PARTY-NOTICES.txt"), "Open source licences", "", "article"),
+                link(&format!("open:{REPO}/issues"), "Tell us about a problem", "", "chat-circle"),
+                link(&format!("open:{REPO}/blob/main/SECURITY.md"), "Report a security problem", "In private", "lock"),
             ]),
-            section("", "TeleLink is an independent app that uses the Telegram API. It is not made by Telegram.", vec![]),
+            section("Telegram", "", vec![
+                link("open:https://telegram.org/faq", "Questions and answers", "", "question"),
+                link("open:https://telegram.org/privacy", "Telegram's privacy policy", "", "shield-check"),
+                link("open:https://telegram.org/tos", "Telegram's terms of service", "", "file"),
+            ]),
         ]),
         f if f.starts_with("folder/") => {
             let v = get(f);
@@ -565,6 +572,8 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
     };
     Page { id: id.into(), title: title.into(), loading, sections }
 }
+
+const REPO: &str = env!("CARGO_PKG_REPOSITORY");
 
 pub const THEMES: [(&str, &str); 8] = [
     ("lagoon", "Lagoon"), ("neon", "Neon"), ("classic", "Classic blue"), ("orchid", "Orchid"),
