@@ -65,10 +65,27 @@ Filename: "{app}\telelink.exe"; Description: "{cm:LaunchProgram,{#Name}}"; Flags
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\app.telelink"; Flags: dontcreatekey uninsdeletekey
 
 [Code]
+// The app is closed by now, AppMutex sees to that. What still runs only waits between an AI assistant and
+// the app, and would keep the program from being replaced. The assistant starts it again when it needs it.
+procedure StopHelpers;
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM telelink.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  StopHelpers;
+  Result := '';
+end;
+
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 var
   Code: Integer;
 begin
+  if Step = usUninstall then
+    StopHelpers;
   // A silent uninstall keeps the data.
   if (Step = usPostUninstall) and not UninstallSilent then
     if MsgBox('Remove your TeleLink data from this PC too?' + #13#10#13#10 +
