@@ -517,12 +517,22 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
         }
         // The engine knows the number and fills it in.
         "api" => return api_page(0),
+        "about" => ("About TeleLink", vec![
+            section("", "TeleLink is a free, open source and independent app that uses the Telegram API. It is not made by Telegram.", vec![
+                row("version", "Version", env!("CARGO_PKG_VERSION").to_owned(), "info", RowKind::Info),
+                link(&format!("open:{MAKER}"), "Made by Ruchira Edirisinghe", "ruchiraedirisinghe.is-a.dev", "user-circle"),
+            ]),
+            section("Your rights", "", vec![
+                link(&format!("open:{}", crate::paper("PRIVACY".into())), "Privacy policy", "What TeleLink keeps, and where", "shield-check"),
+                link(&format!("open:{}", crate::paper("TERMS".into())), "Terms of use", "", "file"),
+            ]),
+            section("Open source", "", vec![
+                link(&format!("open:{REPO}"), "Source code", "Free for everyone under the GPL", "code"),
+                link(&format!("open:{REPO}/blob/main/THIRD-PARTY-NOTICES.txt"), "Open source licences", "The work TeleLink is built on", "article"),
+            ]),
+        ]),
         "help" => ("Help", vec![
-            section("TeleLink", "TeleLink is a free, open source and independent app that uses the Telegram API. It is not made by Telegram.", vec![
-                link(&format!("open:{REPO}"), "Source code", "Free for everyone under the GPL", "globe"),
-                link(&format!("open:{REPO}/blob/main/PRIVACY.md"), "Privacy policy", "", "shield-check"),
-                link(&format!("open:{REPO}/blob/main/TERMS.md"), "Terms of use", "", "file"),
-                link(&format!("open:{REPO}/blob/main/THIRD-PARTY-NOTICES.txt"), "Open source licences", "", "article"),
+            section("TeleLink", "To report a message, hold it and choose Report. To report a person, group or channel, open its profile.", vec![
                 link(&format!("open:{REPO}/issues"), "Tell us about a problem", "", "chat-circle"),
                 link(&format!("open:{REPO}/blob/main/SECURITY.md"), "Report a security problem", "In private", "lock"),
             ]),
@@ -569,6 +579,7 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
             section("", "", vec![
                 link("api", "Your Telegram API", "The details TeleLink logs in with", "key"),
                 link("help", "Help", "", "question"),
+                link("about", "About TeleLink", "Version, privacy policy, terms of use", "info"),
                 action("log-out", "Log out", "", "sign-out", "Log out of this device? Your chats stay in Telegram's cloud. Secret chats are lost.", true),
             ]),
         ]),
@@ -590,6 +601,7 @@ pub fn api_page(id: i32) -> Page {
 }
 
 const REPO: &str = env!("CARGO_PKG_REPOSITORY");
+const MAKER: &str = "https://ruchiraedirisinghe.is-a.dev/";
 
 pub const THEMES: [(&str, &str); 8] = [
     ("lagoon", "Lagoon"), ("neon", "Neon"), ("classic", "Classic blue"), ("orchid", "Orchid"),
