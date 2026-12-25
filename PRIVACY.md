@@ -2,7 +2,7 @@
 
 **Effective 26 December 2026**
 
-TeleLink is an independent app for using your Telegram account on Android, Windows and macOS, made by **Ruchira Edirisinghe**. It is not made by Telegram. This policy covers all of them.
+TeleLink is an independent app for using your Telegram account on Android, Windows, macOS and Linux, made by **Ruchira Edirisinghe**. It is not made by Telegram. This policy covers all of them.
 
 ## In short
 
@@ -17,6 +17,8 @@ TeleLink is a window to your Telegram account, so what you do in it goes to Tele
 
 - **Ordinary chats** are kept in Telegram's cloud. Telegram can technically read them.
 - **Secret chats** are encrypted from your device to the other person's. They are kept on these two devices only.
+- **Looking for GIFs** sends your search words to Telegram's own GIF bot.
+- **Your profile pictures and bio** go to Telegram when you change them.
 - **Translations and voice messages as text** are made by Telegram when you ask for them.
 - **Your API details,** the API ID and hash you made at my.telegram.org, identify the app to Telegram when it connects.
 - **Reports** about messages, people, groups or channels go to Telegram's moderators when you send one, with the reason you chose and the text you wrote.
@@ -33,7 +35,7 @@ Calls are encrypted from device to device. If a direct connection is used, both 
 - your API ID and API hash, encrypted
 - your settings, tags, spam marks and lock setting, encrypted
 - photos, videos and files you received or sent, and your own wallpapers, not encrypted
-- the key for the encryption, in Android Keystore, Windows Credential Manager or the Mac's keychain
+- the key for the encryption, in Android Keystore, Windows Credential Manager, the Mac's keychain or the password store of your Linux desktop
 - which accounts are open, and whether you accepted the terms and finished the welcome screens
 
 The SPAM tag is a guess made on your device. Nothing about it is sent anywhere. Only your own **Report** goes to Telegram.
@@ -42,11 +44,12 @@ Android's cloud backup and the copy to a new phone are switched off for TeleLink
 
 ## AI assistants on a computer
 
-TeleLink for Windows and macOS can let an AI assistant on your computer, one that speaks the Model Context Protocol, use your account. **This is off until you switch it on** in **Settings, AI assistants**, and TeleLink contains no assistant itself.
+TeleLink on a computer can let an AI assistant on your computer, one that speaks the Model Context Protocol, use your account. **This is off until you switch it on** in **Settings, AI assistants**, and TeleLink contains no assistant itself.
 
 - What a connected assistant reads leaves TeleLink: chat names, usernames, messages, files it saves for you, and who read a message. It goes to the program you connected and, with most assistants, on to the company that runs it. That company's privacy policy applies from then on. Choose one that does not train on what you give it: Telegram's API terms forbid using its data for that.
 - Other people's messages are among what it reads. Hide chats from assistants if the people in them would not want that.
 - Secret chats, Telegram's login codes and the chats you hide are never handed over.
+- A wish you give with `/tgmcp` starts the assistant program on your computer for that one chat. A wish from your phone goes there through your own Saved Messages, so Telegram's cloud holds it like any other message.
 - Your rules, saved names, guides, away replies and who got one are kept on your computer, encrypted.
 - Files an assistant saves for you go to the TeleLink folder in your Downloads, not encrypted.
 - Away replies and urgent alarms are made on your computer, without any assistant.
@@ -74,7 +77,7 @@ Links and places open in your browser or maps app. A place opens on OpenStreetMa
 
 - **Downloaded files:** Settings, Data and storage, Clear downloaded files.
 - **Everything of an account on this device:** log out in the settings. Your cloud chats stay with Telegram, secret chats are gone. Your tags stay on the device, encrypted, in case you come back.
-- **Everything of TeleLink on this device:** uninstall it, or clear its storage in Android's settings. On Windows, uninstall it and say yes when it asks about your data. If you use it without the installer, delete the app, the TeleLink folder in AppData\Local and the TeleLink entry in Credential Manager. On a Mac, delete the app, the folder TeleLink in Library/Application Support and the TeleLink entry in Keychain Access.
+- **Everything of TeleLink on this device:** uninstall it, or clear its storage in Android's settings. On Windows, uninstall it and say yes when it asks about your data. If you use it without the installer, delete the app, the TeleLink folder in AppData\Local and the TeleLink entry in Credential Manager. On a Mac, delete the app, the folder TeleLink in Library/Application Support and the TeleLink entry in Keychain Access. On Linux, remove the package or the file, the folder TeleLink in ~/.local/share and the TeleLink entry in your password store.
 - **Your Telegram account:** only Telegram can delete it, at https://my.telegram.org.
 
 The developer holds no copy, so there is nothing to request from the developer.
