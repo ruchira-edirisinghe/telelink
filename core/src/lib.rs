@@ -2,6 +2,7 @@
 //! The interface is small on purpose: call a method, wait for `Listener::changed`, read a fresh snapshot.
 
 mod apikey;
+mod art;
 mod demo;
 mod engine;
 mod model;
@@ -15,6 +16,7 @@ mod wallpaper;
 mod tdjson;
 mod vault;
 
+pub use art::{ArtPart, art_parts};
 pub use apikey::{ApiCheck, ApiKey, ApiStep, ApiValue, api_steps, check_api, forget_api, keep_api, kept_api};
 pub use engine::{Answer, Config, Engine, Found, Listener, Pixels};
 pub use model::*;
