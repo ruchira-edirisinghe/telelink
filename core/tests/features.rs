@@ -614,9 +614,12 @@ fn a_theme_brings_its_background() {
     let e = Engine::with(config(true), Arc::new(Log::default()), None);
     e.set_wallpaper(String::new(), "waves".into());
     e.set_theme("tg-night".into());
-    let t = e.theme(false);
-    assert!(t.colors.dark, "this one is always dark");
+    // It is picked by day, and the app turns dark for it.
+    let t = e.theme(e.is_dark(false, 12));
+    assert!(t.colors.dark && t.id == "tg-night");
     assert_eq!((e.wallpaper("2".into()).id.as_str(), t.wallpaper.colors.len()), ("theme", 4));
+    e.set_pref("mode".into(), "light".into());
+    assert_eq!(e.theme(e.is_dark(false, 12)).id, "tg-day");
     e.set_theme("sent:⛄".into());
     let t = e.theme(false);
     assert!(t.telegram && !t.colors.dark && t.wallpaper.colors[0] == 0x8DC0EB);

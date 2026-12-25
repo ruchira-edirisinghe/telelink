@@ -514,7 +514,7 @@ impl TeleLink {
 
     /// Every theme as a small chat on its own background.
     pub fn themes(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let now = self.pref("theme");
+        let now = self.engine.as_ref().map(|e| e.theme(self.p.dark).id).unwrap_or_default();
         let all = self.themes.clone();
         let groups = [
             ("From Telegram", all.iter().filter(|t| t.telegram && !t.id.starts_with("sent:")).cloned().collect::<Vec<_>>()),

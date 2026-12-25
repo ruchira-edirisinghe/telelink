@@ -104,6 +104,8 @@ struct Inner {
     sample: Mutex<demo::Server>,
     network: Mutex<Network>,
     slow: AtomicBool,
+    /// What the app looked like when it last asked.
+    dark: AtomicBool,
     stop: AtomicBool,
     started: Instant,
     next_id: AtomicI64,
@@ -865,6 +867,10 @@ impl Engine {
                 self.inner.keep_pref("theme-sent".into(), v.to_string());
             }
         }
+        // Whoever picks a dark theme by day wants to see it.
+        if let Some(dark) = look::fixed(&id).filter(|d| *d != self.inner.dark.load(Ordering::Relaxed)) {
+            self.inner.keep_pref("mode".into(), if dark { "dark" } else { "light" }.into());
+        }
         self.inner.keep_pref("theme".into(), id);
         self.set_pref(wallpaper::slot(""), "theme".into());
     }
@@ -937,7 +943,9 @@ impl Engine {
 
     /// Whether the app is dark now. `system` is what the device says, `hour` its local hour.
     pub fn is_dark(&self, system: bool, hour: u32) -> bool {
-        settings::dark(&lock(&self.inner.prefs), system, hour)
+        let dark = settings::dark(&lock(&self.inner.prefs), system, hour);
+        self.inner.dark.store(dark, Ordering::Relaxed);
+        dark
     }
 
     /// Marks every chat as read, except the archived ones.
@@ -1092,6 +1100,7 @@ impl Engine {
             sample: Mutex::new(sample),
             network: Mutex::new(Network::Other),
             slow: AtomicBool::new(false),
+            dark: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             started: Instant::now(),
             next_id: AtomicI64::new(1 << 40),
