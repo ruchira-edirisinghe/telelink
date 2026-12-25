@@ -116,6 +116,16 @@ const SCOPES: [(&str, &str, &str); 3] = [
     ("groups", "Groups", "notificationSettingsScopeGroupChats"),
     ("channels", "Channels", "notificationSettingsScopeChannelChats"),
 ];
+const NIGHTS: [(&str, &str); 4] = [("18-6", "6 PM to 6 AM"), ("19-7", "7 PM to 7 AM"), ("21-7", "9 PM to 7 AM"), ("22-8", "10 PM to 8 AM")];
+const CREDITS: [(&str, &str, &str); 7] = [
+    ("telegram-mcp", "By Iddhi Sulakshana. The rules for AI assistants come from it", "https://github.com/iddhi-sulakshana/telegram-mcp"),
+    ("TDLib", "Telegram's own library that talks to its servers", "https://github.com/tdlib/td"),
+    ("GPUI", "By Zed Industries. It draws the desktop app", "https://gpui.rs"),
+    ("GPUI Component", "By Longbridge. Text fields and scroll bars on the desktop", "https://github.com/longbridge/gpui-component"),
+    ("NTgCalls", "Voice and video calls", "https://github.com/pytgcalls/ntgcalls"),
+    ("Phosphor Icons", "Every small icon and the pictures behind the chats", "https://phosphoricons.com"),
+    ("The makers of the fonts", "Onest, Inter, Nunito, Lora and Atkinson Hyperlegible", "https://fonts.google.com"),
+];
 const FOREVER: i64 = 2_000_000_000;
 
 pub fn default(name: &str) -> &'static str {
@@ -128,6 +138,10 @@ pub fn default(name: &str) -> &'static str {
         "font" => "onest",
         "icon" => "neon",
         "lock-after" => "60",
+        "bubbles" | "big-emoji" | "share" => "1",
+        "clock" => "12",
+        "night-hours" => "19-7",
+        "speed" => "1",
         "get-photos-people" | "get-photos-groups" | "get-photos-channels" | "get-mobile" => "1",
         "get-size" => "20",
         "get-always" | "get-never" => "",
@@ -177,6 +191,20 @@ pub fn catch_rules(p: &Prefs) -> CatchRules {
         muted: on("catch-muted"),
         always: chat_ids(&pref(p, "catch-always")),
         never: chat_ids(&pref(p, "catch-never")),
+    }
+}
+
+/// Whether the app is dark now. `system` is what the device says, `hour` its local hour.
+pub fn dark(p: &Prefs, system: bool, hour: u32) -> bool {
+    match pref(p, "mode").as_str() {
+        "light" => false,
+        "dark" => true,
+        "hours" => {
+            let hours = pref(p, "night-hours");
+            let (from, to) = hours.split_once('-').and_then(|(a, b)| Some((a.parse::<u32>().ok()?, b.parse::<u32>().ok()?))).unwrap_or((19, 7));
+            if from > to { hour >= from || hour < to } else { (from..to).contains(&hour) }
+        }
+        _ => system,
     }
 }
 
@@ -346,8 +374,8 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
         }
         "look" => ("Appearance", vec![
             section("", "", vec![
-                choice("pref/mode", "Light or dark", "moon", &[("system", "Automatic"), ("light", "Light"), ("dark", "Dark")], p("mode")),
-            ]),
+                choice("pref/mode", "Light or dark", "moon", &[("system", "Automatic"), ("light", "Light"), ("dark", "Dark"), ("hours", "Evening")], p("mode")),
+            ].into_iter().chain((p("mode") == "hours").then(|| choice("pref/night-hours", "Dark from", "clock-bold", &NIGHTS, p("night-hours")))).collect()),
             section("Text", "", vec![
                 choice("pref/font", "Font", "text-aa", &FONTS, p("font")),
                 choice("pref/text", "Text size", "text-aa", &SIZES, p("text")),
@@ -356,11 +384,15 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
                 link("wallpaper", "Chat background", "Every theme has its own. You can pick another", "image"),
                 link("wallpaper/home", "Home screen background", "Behind your chats and calls", "device-mobile"),
             ]),
-            section("", "", vec![link("look-more", "More", "Bubble corners, animations, app icon", "sliders-horizontal")]),
+            section("", "", vec![link("look-more", "More", "Chat style, clock, animations, app icon", "sliders-horizontal")]),
         ]),
         "look-more" => ("More looks", vec![
             section("", "", vec![
+                choice("pref/bubbles", "Chat style", "article", &[("1", "Bubbles"), ("0", "Plain list")], p("bubbles")),
                 choice("pref/corners", "Bubble corners", "chat-circle", &[("6", "Sharp"), ("14", "Soft"), ("20", "Round")], p("corners")),
+                choice("pref/clock", "Time", "clock-bold", &[("12", "2:30 PM"), ("24", "14:30")], p("clock")),
+                toggle("pref/big-emoji", "Large emoji", "When a message is nothing but emoji", on("big-emoji")),
+                toggle("pref/share", "Quick share", "A forward button next to posts in channels", on("share")),
                 choice("pref/icon", "App icon", "squares-four", &[("neon", "Neon"), ("light", "Daylight"), ("sunset", "Sunset"), ("mono", "Mono")], p("icon")),
             ]),
             section("", "Turning these off helps on older devices and saves battery.", vec![
@@ -642,6 +674,7 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
                 link(&format!("open:{}", crate::paper("PRIVACY".into())), "Privacy policy", "What TeleLink keeps, and where", "shield-check"),
                 link(&format!("open:{}", crate::paper("TERMS".into())), "Terms of use", "", "file"),
             ]),
+            section("Thanks to", "TeleLink stands on the work of these people. Every other library is in the open source licences.", CREDITS.iter().map(|(name, what, at)| link(&format!("open:{at}"), name, *what, "heart")).collect()),
             section("Open source", "", vec![
                 link(&format!("open:{REPO}"), "Source code", "Free for everyone under the GPL", "code"),
                 link(&format!("open:{REPO}/blob/main/THIRD-PARTY-NOTICES.txt"), "Open source licences", "The work TeleLink is built on", "article"),
@@ -987,6 +1020,13 @@ mod tests {
         assert!(!may(&p, 1, "files", 30_000_000, false), "too large");
         p.insert("get-mobile".into(), "0".into());
         assert!(!may(&p, 1, "photos", 0, true) && may(&p, 1, "photos", 0, false));
+    }
+
+    #[test]
+    fn dark_in_the_evening() {
+        let at = |mode: &str, system, hour| super::dark(&[("mode".to_owned(), mode.to_owned())].into(), system, hour);
+        assert!(at("system", true, 12) && !at("system", false, 23));
+        assert!(at("hours", false, 19) && at("hours", false, 3) && !at("hours", true, 7) && !at("hours", true, 18));
     }
 
     #[test]

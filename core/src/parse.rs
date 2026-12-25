@@ -30,12 +30,27 @@ fn small(v: &Value) -> u32 {
     int(v).max(0) as u32
 }
 
+/// Whether somebody is online, and when they were last: seconds since 1970, or -1 for lately, -2 for this week,
+/// -3 for this month, and 0 if Telegram does not say.
+pub fn status(v: &Value) -> (bool, i64) {
+    match kind(v) {
+        "userStatusOnline" => (true, 0),
+        "userStatusOffline" => (false, int(&v["was_online"])),
+        "userStatusRecently" => (false, -1),
+        "userStatusLastWeek" => (false, -2),
+        "userStatusLastMonth" => (false, -3),
+        _ => (false, 0),
+    }
+}
+
 pub fn user(v: &Value) -> UserRec {
+    let (online, seen) = status(&v["status"]);
     let name = format!("{} {}", text(&v["first_name"]), text(&v["last_name"]));
     UserRec {
         name: name.trim().to_owned(),
         bot: kind(&v["type"]) == "userTypeBot",
-        online: kind(&v["status"]) == "userStatusOnline",
+        online,
+        seen,
         contact: v["is_contact"] == true,
         username: match text(&v["usernames"]["editable_username"]) {
             u if u.is_empty() => text(&v["usernames"]["active_usernames"][0]),

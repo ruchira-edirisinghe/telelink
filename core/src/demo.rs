@@ -248,10 +248,17 @@ pub fn state(account: u8) -> State {
         s.tagged.insert(id, tags.to_vec());
         if id != 5 {
             // Two of them are strangers, and one of those looks like spam.
-            s.users.insert(id, UserRec { name: title.into(), online, contact: id < 14, bot: id == 16, username: if id == 16 { "trip_helper_bot".into() } else { String::new() }, ..Default::default() });
+            let seen = match id { 6 | 9 => time, 11 => -1, 12 => -2, _ => 0 };
+            s.users.insert(id, UserRec { name: title.into(), online, seen, contact: id < 14, bot: id == 16, username: if id == 16 { "trip_helper_bot".into() } else { String::new() }, ..Default::default() });
             if let Some(c) = s.chats.get_mut(&id).filter(|_| id == 14 || id == 15) {
                 (c.stranger, c.pitch) = (Some(Default::default()), crate::spam::pitch(preview));
             }
+        }
+    }
+    s.members = [(2, 24), (8, 6), (13, 12), (7, 18_240), (10, 3_105)].into();
+    for (id, n) in [(2, 5), (8, 2)] {
+        if let Some(c) = s.chats.get_mut(&id) {
+            c.here = n;
         }
     }
     s.tags = ["Work", "Friends", "Family"].iter().zip(0u8..).map(|(n, i)| Tag { id: i as i32 + 1, name: n.to_string(), color: i }).collect();
