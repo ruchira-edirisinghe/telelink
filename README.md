@@ -18,6 +18,7 @@ accounts has not been tested widely yet.
 - Search in everything, `/` commands for bots, scheduled messages
 - Up to three accounts, eight colour themes, and wallpapers for each chat
 - An app lock with fingerprint, face or PIN
+- On Windows: AI assistants can read and write for you, by rules you set
 
 ## Your own API details
 
@@ -27,9 +28,26 @@ and checks what you enter. You can skip that and look around with sample chats f
 
 The details work like a password. They are kept encrypted on your device and go to Telegram only.
 
+## AI assistants (Windows)
+
+TeleLink for Windows can be an MCP server, so an AI assistant on your PC can work with your account over the
+connection the app already has. No second login and no second set of API details are needed.
+
+1. Switch it on in **Settings, AI assistants**.
+2. Open **Connect an assistant** and copy the command or the JSON into your assistant's settings.
+3. Decide which chats it may write to freely, which ones need your yes, and which it never sees.
+
+By default every message waits until you say yes in the app. Files always do. The same page has saved names, guides,
+a line under each message, away replies, urgent alarms, pauses by moderators, and desks for several assistants.
+TeleLink has to be open for all of this.
+
+The tools and settings follow [telegram-mcp](https://github.com/iddhi-sulakshana/telegram-mcp) by Iddhi Sulakshana,
+and its `config.json` can be brought over. Its pushes to a phone are not part of TeleLink.
+
 ## Your data
 
-There is no server of our own, no tracking and no ads of our own. The app talks to Telegram, and nobody else.
+There is no server of our own, no tracking and no ads of our own. The app talks to Telegram, and to nobody else
+unless you connect an AI assistant yourself.
 
 - [Privacy policy](PRIVACY.md)
 - [Terms of use](TERMS.md)
@@ -41,12 +59,13 @@ There is no server of our own, no tracking and no ads of our own. The app talks 
 | Folder | What it is |
 | --- | --- |
 | `core` | Shared Rust engine: login, chats, messages, the reconnect rules and the sample chats |
+| `mcp` | The MCP server for AI assistants, and the rules it follows |
 | `android` | Kotlin and Jetpack Compose app |
 | `desktop` | Rust and GPUI app |
 | `bindgen` | Writes the Kotlin bindings for `core` |
 | `tools` | Icon, licence and Android build scripts |
 
-    cargo test -p telelink-core
+    cargo test -p telelink-core -p telelink-mcp
     cargo build --release -p telelink-desktop
     bash tools/android-core.sh
     cd android && ./gradlew assembleDebug

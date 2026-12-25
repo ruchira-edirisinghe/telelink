@@ -28,6 +28,10 @@ TeleLink is an **independent, unofficial** app that uses the Telegram API. It is
 
 There is no tolerance for abusive content or abusive people. You can **report** a message, a person, a group or a channel to Telegram's moderators from its menu or profile, and **block** people so that they cannot write to you or call you. Chats live on Telegram's servers, so only Telegram can remove content or accounts. The maker of TeleLink cannot see or delete them.
 
+## AI assistants
+
+If you let an AI assistant use your account in TeleLink for Windows, you are responsible for what it reads and sends, as if you did it yourself. Telegram's API terms forbid using data from Telegram to train AI, so only connect an assistant that does not do that. Do not use one to send unwanted messages.
+
 ## Calls
 
 TeleLink cannot be relied on for emergency calls. Use your phone's own dialler for those.
