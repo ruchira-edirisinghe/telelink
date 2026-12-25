@@ -20,7 +20,7 @@ cargo build -p telelink-core --release --target aarch64-linux-android --target x
 unset RUSTFLAGS
 libs=android/app/src/main/jniLibs
 mkdir -p $libs/arm64-v8a $libs/x86_64
-cp target/aarch64-linux-android/release/libtelelink_core.so $libs/arm64-v8a/
-cp target/x86_64-linux-android/release/libtelelink_core.so $libs/x86_64/
+cp "${CARGO_TARGET_DIR:-target}/aarch64-linux-android/release/libtelelink_core.so" $libs/arm64-v8a/
+cp "${CARGO_TARGET_DIR:-target}/x86_64-linux-android/release/libtelelink_core.so" $libs/x86_64/
 cargo build -p telelink-core
-cargo run -p bindgen -- generate --library "target/debug/$lib" --language kotlin --no-format --out-dir android/app/src/main/java
+cargo run -p bindgen -- generate --library "${CARGO_TARGET_DIR:-target}/debug/$lib" --language kotlin --no-format --out-dir android/app/src/main/java
