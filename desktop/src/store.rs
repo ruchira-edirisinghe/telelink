@@ -61,6 +61,11 @@ pub fn rule_keeper() -> impl Fn(&[u8]) + Send + Sync {
 const RULES: &str = "assistants.bin";
 
 pub fn folder() -> PathBuf {
+    // Tests keep their own, so they never touch what the user has.
+    #[cfg(feature = "driver")]
+    if let Some(own) = std::env::var_os("TELELINK_HOME") {
+        return own.into();
+    }
     dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("TeleLink")
 }
 
