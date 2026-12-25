@@ -120,5 +120,13 @@ Copyright (C) 2026 Ruchira Edirisinghe
 TeleLink is free software: you can use it, change it and share it under the terms of the
 [GNU General Public License](LICENSE), version 3 or any later version. It comes without any warranty.
 
+**Making your own app from it? Please do, and give credit.** The [additional terms](NOTICE) under section 7 of the
+licence require every version made from TeleLink to keep the copyright notices and to show this line in its About screen:
+
+> Based on TeleLink by Ruchira Edirisinghe
+> https://github.com/ruchira-edirisinghe/telelink
+
+Your version also needs to say that it is a different one, with its own name and logo.
+
 It is built on TDLib, GPUI, gpui-kit, ntgcalls, Phosphor Icons, the Onest font, Backdrop by Kyant and many more.
 All of them, with their licences, are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).

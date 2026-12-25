@@ -38,9 +38,9 @@ TeleLink cannot be relied on for emergency calls. Use your phone's own dialler f
 
 ## The licence
 
-The code is published under the [GNU General Public License, version 3 or later](LICENSE). You may use, read, change and share it under that licence. Nothing in these terms takes away a right the licence gives you. Parts made by others keep their own licences, listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
+The code is published under the [GNU General Public License, version 3 or later](LICENSE), with [additional terms](NOTICE) that section 7 of that licence allows. You may use, read, change and share it under that licence. Nothing in these terms takes away a right the licence gives you. Parts made by others keep their own licences, listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 
-If you publish your own version, do not build an API ID into it that is not yours, and do not present your version as this one.
+If you publish your own version, credit the original: keep the copyright notices and the NOTICE file, and show "Based on TeleLink by Ruchira Edirisinghe" with the address of this project in its About screen. Do not build an API ID into it that is not yours, and do not present your version as this one.
 
 ## No warranty
 

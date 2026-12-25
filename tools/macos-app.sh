@@ -14,7 +14,7 @@ done
 chmod +x "$app/Contents/MacOS/telelink"
 sed "s/VERSION/$version/" installer/macos/Info.plist > "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
-cp assets/brand/icon.icns LICENSE THIRD-PARTY-NOTICES.txt "$app/Contents/Resources/"
+cp assets/brand/icon.icns LICENSE NOTICE THIRD-PARTY-NOTICES.txt "$app/Contents/Resources/"
 cp LICENSES/LGPL-3.0.txt "$app/Contents/Resources/"
 
 name="${SIGN_AS:--}" stamp=--timestamp=none

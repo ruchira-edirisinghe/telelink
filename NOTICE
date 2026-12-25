@@ -1,0 +1,43 @@
+TeleLink
+Copyright (C) 2026 Ruchira Edirisinghe
+https://github.com/ruchira-edirisinghe/telelink
+
+TeleLink is free software under the GNU General Public License, version 3 or any
+later version (see the file LICENSE), together with the additional terms below.
+Section 7 of that licence allows these terms. They take away none of the rights
+the licence gives you: you may use, change, share and sell TeleLink and your own
+versions of it.
+
+ADDITIONAL TERMS UNDER SECTION 7 OF THE GNU GPL, VERSION 3
+
+1. Credit to the author (section 7, paragraph b)
+
+   If you share TeleLink, or any work based on it, keep this file and every
+   copyright notice in the source code, and give this file along with the work.
+
+   If a work based on TeleLink has screens that people use, its Appropriate Legal
+   Notices, such as its About screen, must show this line where people can easily
+   find it:
+
+       Based on TeleLink by Ruchira Edirisinghe
+       https://github.com/ruchira-edirisinghe/telelink
+
+   A work without screens must show the same line in its README or in the
+   documentation that comes with it. You may translate the words "Based on" and
+   "by". The names and the address stay as they are.
+
+2. Say that your version is a different one (section 7, paragraph c)
+
+   Do not misrepresent where TeleLink comes from. Mark a changed version in a
+   reasonable way as different from the original, and do not present it as
+   TeleLink itself or as made or approved by Ruchira Edirisinghe.
+
+3. Names and logos (section 7, paragraphs d and e)
+
+   The licence covers the code. It gives no right to use the author's name or
+   wordmark to advertise your version, and no trademark right in the name
+   TeleLink or its logo. The credit in term 1 is always allowed, and required.
+
+These terms cover the parts of TeleLink that Ruchira Edirisinghe holds the
+copyright to. Parts made by others keep their own licences, which are listed in
+THIRD-PARTY-NOTICES.txt.
