@@ -47,7 +47,8 @@ def add(name, version, licence, folder):
         missing.append(f"{name} {version}")
 
 
-for package, target in (("telelink-core", "aarch64-linux-android"), ("telelink-desktop", "x86_64-pc-windows-msvc"), ("telelink-desktop", "aarch64-apple-darwin"), ("telelink-desktop", "x86_64-apple-darwin"),
+for package, target in (("telelink-core", "aarch64-linux-android"), ("telelink-core", "armv7-linux-androideabi"), ("telelink-desktop", "x86_64-pc-windows-msvc"),
+                        ("telelink-desktop", "i686-pc-windows-msvc"), ("telelink-desktop", "aarch64-pc-windows-msvc"), ("telelink-desktop", "aarch64-apple-darwin"), ("telelink-desktop", "x86_64-apple-darwin"),
                         ("telelink-desktop", "x86_64-unknown-linux-gnu")):
     m = json.loads(run(["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", target]))
     by, node = {p["id"]: p for p in m["packages"]}, {n["id"]: n for n in m["resolve"]["nodes"]}
@@ -66,7 +67,7 @@ for f in sorted((ROOT / "assets" / "fonts").glob("*-OFL.txt")):
     texts[f.name] = (f.read_text("utf-8").strip(), {f"the {f.name[:-8]} font"})
 
 wrapper = ".\\gradlew.bat" if sys.platform == "win32" else "./gradlew"
-tree = run(f"{wrapper} -q :app:dependencies --configuration releaseRuntimeClasspath", ROOT / "android")
+tree = run(f"{wrapper} -q :app:dependencies --configuration highReleaseRuntimeClasspath", ROOT / "android")
 for g, n, v in sorted(set(re.findall(r"--- ([\w.-]+):([\w.-]+):(?:[\w.\[\]{}, -]+ -> )?([\w.-]+)", tree))):
     if not g.startswith(GOOGLE) and g not in ANDROID:
         sys.exit(f"look up the licence of {g}:{n} and add it to ANDROID")
