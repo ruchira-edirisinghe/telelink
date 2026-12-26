@@ -91,7 +91,7 @@ pub fn add(s: &mut State, chat_id: i64, id: i64, what: &Outgoing, how: &SendOpti
             (m.body, m.text, m.media) = (Body::File, caption, Some(Media { name, size, ..own(&path) }));
         }
         Outgoing::Sticker { file, width, height, emoji } => {
-            (m.body, m.media) = (Body::Sticker, Some(Media { file, width, height, name: emoji, ..Default::default() }));
+            (m.body, m.media) = (Body::Sticker, Some(Media { file, width, height, name: emoji, mime: "tgs".into(), set: 1, ..Default::default() }));
         }
         Outgoing::Gif { file, width, height, seconds } => {
             (m.body, m.seconds, m.media) = (Body::Gif, seconds, Some(Media { file, width, height, ..Default::default() }));
@@ -141,6 +141,8 @@ pub struct Server {
     others: HashMap<i64, Vec<String>>,
     /// Where the moving pictures are.
     moving: Option<std::path::PathBuf>,
+    /// Stand-ins for Telegram's emoji, only to test how they play.
+    drawn: bool,
 }
 
 /// The moving pictures of the samples, with the emoji or the number of the custom emoji they stand for.
@@ -157,6 +159,13 @@ impl Server {
         json!({"@type": "sticker", "width": 512, "height": 512, "emoji": if at == 3 { "⭐" } else { "🌿" }, "format": {"@type": "stickerFormatTgs"},
             "full_type": {"@type": "stickerFullTypeCustomEmoji", "custom_emoji_id": MOVING[at].1.parse::<i64>().unwrap_or(0).to_string()},
             "sticker": {"@type": "file", "id": -9000 - at as i64, "size": 1, "local": {"path": path, "is_downloading_completed": true, "downloaded_size": 1}}})
+    }
+
+    /// The same picture as an ordinary sticker of a pack.
+    fn sticker(&self, name: &str, set: &str) -> Value {
+        let mut v = self.moving(name);
+        (v["set_id"], v["full_type"]) = (json!(set), json!({"@type": "stickerFullTypeRegular"}));
+        v
     }
 
     pub fn picture(&self) -> Option<String> {
@@ -195,6 +204,16 @@ impl Server {
                 "password".into(),
                 json!({"has_password": r["new_password"] != "", "password_hint": r["new_hint"]}),
             ),
+            "changeStickerSet" => self.kept.insert(format!("pack{}", r["set_id"].as_str().unwrap_or_default()), r["is_installed"].clone()),
+            "addFavoriteSticker" | "removeFavoriteSticker" => {
+                let file = &r["sticker"]["id"];
+                let mut all: Vec<Value> = self.kept.get("favourites").map(|v| array(v).to_vec()).unwrap_or_default();
+                all.retain(|f| f != file);
+                if what == "addFavoriteSticker" {
+                    all.push(file.clone());
+                }
+                self.kept.insert("favourites".into(), json!(all))
+            }
             "setName" => self.kept.insert("name".into(), r.clone()),
             "setNewChatPrivacySettings" => self.kept.insert("new-chats".into(), r["settings"].clone()),
             "setBio" => self.kept.insert("bio".into(), r["bio"].clone()),
@@ -279,12 +298,15 @@ impl Server {
             }
             "getAnimatedEmoji" => {
                 let said = r["emoji"].as_str().unwrap_or_default().trim_end_matches('\u{fe0f}');
-                match MOVING.iter().find(|m| m.1 == said) {
+                match MOVING.iter().find(|m| self.drawn && m.1 == said) {
                     Some(m) => json!({"@type": "animatedEmoji", "sticker": self.moving(m.0), "fitzpatrick_type": 0}),
                     None => json!({"@type": "error", "code": 404, "message": "Not Found"}),
                 }
             }
             "getCustomEmojiStickers" => json!({"stickers": MOVING.iter().filter(|m| array(&r["custom_emoji_ids"]).iter().any(|id| id == m.1)).map(|m| self.moving(m.0)).collect::<Vec<_>>()}),
+            // Samples have no account, and so nothing of Telegram's own drawings.
+            "getCustomEmojiReactionAnimations" | "getEmojiReaction" if !self.drawn => json!({"@type": "error", "code": 404, "message": "Not Found"}),
+            "searchStickerSet" if r["name"] == "RestrictedEmoji" => json!({"@type": "stickerSet", "id": "8", "stickers": []}),
             "getCustomEmojiReactionAnimations" => json!({"stickers": [self.moving("burst")]}),
             "getEmojiReaction" => json!({"@type": "emojiReaction", "around_animation": self.moving("burst"), "effect_animation": self.moving("shower")}),
             "getMessageAvailableReactions" => {
@@ -315,7 +337,20 @@ impl Server {
             "getMessageReadDate" => json!({"@type": "messageReadDateRead", "read_date": now() - 900}),
             "searchChatMessages" => json!({"messages": [{"id": 1, "date": now() - 86_400, "content": {"@type": "messageText", "text": {"text": "I can bring the drawings on Monday"}}}]}),
             "getChatScheduledMessages" => json!({"messages": [{"id": 1, "scheduling_state": {"send_date": now() + 7200}, "content": {"@type": "messageText", "text": {"text": "Happy birthday!"}}}]}),
-            "getInstalledStickerSets" | "getTrendingStickerSets" => json!({"sets": [{"id": "1", "title": "Sunny days", "name": "SunnyDays", "size": 24, "is_installed": what == "getInstalledStickerSets"}]}),
+            // The pack the samples have, and one somebody else sends from.
+            "getStickerSet" | "searchStickerSet" => {
+                let (id, title, all) = if r["set_id"] == "2" || r["name"] == "NightSky" { ("2", "Night sky", vec!["star", "burst"]) } else { ("1", "Sunny days", vec!["leaf", "star", "shower"]) };
+                json!({"@type": "stickerSet", "id": id, "title": title, "is_installed": or(format!("pack{id}"), json!(id == "1")), "stickers": all.into_iter().map(|n| self.sticker(n, id)).collect::<Vec<_>>()})
+            }
+            "getStickers" => json!({"stickers": (["leaf", "star", "shower"].map(|n| self.sticker(n, "1")))}),
+            "searchStickers" => json!({"stickers": (["star", "burst"].map(|n| self.sticker(n, "2")))}),
+            "searchStickerSets" => json!({"sets": [{"id": "2", "title": "Night sky", "name": "NightSky", "size": 2, "is_installed": false, "covers": [self.sticker("star", "2"), self.sticker("burst", "2")]}]}),
+            "getFavoriteStickers" => {
+                let all = or("favourites".into(), json!([]));
+                json!({"stickers": MOVING.iter().map(|m| self.sticker(m.0, "1")).filter(|s| array(&all).contains(&s["sticker"]["id"])).collect::<Vec<_>>()})
+            }
+            "getInstalledStickerSets" if or("pack2".into(), json!(false)) == true => json!({"sets": [{"id": "1", "title": "Sunny days", "size": 3, "is_installed": true}, {"id": "2", "title": "Night sky", "size": 2, "is_installed": true}]}),
+            "getInstalledStickerSets" | "getTrendingStickerSets" => json!({"sets": [{"id": "1", "title": "Sunny days", "name": "SunnyDays", "size": 3, "is_installed": what == "getInstalledStickerSets"}]}),
             "searchHashtags" => json!({"hashtags": ["travel", "trains"]}),
             k if k.starts_with("get") => json!({}),
             _ => json!({"@type": "ok"}),
@@ -568,6 +603,10 @@ fn group_emoji(s: &mut State, t: i64) {
     say(2, false, 149, Body::Emoji, "❤", vec![]);
     say(3, true, 140, Body::Emoji, "😁", vec![]);
     say(4, false, 138, Body::Text, "Guess what grows first. It is the lemon tree by the kitchen door", vec![Span { start: 24, end: 64, mark: Mark::Spoiler }]);
+    say(5, false, 136, Body::Sticker, "", vec![]);
+    if let Some(m) = all.get_mut(&5) {
+        m.media = Some(Media { file: -9003, width: 512, height: 512, name: "⭐".into(), mime: "tgs".into(), set: 2, ..Default::default() });
+    }
     if let Some(m) = all.get_mut(&4) {
         m.reactions = vec![Reaction { key: "101".into(), emoji: "💟".into(), count: 2, mine: false, paid: false }, Reaction { key: "❤".into(), emoji: "❤".into(), count: 1, mine: true, paid: false }];
     }
@@ -584,6 +623,10 @@ pub fn pictures(s: &mut State, server: &mut Server, folder: &str) -> std::io::Re
         std::fs::write(place.join(format!("{name}.tgs")), bytes)?;
     }
     server.moving = Some(place.clone());
+    server.drawn = place.join("drawn").exists();
+    if let Some(d) = s.messages.get_mut(&6).and_then(|m| m.get_mut(&5)).and_then(|m| m.media.as_mut()) {
+        d.path = Some(place.join("star.tgs").to_string_lossy().into_owned());
+    }
     let path = |name: &str| place.join(format!("{name}.jpg")).to_string_lossy().into_owned();
     for (name, bytes) in files!("red" "blue" "dome" "peach" "mint" "moon" "evening") {
         if std::fs::metadata(path(name)).map_or(true, |m| m.len() != bytes.len() as u64) {

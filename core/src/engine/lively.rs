@@ -5,8 +5,15 @@ use std::collections::HashSet;
 
 /// How many custom emoji one request may ask for.
 const AT_ONCE: usize = 200;
+/// Telegram's own pack with a drawing of nearly every emoji there is.
+const OTHERS: &str = "RestrictedEmoji";
 /// An effect that arrives later than this would only surprise.
 const LATE: Duration = Duration::from_secs(8);
+
+/// The emoji without the sign that only asks for its coloured form.
+fn bare(emoji: &str) -> &str {
+    emoji.trim_end_matches('\u{fe0f}')
+}
 
 /// What plays when somebody reacts with an emoji.
 #[derive(Clone, Default)]
@@ -21,6 +28,9 @@ pub(super) struct Art {
     known: HashMap<String, Sticker>,
     asked: HashSet<String>,
     wanted: Vec<String>,
+    /// What `OTHERS` has, by emoji, and those that wait for it.
+    others: Option<HashMap<String, Sticker>>,
+    left: Vec<String>,
     shows: HashMap<String, Show>,
     /// Plays around custom emoji, which have nothing of their own.
     sparks: Vec<Sticker>,
@@ -231,10 +241,46 @@ impl Inner {
             self.call(json!({"@type": "getAnimatedEmoji", "emoji": key}), move |me, v| {
                 me.absorb(v, 0);
                 if let Some(s) = parse::animated(v) {
-                    me.keep_art(vec![(key, s)]);
+                    return me.keep_art(vec![(key, s)]);
                 }
+                if v["code"] == 404 {
+                    return me.more_art(key);
+                }
+                // No connection, perhaps. The next time it is on the screen it is asked for again.
+                lock(&me.art).asked.remove(&key);
             });
         }
+    }
+
+    /// Emoji outside of the set that moves in chats: Telegram has drawn those too, in a pack of custom emoji.
+    fn more_art(&self, key: String) {
+        let first = {
+            let mut a = lock(&self.art);
+            if let Some(all) = &a.others {
+                let found = all.get(bare(&key)).cloned();
+                drop(a);
+                return if let Some(s) = found { self.keep_art(vec![(key, s)]) };
+            }
+            a.left.push(key);
+            a.left.len() == 1
+        };
+        if !first {
+            return;
+        }
+        self.call(json!({"@type": "searchStickerSet", "name": OTHERS, "ignore_cache": false}), |me, v| {
+            me.absorb(v, 0);
+            let left = {
+                let mut a = lock(&me.art);
+                let left = std::mem::take(&mut a.left);
+                if kind(v) == "error" {
+                    a.asked.retain(|k| !left.contains(k));
+                    return;
+                }
+                a.others = Some(sticker_list(v).into_iter().map(|s| (bare(&s.emoji).to_owned(), Sticker { custom: 0, ..s })).collect());
+                left
+            };
+            left.into_iter().for_each(|k| me.more_art(k));
+        });
     }
 
     fn keep_art(&self, new: Vec<(String, Sticker)>) {
@@ -325,7 +371,7 @@ impl Inner {
         let Some(m) = media.filter(|m| m.effect != 0) else { return };
         let s = Sticker {
             file: m.effect, path: None, thumb_file: 0, thumb: None, width: m.width, height: m.height, emoji: m.name,
-            format: "tgs".into(), custom: 0, plain: false, premium: true, tone: 0,
+            format: "tgs".into(), premium: true, ..Default::default()
         };
         self.when_here(s, chat_id, message_id, String::new(), true);
     }
@@ -411,7 +457,7 @@ impl Inner {
                 s.emoji_sets = v["sets"].as_array().into_iter().flatten().map(|v| {
                     let id = int(&v["id"]);
                     let known = old.iter_mut().find(|o| o.id == id).map(|o| std::mem::take(&mut o.stickers));
-                    StickerSet { id, title: text(&v["title"]), stickers: known.unwrap_or_default() }
+                    StickerSet { stickers: known.unwrap_or_default(), installed: true, ..stickers::pack(v) }
                 }).collect();
                 s.emoji_sets.iter().filter(|s| s.stickers.is_empty()).map(|s| s.id).collect()
             };

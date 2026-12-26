@@ -324,11 +324,9 @@ impl Inner {
             out.chats = chats.iter().take(30).filter_map(|c| s.row(c.2)).collect();
             let with: HashSet<_> = chats.iter().filter_map(|c| s.chats.get(&c.2)).filter(|c| c.secret == 0).map(|c| c.user_id).collect();
             let mut people: Vec<_> = s.contacts.iter().filter(|id| !with.contains(id))
-                .filter_map(|id| s.users.get(id).and_then(|u| Some((fit(&u.name, h)?, u.name.clone(), *id, u.online)))).collect();
+                .filter_map(|id| s.users.get(id).and_then(|u| Some((fit(&u.name, h)?, u.name.clone(), *id)))).collect();
             people.sort_unstable();
-            out.people = people.into_iter().take(20).map(|(_, name, user_id, online)| Person {
-                user_id, name, online, avatar: s.chats.get(&user_id).and_then(|c| c.avatar.clone()),
-            }).collect();
+            out.people = people.into_iter().take(20).map(|(_, _, id)| s.person(id)).collect();
             out.public = public.iter().filter(|id| !chats.iter().any(|c| c.2 == **id)).filter_map(|id| s.row(*id)).collect();
         }
         let mut found = Vec::new();

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum ChatKind {
@@ -169,6 +169,8 @@ pub struct Media {
     pub tone: u8,
     /// A sticker without colours of its own.
     pub plain: bool,
+    /// The pack a sticker belongs to, or 0.
+    pub set: i64,
 }
 
 /// How a part of a text looks, or what it leads to.
@@ -279,6 +281,10 @@ pub struct Person {
     pub name: String,
     pub online: bool,
     pub avatar: Option<String>,
+    pub verified: bool,
+    pub premium: bool,
+    /// The custom emoji next to the name, or 0.
+    pub status: i64,
 }
 
 /// The tabs of a chat's shared media.
@@ -384,7 +390,7 @@ pub struct Thread {
     pub comments: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+#[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
 pub struct Sticker {
     pub file: i64,
     pub path: Option<String>,
@@ -403,12 +409,17 @@ pub struct Sticker {
     pub premium: bool,
     /// Skin tone, 0 for none. `film` needs it.
     pub tone: u8,
+    /// The pack it belongs to, or 0.
+    pub set: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct StickerSet {
     pub id: i64,
     pub title: String,
+    pub count: u32,
+    /// Whether it is one of the user's own.
+    pub installed: bool,
     /// Empty until the set is opened.
     pub stickers: Vec<Sticker>,
 }
@@ -419,6 +430,15 @@ pub struct StickerShelf {
     pub recent: Vec<Sticker>,
     pub favourites: Vec<Sticker>,
     pub sets: Vec<StickerSet>,
+}
+
+/// What a search for stickers found. `stickers` in the packs are only the first few.
+#[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
+pub struct StickerSearch {
+    pub words: String,
+    pub looking: bool,
+    pub sets: Vec<StickerSet>,
+    pub stickers: Vec<Sticker>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
@@ -714,6 +734,8 @@ pub enum Change {
     Go { page: String },
     /// A link asks the user to join.
     Invited { invite: Invite },
+    /// A link leads to a pack of stickers. `sticker_set` has it.
+    Pack { id: i64 },
     /// The pinned messages of a chat arrived.
     Pins { chat_id: i64 },
     /// People, tags or other things that fit what is being typed.
@@ -850,6 +872,12 @@ pub(crate) struct State {
     pub accents: HashMap<i32, i32>,
     /// The custom emoji this account added.
     pub emoji_sets: Vec<StickerSet>,
+    pub all_stickers: Vec<Sticker>,
+    pub sticker_search: StickerSearch,
+    /// Packs that were looked at, with all their stickers.
+    pub sticker_packs: HashMap<i64, StickerSet>,
+    /// Stickers that were sent a second time because their key had run out.
+    pub sent_again: HashSet<i64>,
     pub gifs: GifShelf,
     /// The chat whose profile pictures these are.
     pub pictures: (i64, Vec<Picture>),
@@ -1032,6 +1060,19 @@ impl State {
         self.accents.get(&id).copied().unwrap_or(id).rem_euclid(7)
     }
 
+    pub fn person(&self, id: i64) -> Person {
+        let (user, chat) = (self.users.get(&id), self.chats.get(&id));
+        Person {
+            user_id: id,
+            name: user.map(|u| u.name.clone()).or_else(|| chat.map(|c| self.title(c))).unwrap_or_default(),
+            online: user.is_some_and(|u| u.online && !u.bot),
+            avatar: chat.and_then(|c| c.avatar.clone()).or_else(|| self.files.get(&user?.photo_file)?.path.clone()),
+            verified: self.verified(id),
+            premium: user.is_some_and(|u| u.premium),
+            status: user.map(|u| u.status).or_else(|| chat.map(|c| c.status)).unwrap_or(0),
+        }
+    }
+
     pub fn premium(&self) -> bool {
         self.users.get(&self.me).is_some_and(|u| u.premium)
     }
@@ -1052,6 +1093,11 @@ impl State {
         self.emoji_sets.iter().map(|s| StickerSet { stickers: s.stickers.iter().cloned().map(|s| self.sticker(s)).collect(), ..s.clone() }).collect()
     }
 
+    pub fn pack(&self, p: &StickerSet) -> StickerSet {
+        let installed = p.installed || self.stickers.sets.iter().any(|s| s.id == p.id);
+        StickerSet { installed, stickers: p.stickers.iter().cloned().map(|s| self.sticker(s)).collect(), title: p.title.clone(), ..*p }
+    }
+
     pub fn shelf(&self) -> StickerShelf {
         let fill = |l: &[Sticker]| l.iter().cloned().map(|s| self.sticker(s)).collect::<Vec<_>>();
         StickerShelf {
@@ -1061,7 +1107,7 @@ impl State {
                 .stickers
                 .sets
                 .iter()
-                .map(|s| StickerSet { id: s.id, title: s.title.clone(), stickers: fill(&s.stickers) })
+                .map(|s| StickerSet { stickers: fill(&s.stickers), title: s.title.clone(), ..*s })
                 .collect(),
         }
     }

@@ -102,7 +102,7 @@ fn tgs(file: std::fs::File, edge: u32, rate: f32, tone: u8) -> Option<Film> {
                     let ready = rasterlottie::Renderer::default().prepare(animation).ok()?;
                     (h..count)
                         .step_by(helpers)
-                        .map(|i| if started.elapsed() > PATIENCE { None } else { ready.render_frame(first + i as f32 * step, how.clone()).ok() })
+                        .map(|i| if started.elapsed() > PATIENCE { None } else { ready.render_frame(first + i as f32 * step, *how).ok() })
                         .collect()
                 })
             })
@@ -222,7 +222,7 @@ fn webm(mut file: std::fs::File, edge: u32, rate: f32) -> Option<Film> {
                 (a, ((i + 1) * old).div_ceil(new).clamp(a + 1, old.max(a + 1)))
             };
             let ((x0, x1), (y0, y1)) = (span(x, w, f.width), span(y, h, f.height));
-            let (x0, x1, y0, y1) = (x0 >> sx, (x1 - 1 >> sx) + 1, y0 >> sy, (y1 - 1 >> sy) + 1);
+            let (x0, x1, y0, y1) = (x0 >> sx, ((x1 - 1) >> sx) + 1, y0 >> sy, ((y1 - 1) >> sy) + 1);
             let mut sum = 0u32;
             for row in y0..y1 {
                 let at = row as usize * stride;
