@@ -561,7 +561,12 @@ class Store(private val app: Application) {
     fun react(m: MessageRow, key: String, big: Boolean = false) = engine?.react(m.chatId, m.id, key, big || m.reactions.none { it.mine && it.key == key }, big)
     fun choices(m: MessageRow): uniffi.telelink_core.Choices? { chosen; return engine?.choices(m.chatId, m.id) }
     fun loadChoices(m: MessageRow) = engine?.loadChoices(m.chatId, m.id)
-    fun tapped(m: MessageRow) = engine?.tapped(m.chatId, m.id)
+    /** How often a large emoji was tapped; each time it moves again. */
+    val moved = androidx.compose.runtime.mutableStateMapOf<Long, Int>()
+    fun tapped(m: MessageRow) {
+        if (m.body == uniffi.telelink_core.Body.EMOJI && m.seconds == 0u) { rolled -= m.id; moved[m.id] = (moved[m.id] ?: 0) + 1 }
+        engine?.tapped(m.chatId, m.id)
+    }
     fun pin(m: MessageRow) = if (m.pinned) engine?.unpinMessage(m.chatId, m.id) else engine?.pinMessage(m.chatId, m.id)
     fun sendAgain(m: MessageRow) = engine?.sendAgain(m.chatId, m.id)
     fun stopPoll(m: MessageRow) = engine?.stopPoll(m.chatId, m.id)
@@ -659,8 +664,10 @@ class Store(private val app: Application) {
         }, 150)
     }
     private fun play(c: Change.Effect) {
-        if (!Pace.on || c.full && pref("effects") != "1") return
-        if (shows.size < 5 && shows.none { it.message == c.messageId && it.key == c.key && it.full == c.full }) shows += Show(++played, c.messageId, c.key, c.sticker, c.full)
+        // What bursts out of an emoji can come again before the last one is over.
+        val burst = !c.full && c.key.isEmpty()
+        if (!Pace.on || (c.full || burst) && pref("effects") != "1") return
+        if (shows.size < 5 && (burst || shows.none { it.message == c.messageId && it.key == c.key && it.full == c.full })) shows += Show(++played, c.messageId, c.key, c.sticker, c.full)
     }
     val isPremium: Boolean get() { revision; return engine?.isPremium() == true }
     fun emojiShelf(): List<uniffi.telelink_core.StickerSet> { stuck; return engine?.emojiShelf().orEmpty() }

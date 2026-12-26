@@ -102,11 +102,16 @@ impl Engine {
             s.messages.get(&chat_id).and_then(|l| l.get(&message_id)).map(|m| (m.body, m.text.clone(), m.media.clone(), m.effect))
         }) else { return };
         match body {
-            Body::Emoji if self.inner.config.demo => self.inner.play(chat_id, message_id, &said, true),
+            // Like in Telegram, it bursts out of the emoji instead of filling the window.
+            Body::Emoji if self.inner.config.demo => self.inner.with_show(said, move |me, show| {
+                if let Some(s) = &show.over {
+                    me.when_here(s.clone(), chat_id, message_id, String::new(), false);
+                }
+            }),
             Body::Emoji => self.inner.call(json!({"@type": "clickAnimatedEmojiMessage", "chat_id": chat_id, "message_id": message_id}), move |me, v| {
                 if kind(v) == "sticker" {
                     me.absorb(v, 0);
-                    me.when_here(parse::sticker(v), chat_id, message_id, String::new(), true);
+                    me.when_here(parse::sticker(v), chat_id, message_id, String::new(), false);
                 }
             }),
             Body::Sticker if media.as_ref().is_some_and(|m| m.effect != 0) => self.inner.over_sticker(chat_id, message_id, media),
@@ -373,7 +378,7 @@ impl Inner {
             file: m.effect, path: None, thumb_file: 0, thumb: None, width: m.width, height: m.height, emoji: m.name,
             format: "tgs".into(), premium: true, ..Default::default()
         };
-        self.when_here(s, chat_id, message_id, String::new(), true);
+        self.when_here(s, chat_id, message_id, String::new(), false);
     }
 
     fn with_effect(&self, id: i64, then: impl FnOnce(&Inner, Option<Sticker>) + Send + 'static) {

@@ -838,6 +838,26 @@ fn emoji_have_telegrams_pictures() {
 }
 
 #[test]
+fn a_tapped_emoji_bursts_out_of_its_message() {
+    let r = Rig::new();
+    r.engine.open_chat(7);
+    r.push(json!({"@type": "updateNewMessage", "message": {"@type": "message", "id": 4, "chat_id": 7, "date": 4, "sender_id": {"@type": "messageSenderUser", "user_id": 7},
+        "content": {"@type": "messageAnimatedEmoji", "emoji": "😂", "animated_emoji": {"sticker": sticker(70, "/joy.tgs", 0)}}}}));
+    r.wait("the emoji", |r| r.engine.messages(7).pop());
+    let burst = |at: i64| move |c: &Change| match c {
+        Change::Effect { message_id, key, sticker, full: false, .. } if *message_id == at && key.is_empty() => sticker.path.clone(),
+        _ => None,
+    };
+    r.engine.tapped(7, 4);
+    let q = r.request("clickAnimatedEmojiMessage");
+    r.answer(&q, sticker(71, "/haha.tgs", 0));
+    assert_eq!(r.change("the user's own tap", burst(4)), "/haha.tgs");
+    // The other side taps, and it plays here too.
+    r.push(json!({"@type": "updateAnimatedEmojiMessageClicked", "chat_id": 7, "message_id": 5, "sticker": sticker(72, "/lol.tgs", 0)}));
+    assert_eq!(r.change("their tap", burst(5)), "/lol.tgs");
+}
+
+#[test]
 fn reactions_play_here_and_over_everything() {
     let r = Rig::new();
     r.engine.open_chat(7);

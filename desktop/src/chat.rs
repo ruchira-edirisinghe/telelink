@@ -896,16 +896,26 @@ impl TeleLink {
         let rolls = m.seconds > 0;
         let reel = art.filter(|_| !rolls || self.motion).and_then(|a| self.reel(&a, WIDE, rolls || self.style.play, self.p.text));
         self.tap(("lone", id as u64), m.text.clone())
+            .relative()
             .min_w(px(WIDE))
             .h(px(WIDE + 12.))
             .flex()
             .items_center()
             .justify_center()
             .map(|d| match reel {
-                Some(r) => d.child(self.film_view(&r, WIDE, rolls.then(|| self.since(id)))),
+                Some(r) => d.child(self.film_view(&r, WIDE, Some(if rolls { self.since(id) } else { self.moved(id) }))),
                 None => d.text_size(px(84.)).line_height(px(WIDE)).child(if rolls && !self.motion { format!("{} {}", m.text, m.seconds) } else { m.text.clone() }),
             })
-            .on_click(cx.listener(move |this, _, _, _| if let Some(e) = &this.engine { e.tapped(chat, id) }))
+            .children(self.at_message(id, m.outgoing, WIDE, WIDE + 12.))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(e) = &this.engine {
+                    e.tapped(chat, id);
+                }
+                if !rolls {
+                    this.move_again(id);
+                    cx.notify();
+                }
+            }))
             .into_any_element()
     }
 
@@ -927,6 +937,7 @@ impl TeleLink {
                 let i = img(PathBuf::from(f)).size_full();
                 if note { i.rounded_full().object_fit(ObjectFit::Cover) } else { i.object_fit(ObjectFit::Contain) }
             }))
+            .children(self.at_message(m.id, m.outgoing, 180., 180.))
             .when(note, |d| d.child(div().absolute().inset_0().flex().items_center().justify_center().child(if media.active { self.moving(&media) } else { self.disc("play-fill", 54.) })))
             .on_click(cx.listener(move |this, _, window, cx| {
                 if note {

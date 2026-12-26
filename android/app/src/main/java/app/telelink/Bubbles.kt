@@ -463,7 +463,10 @@ private fun Message(
                     if (alone) Box(Modifier.align(Alignment.BottomEnd).padding(7.dp).clip(CircleShape).background(Color(0x99000000)).padding(8.dp, 3.dp)) { Stamp(m, Color.White, Color.White, look.unread) }
                 }
                 Body.STICKER -> m.media?.let { s ->
-                    if (s.plain || s.tone > 0u) s.drawn()?.let { FilmView(it, 170.dp) } else StickerView(s.path, s.thumb, s.mime, "${s.name} Sticker", Modifier.size(170.dp))
+                    Box {
+                        if (s.plain || s.tone > 0u) s.drawn()?.let { FilmView(it, 170.dp) } else StickerView(s.path, s.thumb, s.mime, "${s.name} Sticker", Modifier.size(170.dp))
+                        AtMessage(store, m, 170.dp)
+                    }
                 }
                 Body.EMOJI -> if (lone) Lone(m, store)
                 Body.VIDEO_NOTE -> RoundVideo(m, store)
@@ -571,7 +574,10 @@ private fun Lone(m: MessageRow, store: Store) {
     val own: @Composable () -> Unit = { Txt(if (rolls && !LocalMotion.current) "${m.text} ${m.seconds}" else m.text, size = (76 / LocalTextScale.current).toInt(), lines = 1) }
     Box(Modifier.padding(6.dp).size(wide + 12.dp), Alignment.Center) {
         // A die rolls once. In older messages it is over.
-        if (art == null || rolls && !LocalMotion.current) own() else FilmView(art, wide, moving = rolls || store.pref("autoplay") == "1", ink = look.text, once = rolls, past = rolls && (m.id in store.rolled || System.currentTimeMillis() / 1000 - m.time > 60), over = { store.rolled += m.id }, before = own)
+        if (art == null || rolls && !LocalMotion.current) own() else androidx.compose.runtime.key(store.moved[m.id]) {
+            FilmView(art, wide, moving = rolls || store.pref("autoplay") == "1", ink = look.text, once = true, past = m.id in store.rolled || rolls && System.currentTimeMillis() / 1000 - m.time > 60, over = { store.rolled += m.id }, before = own)
+        }
+        AtMessage(store, m, wide)
     }
 }
 

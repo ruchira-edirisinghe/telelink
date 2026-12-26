@@ -705,7 +705,7 @@ impl Link {
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum Change {
     Login,
-    /// Play this once: around the message, or over everything if `full`.
+    /// Play this once, over everything if `full`. Otherwise around the reaction `key`, or out of the message itself if that is empty.
     Effect { chat_id: i64, message_id: i64, key: String, sticker: Sticker, full: bool },
     /// What a message can be answered with arrived.
     Choices { chat_id: i64, message_id: i64 },

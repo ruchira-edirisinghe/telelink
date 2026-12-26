@@ -1818,7 +1818,7 @@ impl Inner {
             }
             "updateAnimatedEmojiMessageClicked" => {
                 self.absorb(v, 0);
-                self.when_here(parse::sticker(&v["sticker"]), int(&v["chat_id"]), int(&v["message_id"]), String::new(), true);
+                self.when_here(parse::sticker(&v["sticker"]), int(&v["chat_id"]), int(&v["message_id"]), String::new(), false);
                 None
             }
             "updateAccentColors" => {
