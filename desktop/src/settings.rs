@@ -40,6 +40,22 @@ impl TeleLink {
         cx.notify();
     }
 
+    /// The rows of one part of a page, with its title and note.
+    pub fn boxed(&self, page: &str, s: &Section, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let rows: Vec<AnyElement> = s.rows.iter().map(|r| self.setting_row(page, r, cx)).collect();
+        let mut out = Vec::new();
+        if !s.title.is_empty() && !rows.is_empty() {
+            out.push(self.section(s.title.clone()));
+        }
+        if !rows.is_empty() {
+            out.push(self.group(rows));
+        }
+        if !s.note.is_empty() {
+            out.push(self.note(s.note.clone()));
+        }
+        out
+    }
+
     fn group(&self, rows: Vec<AnyElement>) -> AnyElement {
         div().rounded(px(20.)).bg(self.p.card).shadow(resting(&self.p)).p(px(4.)).children(rows).into_any_element()
     }
@@ -52,7 +68,9 @@ impl TeleLink {
     fn setting(&self, id: impl Into<ElementId>, picture: &str, title: &str, detail: &str, danger: bool, more: bool) -> Tap {
         let p = self.p;
         let ink = if danger { p.danger } else { p.text };
-        self.tap(id, title.to_owned())
+        let state = detail.strip_prefix("state:").map(|s| s == "on");
+        let (title, detail) = (crate::more::human(title), if state.is_some() { String::new() } else { crate::more::human(detail) });
+        self.tap(id, title.clone())
             .flex()
             .items_center()
             .gap(px(12.))
@@ -63,6 +81,11 @@ impl TeleLink {
             .hover(|s| s.bg(alpha(p.accent, 0.1)))
             .map(|d| match picture.split_once('#') {
                 Some((name, tint)) => d.child(self.tile(name, tint.parse().unwrap_or(0))),
+                None if picture.starts_with("face:") => {
+                    let who = picture[5..].parse().unwrap_or(0);
+                    let one = self.engine.as_ref().map(|e| e.person(who));
+                    d.children(one.map(|o| face(&p, who, if o.name.is_empty() { &title } else { &o.name }, o.avatar.as_deref(), 34., o.online)))
+                }
                 None if picture.is_empty() => d,
                 None => d.child(icon(picture, if danger { ink } else { p.accent }, 20.)),
             })
@@ -70,8 +93,20 @@ impl TeleLink {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().text_color(ink).font_weight(FontWeight::MEDIUM).child(title.to_owned()))
-                    .when(!detail.is_empty(), |d| d.child(div().text_size(self.t(13.)).text_color(p.muted).child(detail.to_owned()))),
+                    .child(div().flex().items_center().gap(px(9.)).child(div().min_w_0().text_color(ink).font_weight(FontWeight::MEDIUM).child(title)).children(state.map(|on| {
+                        div()
+                            .flex_none()
+                            .px(px(9.))
+                            .py(px(2.))
+                            .rounded_full()
+                            .bg(rgb(if on { 0x1B7F3B } else { 0xC62F2F }))
+                            .text_color(rgb(0xFFFFFF))
+                            .text_size(px(11.))
+                            .line_height(px(15.))
+                            .font_weight(FontWeight::BOLD)
+                            .child(if on { "ACTIVE" } else { "INACTIVE" })
+                    })))
+                    .when(!detail.is_empty(), |d| d.child(div().text_size(self.t(13.)).text_color(p.muted).child(detail))),
             )
             .when(more, |d| d.child(icon("caret-right", p.muted, 13.)))
     }
@@ -330,7 +365,8 @@ impl TeleLink {
     }
 
     fn setting_row(&self, page: &str, r: &Row, cx: &mut Context<Self>) -> AnyElement {
-        let key = SharedString::from(format!("{page}/{}/{}", r.id, r.title));
+        let to = if let RowKind::Link { page } = &r.kind { page.as_str() } else { "" };
+        let key = SharedString::from(format!("{page}/{}/{}{to}", r.id, r.title));
         let (on_page, id) = (page.to_owned(), r.id.clone());
         let lit = self.lit_row.as_deref() == Some(r.id.as_str()) && !r.id.is_empty();
         let row = self.setting_line(page, r, key, on_page, id, cx);
@@ -360,13 +396,7 @@ impl TeleLink {
                 let to = page.clone();
                 let picture = if r.tint > 0 { format!("{}#{}", r.icon, r.tint) } else { r.icon.clone() };
                 self.setting(key, &picture, &r.title, &r.detail, false, true)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        match to.strip_prefix("open:") {
-                            Some(url) => files::open_link(url, cx),
-                            None => this.go(to.clone()),
-                        }
-                        cx.notify();
-                    }))
+                    .on_click(cx.listener(move |this, _, window, cx| this.lead(to.clone(), window, cx)))
                     .into_any_element()
             }
             RowKind::Info => self.setting(key, &r.icon, &r.title, &r.detail, false, false).cursor_default().into_any_element(),
@@ -484,7 +514,7 @@ impl TeleLink {
     }
 
     /// Lets the user pick a picture and hands over a copy the app may keep.
-    fn choose_photo(&mut self, window: &mut Window, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, PathBuf, &mut Window, &mut Context<Self>) + 'static) {
+    pub fn choose_photo(&mut self, window: &mut Window, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, PathBuf, &mut Window, &mut Context<Self>) + 'static) {
         let asked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Use this picture".into()) });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(all))) = asked.await else { return };

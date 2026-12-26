@@ -351,7 +351,7 @@ impl TeleLink {
         if id == "root"
             && let Some(rows) = page.sections.iter_mut().map(|s| &mut s.rows).find(|r| r.iter().any(|r| r.id == "data"))
         {
-            let detail = if self.assist.service.as_ref().is_some_and(|s| s.is_on()) { "On. Your rules decide what they may do" } else { "Let them read and write for you, by your rules" };
+            let detail = if self.assist.service.as_ref().is_some_and(|s| s.is_on()) { "state:on" } else { "state:off" };
             rows.push(Row { id: "ai".into(), title: "AI assistants".into(), detail: detail.into(), icon: "sparkle".into(), tint: 8, kind: RowKind::Link { page: "ai".into() } });
         }
         page

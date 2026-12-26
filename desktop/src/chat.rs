@@ -46,7 +46,7 @@ pub fn in_short(m: &MessageRow) -> String {
 }
 
 /// Where the addresses in a text are, and what they open.
-fn links(text: &str) -> Vec<(Range<usize>, String)> {
+pub fn links(text: &str) -> Vec<(Range<usize>, String)> {
     let mut out = Vec::new();
     let mut at = 0;
     for word in text.split_inclusive(char::is_whitespace) {
@@ -63,7 +63,7 @@ fn links(text: &str) -> Vec<(Range<usize>, String)> {
 }
 
 /// Bot commands inside a text.
-fn slashes(text: &str) -> Vec<Range<usize>> {
+pub fn slashes(text: &str) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     let mut at = 0;
     for word in text.split_inclusive(char::is_whitespace) {
@@ -164,7 +164,8 @@ impl TeleLink {
                     .flex_col()
                     // Without bubbles the text needs a calm ground.
                     .when(self.style.plain, |d| d.child(div().absolute().inset_0().rounded(px(28.)).bg(alpha(p.solid, 0.88))))
-                    .child(self.chat_head(&chat, cx))
+                    .child(if self.x.chosen.is_empty() { self.chat_head(&chat, cx) } else { self.chosen_bar(&chat, cx) })
+                    .children(self.strips(e, &chat, cx))
                     .child(
                         div()
                             .flex_1()
@@ -176,8 +177,8 @@ impl TeleLink {
                                 list(self.history.clone(), cx.processor(move |this, i, _, cx| this.message(i, cx))).size_full().into_any_element()
                             })))
                             .vertical_scrollbar(&self.history)
-                            .when(far, |d| {
-                                d.child(div().absolute().right(px(16.)).bottom(px(10.)).child(arrive(
+                            .child(div().absolute().right(px(16.)).bottom(px(10.)).flex().flex_col().gap(px(12.)).children(self.unseen(&chat, cx)).when(far, |d| {
+                                d.child(arrive(
                                     self.motion,
                                     "newest-in",
                                     0.,
@@ -192,8 +193,8 @@ impl TeleLink {
                                         .justify_center()
                                         .child(icon("caret-left", p.accent, 19.).with_transformation(Transformation::rotate(radians(-std::f32::consts::FRAC_PI_2))))
                                         .on_click(cx.listener(|this, _, _, cx| this.newest(cx))),
-                                )))
-                            }),
+                                ))
+                            })),
                     )
                     .children(self.foot(&chat, cx)),
             )
@@ -274,8 +275,8 @@ impl TeleLink {
                                         .items_center()
                                         .gap(px(6.))
                                         .text_size(self.t(13.))
-                                        .text_color(if chat.activity.is_some() || chat.online { p.accent } else { p.muted })
                                         .line_height(self.t(16.))
+                                        .text_color(if chat.activity.is_some() || chat.online { p.accent } else { p.muted })
                                         .child(s)
                                         .when(typing, |d| d.child(dots(self.motion, "head-typing", p.accent))),
                                 )
@@ -289,6 +290,8 @@ impl TeleLink {
                     cx.notify();
                 })))
             })
+            .when(chat.scheduled, |d| d.child(self.soft("scheduled", "clock-bold", "Messages to be sent later").on_click(self.to_card(format!("scheduled/{}", chat.id), cx))))
+            .when(chat.topics, |d| d.child(self.soft("topics", "article", "Topics").on_click(self.to_card(format!("topics/{}", chat.id), cx))))
             .child(self.soft("find", "magnifying-glass", "Search in this chat").on_click(cx.listener(|this, _, window, cx| {
                 this.finding = Some(Findings::default());
                 this.finder.update(cx, |f, cx| {
@@ -308,20 +311,57 @@ impl TeleLink {
             let ad = self.engine.as_ref().zip(self.open).and_then(|(e, id)| e.ad(id));
             return div().px(px(18.)).pb(px(8.)).children(ad.map(|ad| self.sponsored(ad, cx))).into_any_element();
         };
+        // The first picture of an album draws all of them.
+        let album = |m: &MessageRow| if matches!(m.body, Body::Photo | Body::Video) { m.album } else { 0 };
+        let mine = album(&m);
+        let from = if mine == 0 { i } else { self.messages[..i].iter().rposition(|o| album(o) != mine).map_or(0, |at| at + 1) };
+        if from < i {
+            return div().into_any_element();
+        }
+        let last = if mine == 0 { i } else { i + self.messages[i..].iter().take_while(|o| album(o) == mine).count() - 1 };
+        let m = if last > i {
+            // The words, the time and the state belong to the whole album.
+            let all = &self.messages[i..=last];
+            let said = all.iter().find(|o| !o.text.is_empty()).unwrap_or(&m).clone();
+            MessageRow { delivery: all[all.len() - 1].delivery, time: all[all.len() - 1].time, buttons: m.buttons.clone(), reactions: m.reactions.clone(), reply: m.reply.clone(), ..said }
+        } else {
+            m
+        };
         let before = i.checked_sub(1).and_then(|i| self.messages.get(i));
         let new_day = before.is_none_or(|b| local(b.time).date_naive() != local(m.time).date_naive());
-        let after = self.messages.get(i + 1);
+        let after = self.messages.get(last + 1);
         // Messages of one person that came shortly after each other stand together, with one face at the end.
         let together = |a: &MessageRow, b: &MessageRow| {
             a.outgoing == b.outgoing && a.sender_id == b.sender_id && a.sender == b.sender && a.body != Body::Notice && b.body != Body::Notice && b.time - a.time < 900 && local(a.time).date_naive() == local(b.time).date_naive()
         };
         let place = Place { first: before.is_none_or(|b| !together(b, &m)), last: after.is_none_or(|a| !together(&m, a)), group: self.in_group() || self.style.plain };
         // A sent message gets a new number later; it must not come in a second time.
-        let fresh = i + 3 >= self.messages.len() && self.known != 0 && m.id > self.known && (!m.outgoing || self.choices.demo || m.delivery == Delivery::Sending);
-        let lit = self.lit == Some(m.id);
-        let row = div().relative().child(self.bubble(&m, place, cx));
+        let fresh = last + 3 >= self.messages.len() && self.known != 0 && m.id > self.known && (!m.outgoing || self.choices.demo || m.delivery == Delivery::Sending);
+        let lit = self.lit.is_some_and(|id| self.messages[i..=last].iter().any(|o| o.id == id));
+        let choosing = !self.x.chosen.is_empty() && m.body != Body::Notice;
+        let ids: Vec<i64> = self.messages[i..=last].iter().map(|o| o.id).collect();
+        let on = choosing && ids.iter().all(|id| self.x.chosen.contains(id));
+        let row = div().relative().when(choosing, |d| d.pl(px(34.))).child(self.bubble(&m, place, cx)).when(choosing, |d| {
+            // Every click chooses now, whatever is under it.
+            d.child(
+                self.tap(("choose", m.id as u64), if on { "Leave this message out" } else { "Choose this message" })
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .flex()
+                    .items_center()
+                    .child(if on { icon("check-circle-fill", p.accent, 24.) } else { icon("check-circle", p.muted, 24.) })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let whole = ids.iter().all(|id| this.x.chosen.contains(id));
+                        let turn: Vec<i64> = ids.iter().copied().filter(|id| this.x.chosen.contains(id) == whole).collect();
+                        turn.into_iter().for_each(|id| this.choose(id));
+                        cx.notify();
+                    })),
+            )
+        });
         div()
             .px(px(14.))
+            .when(on, |d| d.bg(alpha(p.accent, 0.14)).rounded(px(20.)))
             .when(lit, |d| d.bg(alpha(p.accent, 0.22)).rounded(px(20.)))
             .when(new_day, |d| {
                 d.child(
@@ -343,7 +383,7 @@ impl TeleLink {
                 .flex_col()
                 .items_center()
                 .child(self.nothing("art_empty", "Say hello to this bot", "Press Start and it will answer."))
-                .child(self.pill("start", "Start").on_click(cx.listener(|this, _, window, cx| this.say("/start".into(), window, cx))))
+                .child(self.pill("start", "Start").on_click(cx.listener(|this, _, _, _| this.with_chat(|e, id| e.start_bot(id)))))
                 .into_any_element();
         }
         if self.target.is_some() {
@@ -355,6 +395,9 @@ impl TeleLink {
     /// Shows a message however far back it is.
     pub fn jump(&mut self, id: i64, cx: &mut Context<Self>) {
         if let Some(i) = self.messages.iter().position(|m| m.id == id) {
+            // An album is one row, drawn by its first picture.
+            let album = self.messages[i].album;
+            let i = if album == 0 { i } else { self.messages[..i].iter().rposition(|m| m.album != album).map_or(0, |at| at + 1) };
             // One message above it stays visible, so it does not hide under the bar.
             self.history.scroll_to(ListOffset { item_ix: i.saturating_sub(1), offset_in_item: px(0.) });
             (self.target, self.lit) = (None, Some(id));
@@ -408,7 +451,7 @@ impl TeleLink {
         // Next to the others of a run the corners are sharper, and the last one has the tail.
         let tight = px(self.corners.min(6.));
         let big = px(self.corners);
-        let (above, below) = (if place.first { big } else { tight }, if place.last { px(0.) } else { tight });
+        let (top_edge, below) = (if place.first { big } else { tight }, if place.last { px(0.) } else { tight });
         let bare = matches!(m.body, Body::Sticker | Body::VideoNote);
         let picture = matches!(m.body, Body::Photo | Body::Video | Body::Gif);
         let mark = match m.delivery {
@@ -422,8 +465,9 @@ impl TeleLink {
         let worded = !m.text.trim().is_empty() && !matches!(m.body, Body::Poll | Body::Call);
         let card = m.link.as_ref().is_some_and(|l| !l.title.is_empty() || !l.text.is_empty());
         // The time stands beside the last line of a text, or on the picture.
-        let beside = worded && !card && !bare;
-        let over = picture && !worded && !card;
+        let above = picture && m.above && worded;
+        let beside = worded && !card && !bare && !above;
+        let over = picture && (!worded || above) && !card;
         let mut inside = div().relative().flex().flex_col();
         if named || m.forwarded.is_some() || m.reply.is_some() {
             inside = inside.child(
@@ -446,7 +490,21 @@ impl TeleLink {
                                 }),
                         )
                     })
-                    .when_some(m.forwarded.clone(), |d, from| d.child(div().text_size(self.t(13.)).font_weight(FontWeight::MEDIUM).text_color(faint).child(format!("Forwarded from {from}"))))
+                    .when_some(m.forwarded.clone(), |d, from| {
+                        let (who, message) = (m.origin, m.origin_message);
+                        let line = self.tap(("origin", m.id as u64), format!("Forwarded from {from}")).text_size(self.t(13.)).font_weight(FontWeight::MEDIUM).text_color(faint).child(format!("Forwarded from {from}"));
+                        d.child(if who == 0 {
+                            line.cursor_default()
+                        } else {
+                            line.hover(|s| s.opacity(0.75)).on_click(cx.listener(move |this, _, _, cx| {
+                                if who > 0 {
+                                    this.card(format!("person/{who}"), cx);
+                                } else if let Some(e) = &this.engine {
+                                    e.follow(if message != 0 { format!("at:{who}/{message}") } else { format!("chat:{who}") });
+                                }
+                            }))
+                        })
+                    })
                     .when_some(m.reply.clone(), |d, r| {
                         let to = r.message_id;
                         d.child(
@@ -461,6 +519,9 @@ impl TeleLink {
                         )
                     }),
             );
+        }
+        if above {
+            inside = inside.child(div().px(px(12.)).pt(px(6.)).pb(px(3.)).child(self.said(m, "", cx)));
         }
         inside = match m.body {
             Body::Photo | Body::Video | Body::Gif => inside.child(self.preview(m, cx)),
@@ -497,15 +558,16 @@ impl TeleLink {
             ),
             _ => inside,
         };
-        if worded {
+        if worded && !above {
             let large = self.style.big && m.body == Body::Text && only_emoji(&m.text);
             // Room for the time at the end of the last line. If it does not fit there, it gets a line of its own.
             let room = if beside && !large { self.gap_for(m) } else { String::new() };
             let top = px(if named || m.forwarded.is_some() || m.reply.is_some() { 2. } else { 6. });
-            inside = inside.child(div().px(px(12.)).pt(top).when(beside, |d| d.pb(px(6.))).when(large, |d| d.text_size(self.t(38.)).line_height(self.t(48.)).pb(px(18.))).child(self.linked(("text", m.id as u64), &m.text, &room, cx)));
+            inside = inside.child(div().px(px(12.)).pt(top).when(beside, |d| d.pb(px(6.))).when(large, |d| d.text_size(self.t(38.)).line_height(self.t(48.)).pb(px(18.))).child(self.said(m, &room, cx)));
         }
         if let Some(l) = m.link.as_ref().filter(|l| !l.title.is_empty() || !l.text.is_empty()) {
             let url = l.url.clone();
+            let here = cx.entity().downgrade();
             inside = inside.child(
                 div().px(px(14.)).pt(px(7.)).child(
                     self.tap(("card", m.id as u64), format!("Open {}", l.url))
@@ -517,7 +579,9 @@ impl TeleLink {
                         .when(!l.site.is_empty(), |d| d.child(div().text_size(self.t(13.)).font_weight(FontWeight::SEMIBOLD).text_color(quiet).child(l.site.clone())))
                         .when(!l.title.is_empty(), |d| d.child(div().font_weight(FontWeight::SEMIBOLD).child(l.title.clone())))
                         .when(!l.text.is_empty(), |d| d.child(div().text_size(self.t(14.)).max_h(px(80.)).overflow_hidden().child(l.text.clone())))
-                        .on_click(move |_, _, cx| files::open_link(&url, cx)),
+                        .on_click(move |_, _, cx| {
+                            let _ = here.update(cx, |this, _| if let Some(e) = &this.engine { e.open_link(url.clone(), String::new()) });
+                        }),
                 ),
             );
         }
@@ -536,11 +600,38 @@ impl TeleLink {
                     .text_size(self.t(12.))
                     .line_height(self.t(16.))
                     .text_color(if over { rgb(0xFFFFFF) } else { faint })
+                    .when(m.pinned, |d| d.child(icon("push-pin-fill", if over { rgb(0xFFFFFF) } else { faint }, 11.)))
+                    .when(m.views > 0, |d| d.child(icon("eye", if over { rgb(0xFFFFFF) } else { faint }, 13.)).child(many(m.views)))
+                    .when(!m.signature.is_empty(), |d| d.child(div().max_w(px(140.)).truncate().child(m.signature.clone())))
                     .when(m.edited, |d| d.child("edited"))
                     .child(clock(m.time))
                     .when_some(mark, |d, (name, color)| d.child(icon(name, if over { rgb(0xFFFFFF) } else { color }, 14.))),
             ),
         );
+        if m.thread {
+            let id = m.id;
+            let text = match m.answers { 0 => "Leave a comment".into(), 1 => "1 comment".into(), n => format!("{} comments", many(n)) };
+            inside = inside.child(
+                self.tap(("comments", m.id as u64), text.clone())
+                    .mx(px(6.))
+                    .mb(px(6.))
+                    .px(px(9.))
+                    .py(px(7.))
+                    .rounded(px(12.))
+                    .bg(alpha(p.accent, 0.1))
+                    .hover(|s| s.bg(alpha(p.accent, 0.2)))
+                    .text_color(p.accent)
+                    .text_size(self.t(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(icon("chat-circle", p.accent, 17.))
+                    .child(div().flex_1().child(text))
+                    .child(icon("caret-right", p.accent, 12.))
+                    .on_click(cx.listener(move |this, _, _, _| this.with_chat(|e, chat| e.open_comments(chat, id)))),
+            );
+        }
         let row = m.clone();
         let heart = m.clone();
         let body = inside
@@ -553,9 +644,9 @@ impl TeleLink {
                 if plain {
                     d.rounded(big)
                 } else if m.outgoing {
-                    d.rounded_l(big).rounded_tr(above).rounded_br(below)
+                    d.rounded_l(big).rounded_tr(top_edge).rounded_br(below)
                 } else {
-                    d.rounded_r(big).rounded_tl(above).rounded_bl(below)
+                    d.rounded_r(big).rounded_tl(top_edge).rounded_bl(below)
                 }
             })
             .overflow_hidden()
@@ -581,7 +672,7 @@ impl TeleLink {
         // One click to pass a post on.
         let channel = self.chat().is_some_and(|c| c.id == m.chat_id && c.kind == ChatKind::Channel && !c.protected);
         let share = (self.style.share && channel && !m.once && m.delivery != Delivery::Sending).then(|| {
-            let to = Sheet::Forward(Box::new(m.clone()));
+            let to = Sheet::Forward(m.chat_id, vec![m.id]);
             div().absolute().right(px(-46.)).bottom(px(2.)).child(
                 self.round(("share", m.id as u64), "arrow-bend-up-right", "Forward", 36.).bg(p.solid).shadow(resting(&p)).on_click(cx.listener(move |this, _, window, cx| this.open_sheet(to.clone(), window, cx))),
             )
@@ -645,9 +736,9 @@ impl TeleLink {
                         .left_0()
                         .bottom_0()
                         .child(face(&p, who, if m.outgoing { &me.1 } else { &m.sender }, photo.as_deref(), 36., false))
-                        .on_click(cx.listener(move |this, _, _, _| {
-                            if let (Some(e), true) = (&this.engine, who > 0) {
-                                e.open_person(who);
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if who > 0 {
+                                this.card(format!("person/{who}"), cx);
                             }
                         })),
                 )
@@ -672,35 +763,8 @@ impl TeleLink {
     /// Hard spaces as wide as the time under a message.
     fn gap_for(&self, m: &MessageRow) -> String {
         let mark = if m.delivery == Delivery::Received { 0. } else { 18. };
-        let wide = (clock(m.time).len() as f32 * 6.6 + if m.edited { 40. } else { 0. }) * self.scale + mark + 6.;
+        let wide = (clock(m.time).len() as f32 * 6.6 + if m.edited { 40. } else { 0. } + if m.views > 0 { 18. + many(m.views).len() as f32 * 7. } else { 0. } + if m.pinned { 15. } else { 0. } + (m.signature.chars().count() as f32 * 6.6).min(144.)) * self.scale + mark + 6.;
         format!(" {}", "\u{a0}".repeat((wide / self.gap).ceil() as usize))
-    }
-
-    /// Text whose addresses can be clicked.
-    fn linked(&self, id: impl Into<ElementId>, text: &str, room: &str, cx: &mut Context<Self>) -> AnyElement {
-        let mut found = links(text);
-        // In a chat with bots a "/word" can be pressed, as in Telegram.
-        if !self.commands.is_empty() {
-            found.extend(slashes(text).into_iter().map(|r| (r.clone(), text[r].to_owned())));
-            found.sort_by_key(|f| f.0.start);
-        }
-        if found.is_empty() {
-            return SharedString::from(format!("{text}{room}")).into_any_element();
-        }
-        let line = HighlightStyle { underline: Some(UnderlineStyle { thickness: px(1.), color: None, wavy: false }), ..Default::default() };
-        let (places, urls): (Vec<_>, Vec<_>) = found.into_iter().unzip();
-        InteractiveText::new(id, StyledText::new(format!("{text}{room}")).with_highlights(places.iter().cloned().map(|r| (r, line))))
-            .on_click(places, {
-                let here = cx.entity().downgrade();
-                move |i, window, cx| {
-                    if urls[i].starts_with('/') {
-                        let _ = here.update(cx, |this, cx| this.say(urls[i].clone(), window, cx));
-                    } else {
-                        files::open_link(&urls[i], cx);
-                    }
-                }
-            })
-            .into_any_element()
     }
 
     fn disc(&self, name: &str, size: f32) -> Div {
@@ -713,15 +777,48 @@ impl TeleLink {
     }
 
     fn preview(&self, m: &MessageRow, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.p;
         let media = m.media.clone().unwrap_or_default();
         let ratio = if media.width > 0 && media.height > 0 { (media.width as f32 / media.height as f32).clamp(0.62, 1.9) } else { 1.25 };
         // A thin edge of the bubble stays around it.
         let edge = if self.style.plain { 0. } else { 4. };
         let (wide, round) = (340. - 2. * edge, px((self.corners - edge).max(4.)));
-        let size = size(px(wide), px(wide / ratio));
-        let framed = move |f: Tap| div().p(px(edge)).child(f).into_any_element();
+        let album: Vec<&MessageRow> = if m.album != 0 && m.body != Body::Gif && self.open == Some(m.chat_id) { self.messages.iter().filter(|o| o.album == m.album && matches!(o.body, Body::Photo | Body::Video)).collect() } else { vec![] };
+        if album.len() > 1 {
+            // Two in a row; an odd one takes a row of its own.
+            let half = (wide - 4.) / 2.;
+            let odd = album.len() % 2 == 1;
+            return div()
+                .p(px(edge))
+                .flex()
+                .flex_wrap()
+                .gap(px(4.))
+                .children(album.into_iter().enumerate().map(|(i, o)| {
+                    let row = o.clone();
+                    let size = if odd && i == 0 { size(px(wide), px(wide * 0.62)) } else { size(px(half), px(half)) };
+                    div()
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                                // The menu of this picture, not of the whole album.
+                                cx.stop_propagation();
+                                (this.sheet, this.at) = (Some(Sheet::Message(Box::new(row.clone()))), Some(e.position));
+                                cx.notify();
+                            }),
+                        )
+                        .child(self.framed(o, size, px(12.), cx))
+                }))
+                .into_any_element();
+        }
+        div().p(px(edge)).child(self.framed(m, size(px(wide), px(wide / ratio)), round, cx)).into_any_element()
+    }
+
+    /// A photo or video in a frame of this size.
+    fn framed(&self, m: &MessageRow, size: Size<gpui_kit::Pixels>, round: gpui_kit::Pixels, cx: &mut Context<Self>) -> Tap {
+        let p = self.p;
+        let media = m.media.clone().unwrap_or_default();
         let row = m.clone();
+        let covered = m.spoiler && !self.x.bared.contains(&(m.chat_id, m.id));
+        let small = size.width < px(200.);
         let frame = self
             .tap(("picture", m.id as u64), if m.body == Body::Photo { "Photo" } else { "Video" })
             .relative()
@@ -732,17 +829,31 @@ impl TeleLink {
             .flex()
             .items_center()
             .justify_center()
-            .on_click(cx.listener(move |this, _, window, cx| this.view(&row, window, cx)));
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if covered {
+                    this.x.bared.insert((row.chat_id, row.id));
+                    return cx.notify();
+                }
+                this.view(&row, window, cx)
+            }));
+        if covered {
+            return frame
+                .bg(linear_gradient(135., linear_color_stop(mix(p.sea, p.solid, 0.25), 0.), linear_color_stop(mix(p.sand, p.solid, 0.25), 1.)))
+                .flex_col()
+                .gap(px(9.))
+                .child(self.disc("eye-slash", if small { 44. } else { 56. }))
+                .child(div().px(px(12.)).py(px(4.)).rounded_full().bg(rgba(0x00000099)).text_color(white()).text_size(px(13.)).child(if small { "Spoiler" } else { "Spoiler. Click to show it" }));
+        }
         if m.once {
-            return framed(frame
+            return frame
                 .bg(linear_gradient(135., linear_color_stop(p.sea, 0.), linear_color_stop(p.sand, 1.)))
                 .flex_col()
                 .gap(px(9.))
                 .child(self.disc("fire-fill", 56.))
-                .child(div().px(px(12.)).py(px(4.)).rounded_full().bg(rgba(0x00000099)).text_color(white()).text_size(px(13.)).child(if m.outgoing { "Sent to be seen once" } else { "Click to see it once" })));
+                .child(div().px(px(12.)).py(px(4.)).rounded_full().bg(rgba(0x00000099)).text_color(white()).text_size(px(13.)).child(if m.outgoing { "Sent to be seen once" } else { "Click to see it once" }));
         }
         let shown = if m.body == Body::Photo { media.path.clone().or(media.thumb.clone()) } else { media.thumb.clone() };
-        framed(frame
+        frame
             .children(shown.map(|f| img(PathBuf::from(f)).absolute().inset_0().size_full().rounded(round).object_fit(ObjectFit::Cover)))
             .map(|d| {
                 if media.active && media.path.is_none() {
@@ -759,7 +870,7 @@ impl TeleLink {
             })
             .when(m.body == Body::Video, |d| {
                 d.child(div().absolute().top(px(9.)).left(px(9.)).px(px(8.)).py(px(2.)).rounded_full().bg(rgba(0x00000099)).text_color(white()).text_size(px(12.)).child(length(m.seconds)))
-            }))
+            })
     }
 
     fn sticker(&self, m: &MessageRow, cx: &mut Context<Self>) -> AnyElement {
@@ -1027,7 +1138,7 @@ impl TeleLink {
     fn foot(&mut self, chat: &ChatRow, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.p;
         if !chat.can_send {
-            let state = chat.secret?;
+            let Some(state) = chat.secret else { return self.join_bar(chat, cx) };
             let waiting = state == Secret::Pending;
             return Some(
                 glass(&p)
@@ -1147,6 +1258,7 @@ impl TeleLink {
         };
         let panel = self.picker(cx).map(|d| div().absolute().right_0().bottom(relative(1.)).pb(px(8.)).child(d));
         let commands = self.command_list(cx);
+        let hints = self.hint_list(cx);
         Some(
             div()
                 .relative()
@@ -1189,6 +1301,8 @@ impl TeleLink {
                     ))
                 })
                 .when_some(wishing, |d, on| d.child(self.wish_strip(on, cx)))
+                .children(self.mark_strip(cx))
+                .children(hints)
                 .children(commands)
                 .child(bar)
                 // Over the messages, so they stay where they are.
@@ -1532,10 +1646,19 @@ impl TeleLink {
         let found = e.shared();
         let (spam, unsaved) = (chat.spam, chat.unsaved);
         let sheet = |to: Sheet, cx: &mut Context<Self>| -> crate::sheet::Click { Box::new(cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| this.open_sheet(to.clone(), window, cx))) };
+        let mine = chat.kind == ChatKind::Saved;
         let mut lines: Vec<AnyElement> = vec![
+            self.line("profile-more", "sliders-horizontal", if group { "Members, links and rules" } else { "Name, note and more" }, false)
+                .child(icon("caret-right", p.muted, 13.))
+                .on_click(self.to_card(if group { format!("chat/{id}") } else { format!("person/{user}") }, cx))
+                .into_any_element(),
+            self.line("profile-notify", "bell", "Notifications", false).child(icon("caret-right", p.muted, 13.)).on_click(self.to_card(format!("notify/{id}"), cx)).into_any_element(),
             self.line("profile-tags", "tag", if chat.tags.is_empty() { "Add tags" } else { "Tags" }, false).children(self.tag_marks(&chat.tags)).on_click(sheet(Sheet::Tags(id), cx)).into_any_element(),
         ];
-        if unsaved {
+        if mine {
+            lines.drain(..2);
+        }
+        if unsaved && !mine {
             lines.push(self.line("save-person", "user", "Save to contacts", false).on_click(sheet(Sheet::Save(id), cx)).into_any_element());
         }
         if spam || (unsaved && self.on("spam-tags")) {
@@ -1562,7 +1685,14 @@ impl TeleLink {
         if chat.secret.is_none() {
             lines.push(self.line("downloads", "download-simple", format!("Media downloads: {}", crate::sheet::download_name(&e.auto_download(id))), false).on_click(sheet(Sheet::Downloads(id), cx)).into_any_element());
         }
-        if user != 0 {
+        let (archived, locked) = (chat.archived, chat.locked);
+        lines.push(self.line("profile-archive", "archive", if archived { "Take out of the archive" } else { "Archive" }, false).on_click(cx.listener(move |this, _, _, cx| this.archive(id, !archived, cx))).into_any_element());
+        lines.push(self.line("profile-lock", if locked { "lock-open" } else { "lock" }, if locked { "Unlock this chat" } else { "Lock this chat" }, false).on_click(cx.listener(move |this, _, window, cx| this.lock_one(id, !locked, window, cx))).into_any_element());
+        lines.push(self.line("profile-day", "calendar-blank", "Go to a day", false).on_click(sheet(Sheet::Day(id), cx)).into_any_element());
+        if !chat.protected && chat.secret.is_none() {
+            lines.push(self.line("profile-save", "export", "Save the chat as a text file", false).on_click(cx.listener(move |this, _, window, cx| this.save_chat(id, window, cx))).into_any_element());
+        }
+        if user != 0 && !mine {
             lines.push(self.line("block", "prohibit", "Block", true).on_click(sheet(Sheet::Block(user, name.clone()), cx)).into_any_element());
         }
         if chat.secret.is_none() && chat.kind != ChatKind::Saved {
@@ -1843,7 +1973,7 @@ impl TeleLink {
         .detach();
     }
 
-    pub fn send_files(&mut self, all: Vec<PathBuf>, caption: String, whole: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn send_files(&mut self, all: Vec<PathBuf>, caption: String, whole: bool, how: SendOptions, together: bool, window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
             let count = all.len();
             let made: Vec<Outgoing> = cx
@@ -1855,7 +1985,7 @@ impl TeleLink {
                 if made.len() < count {
                     this.tell("Some files could not be read.", cx);
                 }
-                made.into_iter().for_each(|m| this.give(m, SendOptions::default()));
+                this.give_all(made, how, together);
                 cx.notify();
             });
         })

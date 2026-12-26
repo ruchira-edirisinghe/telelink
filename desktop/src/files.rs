@@ -59,8 +59,16 @@ fn mark(path: &Path) {
     }
 }
 
+pub fn downloads() -> std::path::PathBuf {
+    dirs::download_dir().unwrap_or_else(crate::store::folder)
+}
+
 pub fn is_photo(path: &Path) -> bool {
     matches!(end(path).as_str(), "jpg" | "jpeg" | "png" | "webp" | "bmp")
+}
+
+pub fn is_film(path: &Path) -> bool {
+    matches!(end(path).as_str(), "mp4" | "mov" | "m4v")
 }
 
 fn end(path: &Path) -> String {
