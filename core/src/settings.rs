@@ -168,6 +168,8 @@ pub fn default(name: &str) -> &'static str {
         // People, groups and bots ask for attention; channels and muted chats only if the user wants that.
         "catch-up" | "catch-people" | "catch-groups" | "catch-bots" => "1",
         "catch-always" | "catch-never" => "",
+        // On a phone the Enter key makes a new line, as in every other app there.
+        "enter" if cfg!(target_os = "android") => "0",
         "enter" | "motion" | "autoplay" | "glass" | "markdown" | "background" | "previews" | "stickers" | "spam-tags" | "art" | "effects" => "1",
         _ => "0",
     }
