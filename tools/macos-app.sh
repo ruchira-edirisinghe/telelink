@@ -25,6 +25,11 @@ codesign --verify --deep --strict --verbose=2 "$app"
 
 ln -s /Applications "$stage/Applications"
 rm -f "dist/TeleLink-$version.dmg"
-hdiutil create -quiet -volname TeleLink -srcfolder "$stage" -fs HFS+ -format ULMO "dist/TeleLink-$version.dmg"
+# macOS sometimes still holds on to the new disk image and says that it is busy.
+for try in 1 2 3; do
+    hdiutil create -ov -volname TeleLink -srcfolder "$stage" -fs HFS+ -format ULMO "dist/TeleLink-$version.dmg" && break
+    [ $try -lt 3 ] || exit 1
+    sleep 10
+done
 hdiutil verify -quiet "dist/TeleLink-$version.dmg"
 shasum -a 256 "dist/TeleLink-$version.dmg"
