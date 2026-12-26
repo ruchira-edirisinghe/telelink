@@ -27,13 +27,21 @@ you can read without a manual.
 ## What you get
 
 **Chatting**
-- Private chats, groups, channels and secret chats, with photos, videos, files, voice messages, polls and places
-- Emoji, stickers and GIFs in one picker, replies by swiping, drafts, scheduled messages, `/` commands
-- Faces and names beside group messages, and a green dot for people who are online
+- Private chats, groups, channels and secret chats, with albums, files, voice messages, polls, topics and comments
+- Telegram's own emoji and their animations. Reactions play at the message, and holding one plays it over the screen
+- Spoilers in words and pictures under moving dust, captions above, pictures that vanish
+- Stickers with search, favourites and whole packs, custom emoji, GIFs, replies by swiping, `/` commands
+- Send later, without a sound, or forward to several chats without the name of who wrote it
+- Tap a @name to see who it is, and a #tag to find it. Badges for verified and Premium accounts
 - Voice and video calls between two people
+
+**With Telegram Premium**
+- What your account has paid for works here: custom emoji, Premium stickers, the emoji next to your name and its colour
+- Everybody else sees what Premium accounts send
 
 **Keeping order**
 - Your own tags, a catch-up card for what you missed, and a red SPAM mark for likely spam
+- Up to 8 pinned chats, an archive, folders, starred messages, reminders and quick replies
 - Search in everything. Hold a chat to read it without opening it
 - Up to three accounts
 
@@ -44,7 +52,8 @@ you can read without a manual.
 
 **Staying in control**
 - Choose what downloads by itself for private chats, groups and channels, or for a single chat
-- An app lock with fingerprint, face or PIN. It is off until you choose it
+- An app lock with fingerprint, face or PIN, and a lock for single chats. Both are off until you choose them
+- Quiet hours, a private keyboard, and hiding from screenshots
 - No tracking, and no server of our own
 
 <img src="docs/pictures/phone.webp" alt="Four screens of the phone app: chats, a group, themes and settings">
@@ -55,11 +64,18 @@ Everything is in the [latest release](https://github.com/ruchira-edirisinghe/tel
 
 | For | File | Needs |
 | --- | --- | --- |
-| Android | `telelink-<version>.apk` | Android 8 or later |
-| Windows | `TeleLink-Setup-<version>.exe` | Windows 10 or later, 64 bit |
+| Most Android phones | `telelink-<version>-high.apk` | Android 8 or later, 64 bit |
+| Small or older Android phones | `telelink-<version>-low.apk` | Android 8 or later, 32 or 64 bit |
+| Most Windows computers | `TeleLink-Setup-<version>-x64.exe` | Windows 10 or later, 64 bit |
+| Old Windows computers | `TeleLink-Setup-<version>-x86.exe` | Windows 10, 32 bit |
+| Windows on ARM | `TeleLink-Setup-<version>-arm64.exe` | Windows 11 on a Snapdragon or another ARM processor |
 | Mac | `TeleLink-<version>.dmg` | macOS 14 with an Apple chip, macOS 12 with an Intel processor |
 | Ubuntu, Debian, Mint | `.deb` | Ubuntu 22.04 or later, or as new, 64 bit |
 | Other Linux | `.AppImage` or `.tar.gz` | glibc 2.35 or later, a graphics driver with Vulkan or OpenGL, 64 bit |
+
+The two Android files are the same app and can replace each other. The *low* one uses less memory, and begins with the
+glass and the moving pictures off. Calls work on Android, Linux, 64-bit Windows and Macs with an Apple chip. For the
+other computers nobody makes the call library.
 
 The apps are not signed with a paid certificate yet, so your system warns the first time.
 
@@ -74,7 +90,7 @@ Choose **More info**, then **Run anyway**.
 
 Drag TeleLink into Applications and open it. After the warning, open **System Settings, Privacy & Security**, scroll
 down and choose **Open Anyway**. After an update, the Mac may ask once for your password, so that TeleLink can reach the
-key to its own chats. Calls do not work on Macs with an Intel processor, because nobody makes the call library for them.
+key to its own chats.
 </details>
 
 <details>
@@ -159,11 +175,13 @@ The apps then open with sample chats. To log in with your own build:
 2. Follow the steps in the app to enter your own API details. No key is ever built into the app.
 
 A signed Android release also needs `android/keystore.properties` with `storeFile`, `storePassword`, `keyAlias`
-and `keyPassword`. Git ignores that file. `./gradlew bundleRelease` makes the bundle for Google Play, and
-[docs/GOOGLE-PLAY.md](docs/GOOGLE-PLAY.md) has the answers for its forms.
+and `keyPassword`. Git ignores that file. `./gradlew assembleRelease` makes the *high* and the *low* app, and
+`./gradlew bundleHighRelease` the bundle for Google Play. [docs/GOOGLE-PLAY.md](docs/GOOGLE-PLAY.md) has the answers for
+its forms.
 
 The Windows installer needs [Inno Setup 6](https://jrsoftware.org/isinfo.php): `py tools/installer.py` puts it
-into `dist`. It installs for one user, without administrator rights.
+into `dist`. It installs for one user, without administrator rights. `bash tools/windows-tdlib.sh x64` builds TDLib, and
+`x86` or `arm64` do it for the other computers. The Windows check on GitHub builds and tries all three.
 
 On a Mac, `bash tools/macos-tdlib.sh` builds TDLib and `bash tools/macos-part.sh` the app for that Mac's processor.
 `tools/macos-app.sh` joins the parts of both kinds of Mac into one app and packs the `.dmg`. The macOS check on GitHub

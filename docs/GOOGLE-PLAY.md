@@ -5,9 +5,9 @@ What goes into the Play Console, so that every release says the same. The texts 
 ## The bundle
 
     bash tools/android-core.sh
-    cd android && ./gradlew bundleRelease
+    cd android && ./gradlew bundleHighRelease
 
-The result is `android/app/build/outputs/bundle/release/app-release.aab`. Raise `versionCode` for every upload. All native libraries must support 16 KB memory pages.
+The result is `android/app/build/outputs/bundle/highRelease/app-high-release.aab`. Raise `versionCode` for every upload. All native libraries must support 16 KB memory pages.
 
 ## Store settings
 
