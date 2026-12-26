@@ -47,14 +47,7 @@ fn users_in(v: &Value, out: &mut Vec<i64>) {
 impl Engine {
     /// Somebody's name and picture, for the pages that only know their number.
     pub fn person(&self, id: i64) -> Person {
-        let s = lock(&self.inner.state);
-        let (user, chat) = (s.users.get(&id), s.chats.get(&id));
-        Person {
-            user_id: id,
-            name: user.map(|u| u.name.clone()).or_else(|| chat.map(|c| s.title(c))).unwrap_or_default(),
-            online: user.is_some_and(|u| u.online && !u.bot),
-            avatar: chat.and_then(|c| c.avatar.clone()).or_else(|| s.files.get(&user?.photo_file)?.path.clone()),
-        }
+        lock(&self.inner.state).person(id)
     }
 
     /// Shows who a mention means. A group's or channel's name opens it.
@@ -129,7 +122,14 @@ impl Engine {
                 if title.is_empty() {
                     return me.emit(Change::Problem { text: "These stickers don't exist any more.".into() });
                 }
-                me.emit(Change::Go { page: format!("sets/find/{}", title.replace('/', " ")) });
+                if kind(&v["sticker_type"]) == "stickerTypeCustomEmoji" {
+                    return me.emit(Change::Go { page: format!("sets/find/{}", title.replace('/', " ")) });
+                }
+                me.absorb(v, 0);
+                let pack = super::stickers::pack(v);
+                let id = pack.id;
+                lock(&me.state).sticker_packs.insert(id, pack);
+                me.emit(Change::Pack { id });
             }),
             "internalLinkTypeProxy" => {
                 let proxy = v["proxy"].clone();

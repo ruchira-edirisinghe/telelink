@@ -917,3 +917,117 @@ fn login_codes_stay_hidden_in_lists() {
     let shown = r.change("the notification", |c| if let Change::Notify { text, .. } = c { Some(text.clone()) } else { None });
     assert!(shown.contains("▒▒▒▒▒") && !shown.contains("12345"));
 }
+
+fn packed(file: i64, set: &str) -> Value {
+    json!({"@type": "sticker", "set_id": set, "width": 512, "height": 512, "emoji": "⭐", "format": {"@type": "stickerFormatWebp"}, "full_type": {"@type": "stickerFullTypeRegular"},
+        "sticker": {"@type": "file", "id": file, "size": 1, "local": {"path": "", "is_downloading_completed": false}}})
+}
+
+#[test]
+fn stickers_are_found_by_words_and_by_pack() {
+    let r = Rig::new();
+    r.engine.load_all_stickers();
+    let q = r.request("getStickers");
+    assert_eq!((&q["query"], q["limit"].as_i64() > Some(1000)), (&json!(""), true));
+    r.answer(&q, json!({"@type": "stickers", "stickers": [packed(41, "3"), packed(42, "4")]}));
+    assert_eq!(r.wait("all of them", |r| Some(r.engine.all_stickers()).filter(|a| !a.is_empty())).iter().map(|s| s.set).collect::<Vec<_>>(), [3, 4]);
+
+    r.engine.find_stickers(" https://t.me/addstickers/NightSky ".into());
+    let q = r.request("searchStickerSet");
+    assert_eq!(q["name"], "NightSky");
+    r.answer(&q, json!({"@type": "stickerSet", "id": "4", "title": "Night sky", "is_installed": false, "stickers": [packed(42, "4"), packed(43, "4")]}));
+    let found = r.wait("the pack", |r| r.engine.sticker_search().sets.pop());
+    assert_eq!((found.id, found.count, found.installed), (4, 2, false));
+
+    // Answers to words the user has replaced are dropped.
+    let old = r.request("searchStickerSets");
+    r.engine.find_stickers("star".into());
+    r.answer(&old, json!({"@type": "stickerSets", "sets": [{"id": "4", "title": "Night sky", "size": 2}]}));
+    let q = r.request("searchStickers");
+    assert!(q["emojis"].as_str().unwrap().contains('⭐'));
+    r.answer(&q, json!({"@type": "stickers", "stickers": [packed(43, "4")]}));
+    let all = r.wait("a sticker", |r| Some(r.engine.sticker_search()).filter(|f| !f.stickers.is_empty()));
+    assert!(all.sets.is_empty() && all.looking);
+    r.engine.find_stickers(String::new());
+    assert_eq!(r.engine.sticker_search(), StickerSearch::default());
+}
+
+#[test]
+fn packs_and_favourites_change_on_the_server() {
+    let r = Rig::new();
+    r.engine.load_sticker_set(4);
+    r.answer(&r.request("getStickerSet"), json!({"@type": "stickerSet", "id": "4", "title": "Night sky", "is_installed": false, "stickers": [packed(42, "4"), packed(43, "4")]}));
+    assert_eq!(r.wait("the pack", |r| r.engine.sticker_set(4)).stickers.len(), 2);
+    r.engine.add_sticker_set(4, true);
+    let q = r.request("changeStickerSet");
+    assert_eq!((&q["set_id"], &q["is_installed"], &q["is_archived"]), (&json!("4"), &json!(true), &json!(false)));
+    r.answer(&q, json!({"@type": "ok"}));
+    r.wait("it is ours", |r| r.engine.sticker_set(4).filter(|p| p.installed));
+    r.engine.favourite_sticker(42, true);
+    assert_eq!(r.request("addFavoriteSticker")["sticker"], json!({"@type": "inputFileId", "id": 42}));
+    r.engine.forget_sticker(42);
+    assert_eq!(r.request("removeRecentSticker")["is_attached"], false);
+}
+
+#[test]
+fn a_sticker_with_an_old_key_goes_out_again_once() {
+    let r = Rig::new();
+    let failed = |why: &str| json!({"@type": "updateMessageSendFailed", "old_message_id": 8, "error": {"@type": "error", "code": 400, "message": why},
+        "message": {"id": 9, "chat_id": 7, "date": 5, "is_outgoing": true, "sender_id": {"@type": "messageSenderUser", "user_id": 5}, "content": {"@type": "messageSticker", "sticker": packed(42, "4")}}});
+    r.push(failed("FILE_REFERENCE_EXPIRED"));
+    r.answer(&r.request("getStickerSetName"), json!({"@type": "text", "text": "NightSky"}));
+    let q = r.request("searchStickerSet");
+    assert_eq!(q["ignore_cache"], true);
+    r.answer(&q, json!({"@type": "stickerSet", "id": "4", "stickers": []}));
+    assert_eq!(r.request("resendMessages")["message_ids"], json!([9]));
+    // The second time the user hears about it.
+    r.push(failed("FILE_REFERENCE_EXPIRED"));
+    let why = r.change("the reason", |c| if let Change::Problem { text } = c { Some(text.clone()) } else { None });
+    assert!(why.starts_with("Not sent."), "{why}");
+}
+
+#[test]
+fn sample_packs_can_be_added_and_sent() {
+    let folder = std::env::temp_dir().join(format!("telelink-packs-{}", std::process::id()));
+    let engine = Engine::with(Config { data_dir: folder.to_string_lossy().into(), ..config(true) }, Arc::<Log>::default(), None);
+    engine.load_stickers();
+    let until = |what: &str, ok: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(5);
+        while !ok() {
+            assert!(Instant::now() < end, "{what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    until("the first pack", &|| engine.stickers().sets.len() == 1);
+    engine.load_sticker_set(2);
+    until("the other pack", &|| engine.sticker_set(2).is_some_and(|p| !p.installed && p.stickers.len() == 2));
+    engine.add_sticker_set(2, true);
+    until("both", &|| engine.stickers().sets.len() == 2);
+    engine.favourite_sticker(engine.sticker_set(2).unwrap().stickers[0].file, true);
+    until("the favourite", &|| engine.stickers().favourites.len() == 1);
+    let s = engine.stickers().favourites.remove(0);
+    engine.send(1, Outgoing::Sticker { file: s.file, width: s.width, height: s.height, emoji: s.emoji }, SendOptions::default());
+    assert!(engine.messages(1).iter().any(|m| m.body == Body::Sticker && m.media.as_ref().is_some_and(|d| d.path.is_some())));
+    engine.shut_down();
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn emoji_without_a_moving_one_come_from_the_other_pack() {
+    let r = Rig::new();
+    let drawn = |file: i64, emoji: &str| json!({"@type": "sticker", "width": 100, "height": 100, "emoji": emoji, "format": {"@type": "stickerFormatTgs"},
+        "full_type": {"@type": "stickerFullTypeCustomEmoji", "custom_emoji_id": "900"},
+        "sticker": {"@type": "file", "id": file, "size": 1, "local": {"path": "/tree.tgs", "is_downloading_completed": true, "downloaded_size": 1}}});
+    assert_eq!(r.engine.art("🌳".into()), None);
+    let q = r.request("getAnimatedEmoji");
+    r.answer(&q, json!({"@type": "error", "code": 404, "message": "Not Found"}));
+    let q = r.request("searchStickerSet");
+    r.answer(&q, json!({"@type": "stickerSet", "id": "8", "stickers": [drawn(61, "🌳"), drawn(62, "✈️")]}));
+    let s = r.wait("the tree", |r| r.engine.art("🌳".into()));
+    assert_eq!((s.file, s.custom), (61, 0));
+    // The next one needs no further question about the pack.
+    r.engine.art("✈".into());
+    let q = r.wait("the plane", |r| Some(r.request("getAnimatedEmoji")).filter(|q| q["emoji"] == "✈"));
+    r.answer(&q, json!({"@type": "error", "code": 404, "message": "Not Found"}));
+    assert_eq!(r.wait("the plane", |r| r.engine.art("✈".into())).file, 62);
+}

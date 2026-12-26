@@ -4,6 +4,7 @@ mod media;
 mod more;
 mod search;
 mod setup;
+mod stickers;
 
 use crate::apikey::ApiKey;
 use crate::demo;
@@ -275,11 +276,8 @@ impl Engine {
         let mut all: Vec<_> = s
             .contacts
             .iter()
-            .filter_map(|id| {
-                let u = s.users.get(id)?;
-                let avatar = s.chats.get(id).and_then(|c| c.avatar.clone());
-                Some(Person { user_id: *id, name: u.name.clone(), online: u.online, avatar })
-            })
+            .filter(|id| s.users.contains_key(id))
+            .map(|id| s.person(*id))
             .collect();
         all.sort_by_key(|p| p.name.to_lowercase());
         all
@@ -847,10 +845,17 @@ impl Engine {
 
     pub fn load_sticker_set(&self, id: i64) {
         self.inner.call(json!({"@type": "getStickerSet", "set_id": id.to_string()}), move |me, v| {
+            if kind(v) == "error" {
+                return me.emit(Change::Problem { text: explain(&text(&v["message"])) });
+            }
             me.absorb(v, 0);
-            let list = sticker_list(v);
-            if let Some(set) = lock(&me.state).stickers.sets.iter_mut().find(|s| s.id == id) {
-                set.stickers = list;
+            let pack = stickers::pack(v);
+            {
+                let mut s = lock(&me.state);
+                if let Some(set) = s.stickers.sets.iter_mut().find(|s| s.id == id) {
+                    set.stickers = pack.stickers.clone();
+                }
+                s.sticker_packs.insert(id, pack);
             }
             me.emit(Change::Stickers);
         });
@@ -1441,7 +1446,7 @@ impl Inner {
                 s.stickers.sets = v["sets"].as_array().into_iter().flatten().map(|v| {
                     let id = int(&v["id"]);
                     let known = old.iter_mut().find(|o| o.id == id).map(|o| std::mem::take(&mut o.stickers));
-                    StickerSet { id, title: text(&v["title"]), stickers: known.unwrap_or_default() }
+                    StickerSet { stickers: known.unwrap_or_default(), installed: true, ..stickers::pack(v) }
                 }).collect();
             }
             me.emit(Change::Stickers);
@@ -1768,6 +1773,9 @@ impl Inner {
         if let Some(tap) = tap {
             tap(v);
         }
+        if kind(v) == "updateMessageSendFailed" {
+            self.send_failed(v);
+        }
         let change = match kind(v) {
             "updateAuthorizationState" => return self.on_login(&v["authorization_state"]),
             "updateConnectionState" => return self.on_link(&v["state"]),
@@ -1792,9 +1800,12 @@ impl Inner {
             "updateNotificationGroup" => return self.on_notifications(v),
             "updateInstalledStickerSets" | "updateRecentStickers" | "updateFavoriteStickers" => {
                 // Before the panel was opened once there is nothing to refresh.
-                let loaded = !lock(&self.state).stickers.sets.is_empty();
+                let (loaded, all) = { let s = lock(&self.state); (s.stickers != StickerShelf::default(), !s.all_stickers.is_empty()) };
                 if loaded {
                     self.load_stickers();
+                }
+                if all && kind(v) == "updateInstalledStickerSets" {
+                    self.load_all_stickers();
                 }
                 return;
             }
@@ -2632,6 +2643,9 @@ fn explain(raw: &str) -> String {
         "USERNAME_OCCUPIED" => "Someone already uses that username.",
         "USERNAME_INVALID" => "Usernames need at least 5 letters, numbers or underscores.",
         "USER_PRIVACY_RESTRICTED" => "Their privacy settings do not allow this.",
+        "PREMIUM_ACCOUNT_REQUIRED" => "Only accounts with Telegram Premium can send this.",
+        "CHAT_SEND_STICKERS_FORBIDDEN" => "Stickers are not allowed in this chat.",
+        "STICKERSET_INVALID" => "These stickers don't exist any more.",
         "PEER_FLOOD" => "Telegram has limited this account for a while. Wait before writing to new people.",
         other => match other.strip_prefix("Too Many Requests: retry after ") {
             Some(n) => return format!("Telegram asks you to wait {n} seconds before trying again."),

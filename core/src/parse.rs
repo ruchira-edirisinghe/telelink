@@ -216,6 +216,7 @@ pub fn sticker(v: &Value) -> Sticker {
         plain: v["full_type"]["needs_repainting"] == true,
         premium: v["full_type"]["premium_animation"].is_object(),
         tone: 0,
+        set: int(&v["set_id"]),
     }
 }
 
@@ -242,6 +243,7 @@ fn sticker_media(v: &Value) -> Media {
         name: s.emoji,
         effect: int(&v["full_type"]["premium_animation"]["id"]),
         plain: s.plain,
+        set: s.set,
         ..Default::default()
     }
 }
