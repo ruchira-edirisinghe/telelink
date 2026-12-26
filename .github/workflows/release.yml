@@ -1,12 +1,12 @@
 name: Release files
 
-# Puts the Mac and Linux apps that the checks already built and tried into a release that is still a draft, then
+# Puts the Windows, Mac and Linux apps that the checks already built and tried into a release that is still a draft, then
 # writes the checksums of all its files. Nothing is built here.
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: The version of the draft release, for example 0.6.0
+        description: The version of the draft release, for example 0.2.0
         required: true
 
 permissions: {}
@@ -30,14 +30,14 @@ jobs:
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$(gh release view "v$VERSION" --json isDraft -q .isDraft)" = true
           mkdir files
-          for pair in linux.yml:app-linux macos.yml:app-macos-15; do
+          for pair in linux.yml:app-linux macos.yml:app-macos-15 windows.yml:app-windows; do
             run="$(gh run list --workflow "${pair%%:*}" --commit "$GITHUB_SHA" --event push --status success --limit 1 --json databaseId -q '.[0].databaseId')"
             test -n "$run"
             gh run download "$run" --name "${pair#*:}" --dir "new-${pair#*:}"
           done
-          mv new-*/*"$VERSION"*.{deb,AppImage,tar.gz,dmg} files/
+          mv new-*/*"$VERSION"*.{deb,AppImage,tar.gz,dmg,exe} files/
           ls -l files
-          test "$(ls files | wc -l)" = 4
+          test "$(ls files | wc -l)" = 7
       - name: Add them, and the checksums of everything
         run: |
           gh release upload "v$VERSION" files/* --clobber
