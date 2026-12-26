@@ -33,7 +33,7 @@ Calls are encrypted from device to device. If a direct connection is used, both 
 
 - the chat database with your login, encrypted
 - your API ID and API hash, encrypted
-- your settings, tags, spam marks and lock setting, encrypted
+- your settings, tags, spam marks, starred messages, quick replies and locks, encrypted
 - photos, videos and files you received or sent, and your own wallpapers, not encrypted
 - the key for the encryption, in Android Keystore, Windows Credential Manager, the Mac's keychain or the password store of your Linux desktop
 - which accounts are open, and whether you accepted the terms and finished the welcome screens
