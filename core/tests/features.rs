@@ -580,6 +580,8 @@ fn the_first_loading_ends_and_happens_once() {
     let before = r.engine.setup().percent;
     r.answer(&q, json!({"@type": "messages", "messages": [photo(1)]}));
     r.wait("the pictures", |r| (r.engine.setup().step == "Getting pictures").then_some(()));
+    std::thread::sleep(Duration::from_millis(80));
+    assert_eq!(r.engine.setup().step, "Getting pictures", "it waits for the picture");
     assert!(r.engine.setup().percent >= before);
     // Read ahead, but not opened and not marked as read.
     assert_eq!(r.engine.messages(7).len(), 1);

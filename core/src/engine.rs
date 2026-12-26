@@ -2083,6 +2083,9 @@ impl Inner {
 
     fn on_photo(&self, chat_id: i64, file: &Value) {
         let id = int(&file["id"]);
+        if let Some(c) = lock(&self.state).chats.get_mut(&chat_id) {
+            c.photo_file = id;
+        }
         if id == 0 {
             return;
         }
