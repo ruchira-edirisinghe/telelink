@@ -121,9 +121,9 @@ fun Modifier.resting(shape: androidx.compose.ui.graphics.Shape = Card): Modifier
 
 /** For bars and buttons that float over what scrolls. */
 @Composable
-fun Modifier.lifted(shape: androidx.compose.ui.graphics.Shape): Modifier {
+fun Modifier.lifted(shape: androidx.compose.ui.graphics.Shape, by: Dp = 7.dp): Modifier {
     val ink = Color.Black.copy(alpha = if (look.dark) 1f else .5f)
-    return shadow(7.dp, shape, ambientColor = ink, spotColor = ink)
+    return shadow(by, shape, ambientColor = ink, spotColor = ink)
 }
 
 @Composable
@@ -263,7 +263,9 @@ private val faces = listOf(0xFFB04E3B, 0xFF27707E, 0xFF6A5799, 0xFF37714C, 0xFF8
 fun faceColor(id: Long) = faces[Math.floorMod(id, faces.size.toLong()).toInt()]
 
 @Composable
-fun Face(id: Long, name: String, path: String?, size: Dp = 52.dp, online: Boolean = false, modifier: Modifier = Modifier) {
+fun Face(id: Long, name: String, path: String?, size: Dp = 52.dp, online: Boolean = false, modifier: Modifier = Modifier, saved: Boolean = false) {
+    // The chat with oneself has a bookmark, as everywhere on Telegram.
+    if (saved) return Box(modifier.size(size).clip(CircleShape).background(Color(0xFF2F7DE1)), Alignment.Center) { Icon(R.drawable.ic_bookmark_simple_fill, "Saved messages", Color.White, size * .48f) }
     Box(modifier.size(size)) {
         Box(Modifier.fillMaxSize().clip(CircleShape).background(faceColor(id)), Alignment.Center) {
             // The letter stays until the picture is read from the disk.

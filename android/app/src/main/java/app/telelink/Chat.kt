@@ -126,7 +126,13 @@ fun ChatScreen(store: Store, call: (Talk) -> Unit) {
     var last by remember { mutableStateOf(store.open) }
     if (store.open != null) last = store.open
     val chat = last ?: return
-    val list = remember(store.messages) { store.messages.asReversed() }
+    // Pictures sent together are one row, drawn by the first of them. The words, the time and the state belong to all.
+    val albums = remember(store.messages) { store.messages.filter { it.album != 0L && (it.body == Body.PHOTO || it.body == Body.VIDEO) }.groupBy { it.album }.filterValues { it.size > 1 } }
+    val list = remember(store.messages) { store.messages.asReversed().mapNotNull { m ->
+        val all = albums[m.album]?.takeIf { m in it } ?: return@mapNotNull m
+        if (all.first() != m) null else (all.find { it.text.isNotBlank() } ?: m).copy(id = m.id, delivery = all.last().delivery, time = all.last().time, reactions = all.flatMap { it.reactions }, reply = m.reply, buttons = m.buttons)
+    } }
+    fun row(id: Long): Int = list.indexOfFirst { m -> m.id == id || m.album != 0L && albums[m.album]?.any { it.id == id } == true }
     val scroll = rememberLazyListState()
     val behind = rememberLayerBackdrop()
     val scope = rememberCoroutineScope()
@@ -135,7 +141,10 @@ fun ChatScreen(store: Store, call: (Talk) -> Unit) {
     var menu by remember(chat.id) { mutableStateOf<MessageRow?>(null) }
     var reply by remember(chat.id) { mutableStateOf<MessageRow?>(null) }
     var edit by remember(chat.id) { mutableStateOf<MessageRow?>(null) }
-    var forward by remember(chat.id) { mutableStateOf<MessageRow?>(null) }
+    var forward by remember(chat.id) { mutableStateOf<List<Long>?>(null) }
+    var deleting by remember(chat.id) { mutableStateOf<List<Long>?>(null) }
+    /** Messages chosen to do something with all of them. */
+    val picked = remember(chat.id) { mutableStateListOf<Long>() }
     var reported by remember { mutableStateOf<Long?>(null) }
     var words by remember(chat.id) { mutableStateOf<String?>(null) }
     var calling by remember(chat.id) { mutableStateOf(false) }
@@ -144,7 +153,9 @@ fun ChatScreen(store: Store, call: (Talk) -> Unit) {
     // Replies, stickers and long texts make the bar below taller.
     val density = LocalDensity.current
     var tall by remember(chat.id) { mutableStateOf(0.dp) }
+    var high by remember(chat.id) { mutableStateOf(0.dp) }
     var finding by remember(chat.id) { mutableStateOf(false) }
+    LaunchedEffect(store.seeking) { if (store.seeking != null) finding = true }
 
     var lit by remember(chat.id) { mutableStateOf<Long?>(null) }
 
@@ -152,12 +163,12 @@ fun ChatScreen(store: Store, call: (Talk) -> Unit) {
     LaunchedEffect(nearTop, list.size) { if (nearTop && list.isNotEmpty()) store.older() }
     LaunchedEffect(list.firstOrNull()?.id) { if (store.target == null && !store.apart) if (list.firstOrNull()?.outgoing == true || scroll.firstVisibleItemIndex < 3) scroll.animateScrollToItem(0) }
     fun jump(id: Long) {
-        val i = list.indexOfFirst { it.id == id }
+        val i = row(id)
         if (i >= 0) scope.launch { scroll.animateScrollToItem(i) } else store.goTo(id)
     }
     // A message from a search, or one far back, is shown as soon as it is loaded.
     LaunchedEffect(store.target, list) {
-        val i = list.indexOfFirst { it.id == (store.target ?: return@LaunchedEffect) }
+        val i = row(store.target ?: return@LaunchedEffect)
         if (i >= 0) { scroll.scrollToItem(i, -500); lit = store.target; store.target = null }
     }
     LaunchedEffect(lit) { if (lit != null) { kotlinx.coroutines.delay(1600); lit = null } }
@@ -169,8 +180,8 @@ fun ChatScreen(store: Store, call: (Talk) -> Unit) {
         Box(Modifier.fillMaxSize().seen(behind)) {
             Behind(store, chat.id.toString())
             LazyColumn(
-                Modifier.fillMaxSize().fadeStart(top + 84.dp), scroll, reverseLayout = true,
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = top + 76.dp, bottom = maxOf(tall, bottom + 10.dp) + 8.dp),
+                Modifier.fillMaxSize().fadeStart(maxOf(top + 84.dp, high + 8.dp)), scroll, reverseLayout = true,
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = maxOf(top + 76.dp, high), bottom = maxOf(tall, bottom + 10.dp) + 8.dp),
             ) {
                 // Telegram's terms: a channel's sponsored message has to stay visible.
                 store.ad?.let { ad ->
@@ -193,33 +204,42 @@ fun ChatScreen(store: Store, call: (Talk) -> Unit) {
                         if (newDay) Day(m.time)
                         // A sent message gets a new number later; it must not appear a second time.
                         val fresh = i < 3 && m.id != before && before != 0L && (!m.outgoing || store.demo || m.delivery == uniffi.telelink_core.Delivery.SENDING)
-                        Box(Modifier.fillMaxWidth().grow(fresh, m.outgoing)) { Bubble(
-                            m, follows, !joined(m, list.getOrNull(i - 1)), chat.kind == ChatKind.GROUP, store, false, ::jump, { if (chat.canSend) { reply = it; edit = null } }, { forward = it },
-                        ) { if (m.body != Body.NOTICE) menu = m } }
+                        val album = albums[m.album].orEmpty()
+                        val ids = if (album.isEmpty()) listOf(m.id) else album.map { it.id }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            if (picked.isNotEmpty() && m.body != Body.NOTICE) Icon(if (m.id in picked) R.drawable.ic_check_circle_fill else R.drawable.ic_check_circle, if (m.id in picked) "Chosen" else null, if (m.id in picked) look.accent else look.muted, 25.dp, Modifier.padding(end = 6.dp))
+                            Box(Modifier.weight(1f).grow(fresh, m.outgoing)) {
+                                Bubble(
+                                    m, follows, !joined(m, list.getOrNull(i - 1)), chat.kind == ChatKind.GROUP, store, false, album, ::jump, { if (chat.canSend) { reply = it; edit = null } }, { forward = ids },
+                                ) { if (it.body != Body.NOTICE) menu = it }
+                                if (picked.isNotEmpty() && m.body != Body.NOTICE) Box(Modifier.matchParentSize().clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) { if (m.id in picked) picked.removeAll(ids) else picked += ids })
+                            }
+                        }
                     }
                 }
             }
             if (list.isEmpty()) Box(Modifier.fillMaxSize(), Alignment.Center) { 
                 if (chat.kind == ChatKind.BOT) Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Blank(R.drawable.art_empty, chat.title, "Press Start and the bot will answer.")
-                    Pill("Start") { store.send(Outgoing.Text("/start")) }
+                    Pill("Start") { store.startBot(chat.id) }
                 } else if (store.target == null) Blank(R.drawable.art_empty, "Nothing here yet", "Say hello to ${chat.title.substringBefore(' ')}.")
             }
         }
         CompositionLocalProvider(LocalBackdrop provides behind) {
-            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp, 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Column(Modifier.fillMaxWidth().onSizeChanged { high = with(density) { it.height.toDp() } }.statusBarsPadding().padding(12.dp, 8.dp), Arrangement.spacedBy(7.dp)) { if (picked.isNotEmpty()) ChosenBar(store, chat, picked, { picked.clear() }, { forward = picked.toList() }) { deleting = picked.toList() } else Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 Round(R.drawable.ic_caret_left, "Back", size = 52.dp) { if (finding) finding = false else store.closeChat() }
-                if (finding) Finder(store, Modifier.weight(1f)) { finding = false; jump(it.messageId) } else {
+                if (finding) Finder(store, Modifier.weight(1f), { finding = false }) { finding = false; jump(it.messageId) } else {
                     Row(
                         Modifier.weight(1f).height(52.dp).glass().clickable(onClickLabel = "Chat details") { store.profile = true }.padding(start = 6.dp, end = 12.dp),
                         Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
                     ) {
-                        Face(chat.id, chat.title, chat.avatar, 40.dp, chat.online)
+                        Face(chat.id, chat.title, chat.avatar, 40.dp, chat.online, saved = chat.kind == ChatKind.SAVED)
                         Column {
                             Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                                 if (chat.spam) SpamMark()
-                                if (chat.secret != null) Icon(R.drawable.ic_lock_fill, "Secret chat", look.accent, 14.dp)
-                                Txt(chat.title, size = 16, weight = FontWeight.SemiBold, lines = 1)
+                                if (chat.secret != null || chat.locked) Icon(R.drawable.ic_lock_fill, if (chat.locked) "Locked chat" else "Secret chat", look.accent, 14.dp)
+                                Txt(chat.title, Modifier.weight(1f, false), size = 16, weight = FontWeight.SemiBold, lines = 1)
+                                Badges(store, chat.verified, chat.premium, chat.status)
                             }
                             if (chat.activity == "typing") Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) { Txt("typing", size = 13, color = look.accent); Dots(look.accent, 4.dp) }
                             else (chat.activity ?: if (chat.timer > 0) "Messages last ${timerName(chat.timer)}" else presence(chat))?.let {
@@ -228,40 +248,42 @@ fun ChatScreen(store: Store, call: (Talk) -> Unit) {
                         }
                     }
                     if (chat.kind == ChatKind.PERSON) Round(R.drawable.ic_phone_fill, "Call", size = 52.dp) { calling = true }
+                    if (chat.topics) Round(R.drawable.ic_article, "Topics", size = 52.dp) { store.card("topics/${chat.id}") }
                     Round(R.drawable.ic_magnifying_glass, "Search in this chat", size = 52.dp) { finding = true }
                 }
             }
-            val far by remember { derivedStateOf { scroll.firstVisibleItemIndex > 12 } }
-            AnimatedVisibility(far || store.apart, Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = maxOf(tall, bottom + 10.dp) + 10.dp), scaleIn() + fadeIn(), scaleOut() + fadeOut()) {
-                Round(R.drawable.ic_caret_left, "Newest messages", Modifier.graphicsLayer { rotationZ = -90f }, size = 46.dp) { store.newest(); scope.launch { scroll.scrollToItem(0) } }
+                if (!finding && picked.isEmpty()) Strips(store, chat, ::jump)
             }
-            val wait = Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = bottom + 10.dp)
-            if (!chat.canSend && chat.secret != null) SecretState(chat, wait)
-            if (chat.canSend) Composer(
-                Modifier.align(Alignment.BottomCenter).onSizeChanged { tall = with(density) { it.height.toDp() } }.padding(start = 12.dp, end = 12.dp, bottom = bottom + 10.dp), store, chat.id, reply, edit, commands,
-            ) { reply = null; edit = null }
-        }
-        MessageMenu(store, menu, chat, { menu = null }, { reply = it; edit = null }, { edit = it; reply = null }, { forward = it }, { reported = it.id }) { words = it }
-        ReportSheet(store, chat.id, reported?.let(::listOf)) { reported = null }
-        CallChoice(calling, chat, { calling = false }, call)
-        Sheet(forward != null, { forward = null }) {
-            SheetTitle("Forward to")
-            Column {
-                store.chats.filter { it.canSend }.take(40).forEach { c ->
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { forward?.let { store.forward(it.id, c.id) }; forward = null }.padding(8.dp),
-                        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
-                    ) { Face(c.id, c.title, c.avatar, 42.dp); Txt(c.title, size = 16, weight = FontWeight.Medium, lines = 1) }
+            val far by remember { derivedStateOf { scroll.firstVisibleItemIndex > 12 } }
+            Column(Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = maxOf(tall, bottom + 10.dp) + 10.dp), Arrangement.spacedBy(10.dp)) {
+                Unseen(store, chat)
+                AnimatedVisibility(far || store.apart, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
+                    Round(R.drawable.ic_caret_left, "Newest messages", Modifier.graphicsLayer { rotationZ = -90f }, size = 46.dp) { store.newest(); scope.launch { scroll.scrollToItem(0) } }
                 }
             }
+            val wait = Modifier.align(Alignment.BottomCenter).onSizeChanged { tall = with(density) { it.height.toDp() } }.padding(start = 12.dp, end = 12.dp, bottom = bottom + 10.dp)
+            val writes = chat.canSend && (chat.joined || chat.kind == ChatKind.PERSON || chat.kind == ChatKind.BOT || chat.kind == ChatKind.SAVED)
+            if (!chat.canSend && chat.secret != null) SecretState(chat, wait) else if (!writes) JoinBar(store, chat, wait)
+            if (writes) Composer(
+                Modifier.align(Alignment.BottomCenter).onSizeChanged { tall = with(density) { it.height.toDp() } }.padding(start = 12.dp, end = 12.dp, bottom = bottom + 10.dp), store, chat, reply, edit, commands,
+            ) { reply = null; edit = null }
         }
+        OverAll(store)
+        // Before the sheets, because the last one here hears it first.
+        BackHandler(finding) { finding = false }
+        BackHandler(picked.isNotEmpty()) { picked.clear() }
+        MessageMenu(store, menu, chat, { menu = null }, { reply = it; edit = null }, { edit = it; reply = null }, { forward = listOf(it.id) }, { reported = it.id }, { picked += it.id }, { deleting = listOf(it.id) }) { words = it }
+        DeleteSheet(store, chat, deleting, { picked.clear() }) { deleting = null }
+        StickerSheet(store, reply?.id ?: 0) { reply = null }
+        ReportSheet(store, chat.id, reported?.let(::listOf)) { reported = null }
+        CallChoice(calling, chat, { calling = false }, call)
+        ForwardSheet(store, forward, { picked.clear() }) { forward = null }
         Sheet(words != null, { words = null }) {
             SheetTitle("In your words")
             Txt(words.orEmpty(), Modifier.padding(6.dp), 17)
         }
         AnimatedVisibility(store.profile, enter = androidx.compose.animation.slideInHorizontally { it }, exit = androidx.compose.animation.slideOutHorizontally { it }) { ProfileScreen(store, call) }
         BackHandler(store.profile) { store.profile = false }
-        BackHandler(finding) { finding = false }
         Shown(store.viewing, fadeIn() + scaleIn(initialScale = .86f), fadeOut() + scaleOut(targetScale = .9f)) { Viewer(store, it) }
         Shown(store.article, slideInVertically { it / 3 } + fadeIn(), slideOutVertically { it / 3 } + fadeOut()) { Article(store, it) }
     }
@@ -291,42 +313,52 @@ private fun Day(seconds: Long) = Box(Modifier.fillMaxWidth().padding(vertical = 
     Txt(text, Modifier.clip(CircleShape).background(look.solid.copy(alpha = .72f)).padding(12.dp, 5.dp), 13, FontWeight.Medium, look.muted)
 }
 
-private val quick = listOf("❤", "👍", "🔥", "🎉", "😁", "😢", "🙏", "👏")
+@Composable
+private fun DeleteSheet(store: Store, chat: uniffi.telelink_core.ChatRow, ids: List<Long>?, done: () -> Unit, close: () -> Unit) {
+    var last by remember { mutableStateOf(ids) }
+    if (ids != null) last = ids
+    Sheet(ids != null, close) {
+        val all = last ?: return@Sheet
+        SheetTitle(if (all.size == 1) "Delete this message?" else "Delete ${all.size} messages?")
+        SheetRow(R.drawable.ic_trash, "Delete for me", true) { store.delete(all, false); done(); close() }
+        if (chat.kind == ChatKind.PERSON || chat.manages || store.messages.filter { it.id in all }.all { it.outgoing }) SheetRow(R.drawable.ic_trash, "Delete for everyone", true) { store.delete(all, true); done(); close() }
+        SheetRow(R.drawable.ic_x, "Cancel", tap = close)
+    }
+}
+
+/** What has a text of its own that can be changed. */
+private val written = setOf(Body.TEXT, Body.EMOJI, Body.PHOTO, Body.VIDEO, Body.GIF, Body.FILE, Body.AUDIO, Body.VOICE)
 
 @Composable
 private fun MessageMenu(
     store: Store, m: MessageRow?, chat: uniffi.telelink_core.ChatRow, close: () -> Unit, reply: (MessageRow) -> Unit, edit: (MessageRow) -> Unit,
-    forward: (MessageRow) -> Unit, report: (MessageRow) -> Unit, words: (String) -> Unit,
+    forward: (MessageRow) -> Unit, report: (MessageRow) -> Unit, pick: (MessageRow) -> Unit, delete: (MessageRow) -> Unit, words: (String) -> Unit,
 ) {
     var last by remember { mutableStateOf(m) }
     if (m != null) last = m
-    var deleting by remember(m?.id) { mutableStateOf(false) }
-    val clipboard = LocalClipboard.current
+    var reacting by remember(m?.id) { mutableStateOf(false) }
+    var reminding by remember(m?.id) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val it = last
     Sheet(m != null, close) {
         if (it == null) return@Sheet
-        if (deleting) {
-            SheetTitle("Delete this message?")
-            SheetRow(R.drawable.ic_trash, "Delete for me", true) { store.delete(it.id, false); close() }
-            if (it.outgoing || chat.kind == ChatKind.PERSON) SheetRow(R.drawable.ic_trash, "Delete for everyone", true) { store.delete(it.id, true); close() }
-            return@Sheet
+        if (reacting) return@Sheet AllReactions(store, it, close)
+        if (reminding) {
+            SheetTitle("Remind me")
+            Txt("Telegram sends it to your Saved messages at that time, on every device.", Modifier.padding(horizontal = 6.dp), color = look.muted)
+            return@Sheet Moments { at -> store.remind(it, at); close() }
         }
-        if (chat.secret == null) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-            quick.forEach { e ->
-                val on = it.reactions.any { r -> r.mine && r.emoji == e }
-                Box(Modifier.arrive(small = .2f).size(42.dp).clip(CircleShape).background(if (on) look.accent.copy(alpha = .25f) else look.solid).clickable { store.react(it, e); close() }, Alignment.Center) { Txt(e, size = 24) }
-            }
-        }
-        SheetRow(R.drawable.ic_arrow_bend_up_left, "Reply") { reply(it); close() }
+        val text = it.body == Body.TEXT || it.body == Body.EMOJI
+        if (chat.secret == null) QuickReactions(store, it, { reacting = true }, close)
+        if (it.outgoing && it.delivery == uniffi.telelink_core.Delivery.FAILED) SheetRow(R.drawable.ic_arrow_counter_clockwise, "Try again") { store.sendAgain(it); close() }
+        if (chat.canSend) SheetRow(R.drawable.ic_arrow_bend_up_left, "Reply") { reply(it); close() }
         // Whoever protects a chat, or sends something to be seen once, does not want copies.
         val free = !chat.protected && !it.once
-        if (free && it.text.isNotBlank()) SheetRow(R.drawable.ic_copy, "Copy") {
-            scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Message", it.text))) }
-            close()
-        }
-        if (it.outgoing && it.body == Body.TEXT) SheetRow(R.drawable.ic_pencil_simple_bold, "Edit") { edit(it); close() }
+        if (free && it.text.isNotBlank()) SheetRow(R.drawable.ic_copy, "Copy") { store.copy(it.text); close() }
+        if (it.outgoing && !it.once && it.body in written) SheetRow(R.drawable.ic_pencil_simple_bold, if (text) "Edit" else "Change the caption") { edit(it); close() }
         if (free) SheetRow(R.drawable.ic_arrow_bend_up_right, "Forward") { forward(it); close() }
+        if (it.body == Body.STICKER) it.media?.let { s -> StickerDeeds(store, s, close) }
+        if (it.body == Body.GIF && free) it.media?.let { g -> SheetRow(R.drawable.ic_gif, "Keep with my GIFs") { store.keepGif(g.file, true); store.problem = "Kept with your GIFs"; close() } }
         if (chat.secret == null && it.text.isNotBlank() && it.body != Body.CALL) SheetRow(R.drawable.ic_translate, "Translate") {
             close()
             val ask = JSONObject().put("@type", "translateMessageText").put("chat_id", it.chatId).put("message_id", it.id).put("to_language_code", store.pref("translate")).put("tone", "")
@@ -339,9 +371,22 @@ private fun MessageMenu(
                 else scope.launch { words(heard(store, it) ?: "Telegram could not make out the words.") }
             }
         }
-        if (chat.secret == null) SheetRow(R.drawable.ic_push_pin, "Pin") { store.pin(it); close() }
+        if (chat.secret == null && (chat.manages || chat.kind != ChatKind.CHANNEL)) SheetRow(if (it.pinned) R.drawable.ic_push_pin_slash else R.drawable.ic_push_pin, if (it.pinned) "Unpin" else "Pin") { store.pin(it); close() }
+        if (it.outgoing && it.poll?.closed == false) SheetRow(R.drawable.ic_hourglass, "Close the poll") { store.stopPoll(it); close() }
+        if (chat.secret == null && free) {
+            val on = store.isStarred(it)
+            SheetRow(if (on) R.drawable.ic_star_fill else R.drawable.ic_star, if (on) "Remove the star" else "Star") {
+                store.star(it, !on)
+                if (!on) store.problem = "Starred. Find it under Settings, Starred messages"
+                close()
+            }
+            SheetRow(R.drawable.ic_clock_bold, "Remind me") { reminding = true }
+        }
+        if (chat.kind == ChatKind.GROUP || chat.kind == ChatKind.CHANNEL) SheetRow(R.drawable.ic_link, "Copy the link") { store.copyLink(it); close() }
+        SheetRow(R.drawable.ic_check_circle, "Choose more") { pick(it); close() }
+        if (chat.secret == null) SheetRow(R.drawable.ic_info, "About this message") { close(); store.card("message/${it.chatId}/${it.id}") }
         if (chat.secret == null && !it.outgoing) SheetRow(R.drawable.ic_flag, "Report", true) { report(it); close() }
-        SheetRow(R.drawable.ic_trash, "Delete", true) { deleting = true }
+        SheetRow(R.drawable.ic_trash, "Delete", true) { close(); delete(it) }
     }
 }
 
@@ -363,8 +408,9 @@ private suspend fun heard(store: Store, m: MessageRow): String? {
 }
 
 @Composable
-private fun Composer(modifier: Modifier, store: Store, chat: Long, reply: MessageRow?, edit: MessageRow?, commands: List<uniffi.telelink_core.Command>, done: () -> Unit) {
-    var field by rememberSaveable(chat, stateSaver = TextFieldValue.Saver) { mutableStateOf(store.drafts[chat].orEmpty().let { TextFieldValue(it, TextRange(it.length)) }) }
+private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core.ChatRow, reply: MessageRow?, edit: MessageRow?, commands: List<uniffi.telelink_core.Command>, done: () -> Unit) {
+    val chat = row.id
+    var field by rememberSaveable(chat, stateSaver = TextFieldValue.Saver) { mutableStateOf(store.draft(chat).let { TextFieldValue(it, TextRange(it.length)) }) }
     val text = field.text
     fun write(new: String) { field = TextFieldValue(new, TextRange(new.length)) }
     /** Where the cursor is, not at the end. */
@@ -377,13 +423,28 @@ private fun Composer(modifier: Modifier, store: Store, chat: Long, reply: Messag
         val cut = java.text.BreakIterator.getCharacterInstance().run { setText(text); preceding(at.min) }.coerceAtLeast(0)
         field = TextFieldValue(text.removeRange(cut, at.min), TextRange(cut))
     }
+    /** Custom emoji put into the text. In the field they look like the emoji they stand for. */
+    val custom = remember(chat) { mutableStateListOf<uniffi.telelink_core.CustomEmoji>() }
+    /** Puts signs around the selected words that Telegram turns into a style. */
+    fun wrap(sign: String) {
+        val (a, b) = field.selection.min to field.selection.max
+        val words = text.substring(a, b)
+        if (words.isBlank()) return
+        val new = if (sign == "[") "[$words](https://)" else sign + words + sign
+        // For a link the cursor waits where the address goes.
+        field = TextFieldValue(text.replaceRange(a, b, new), TextRange(a + new.length - if (sign == "[") 1 else 0))
+    }
     /** The assistant on the user's computer writes the next answer. */
     var wishing by remember(chat) { mutableStateOf(false) }
     // A draft shows in the list, and is there when the chat is opened again.
-    androidx.compose.runtime.DisposableEffect(chat) { onDispose { if (!wishing && edit == null) { if (field.text.isBlank()) store.drafts.remove(chat) else store.drafts[chat] = field.text } } }
+    androidx.compose.runtime.DisposableEffect(chat) { onDispose { if (!wishing && edit == null) store.keepDraft(chat, field.text); store.lookFor(chat, "") } }
+    val word = if (wishing || !field.selection.collapsed) null else wordAt(text, field.selection.min)
+    LaunchedEffect(word?.second) { store.lookFor(chat, word?.second.orEmpty()) }
     var attach by remember { mutableStateOf(false) }
     var stickers by remember { mutableStateOf(false) }
     var timing by remember { mutableStateOf(false) }
+    var showing by remember { mutableStateOf(false) }
+    var quick by remember { mutableStateOf(false) }
     var typed by remember { mutableStateOf(0L) }
     val context = LocalContext.current
     val focus = LocalFocusManager.current
@@ -394,7 +455,7 @@ private fun Composer(modifier: Modifier, store: Store, chat: Long, reply: Messag
     var recording by remember { mutableStateOf(false) }
     val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) { if (recorder.start()) recording = true } else store.problem = "Voice messages need the microphone." }
     LaunchedEffect(recording) { if (recording) recorder.listen() }
-    LaunchedEffect(edit?.id) { if (edit != null) { wishing = false; write(edit.text) } }
+    LaunchedEffect(edit?.id) { if (edit != null) { wishing = false; custom.clear(); write(store.editable(edit)) } }
     androidx.compose.runtime.DisposableEffect(chat) { onDispose { recorder.stop(false) } }
 
     fun options(silent: Boolean = false, at: Long = 0) = SendOptions(reply?.id ?: 0, silent, at)
@@ -410,7 +471,8 @@ private fun Composer(modifier: Modifier, store: Store, chat: Long, reply: Messag
             write("")
             return done()
         }
-        if (edit != null) store.edit(edit.id, text.trim()) else store.send(Outgoing.Text(text.trim()), how)
+        if (edit != null) store.edit(edit.id, typed, custom.toList()) else store.send(Outgoing.Text(typed), how.copy(emoji = custom.toList()))
+        custom.clear()
         write("")
         done()
     }
@@ -418,6 +480,10 @@ private fun Composer(modifier: Modifier, store: Store, chat: Long, reply: Messag
     Column(modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
         val fits = if (edit == null) fitting(commands, text) else emptyList()
         if (fits.isNotEmpty()) Commands(fits, Modifier.arrive(), { write(it.text + " ") }) { store.send(Outgoing.Text(it.text), options()); write(""); done() }
+        if (word != null && store.hints.isNotEmpty()) Hints(store, Modifier.arrive()) { new ->
+            field = TextFieldValue(text.replaceRange(word.first, field.selection.min, "$new "), TextRange(word.first + new.length + 1))
+            store.lookFor(chat, "")
+        }
         val about = edit ?: reply
         Shown(about, expandVertically() + fadeIn(), shrinkVertically() + fadeOut()) { about -> Row(
             Modifier.fillMaxWidth().glass(RoundedCornerShape(20.dp)).padding(start = 16.dp, end = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
@@ -425,7 +491,7 @@ private fun Composer(modifier: Modifier, store: Store, chat: Long, reply: Messag
             Icon(if (edit != null) R.drawable.ic_pencil_simple_bold else R.drawable.ic_arrow_bend_up_left, null, look.accent, 18.dp)
             Column(Modifier.weight(1f)) {
                 Txt(if (edit != null) "Editing" else "Replying to ${if (about.outgoing) "yourself" else about.sender}", size = 13, weight = FontWeight.SemiBold, color = look.accent, lines = 1)
-                Txt(about.text.ifBlank { about.body.name.lowercase().replace('_', ' ').replaceFirstChar(Char::uppercase) }, size = 14, lines = 1)
+                Hushed(inShort(about), size = 14)
             }
             Round(R.drawable.ic_x, "Cancel", fill = androidx.compose.ui.graphics.Color.Transparent) { if (edit != null) write(""); done() }
         } }
@@ -463,7 +529,8 @@ private fun Composer(modifier: Modifier, store: Store, chat: Long, reply: Messag
             Row(Modifier.weight(1f).glass(RoundedCornerShape(26.dp)), verticalAlignment = Alignment.Bottom) {
                 Field(
                     field, if (wishing) "What should it say?" else "Message", Modifier.weight(1f).focusRequester(typing), lines = 6,
-                    keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = if (store.pref("enter") == "1") androidx.compose.ui.text.input.ImeAction.Send else androidx.compose.ui.text.input.ImeAction.Default, platformImeOptions = if (store.pref("private-keys") == "1" || row.secret != null) androidx.compose.ui.text.input.PlatformImeOptions("nm") else null),
+                    send = { if (text.isNotBlank()) go(options()) },
                 ) {
                     val new = it.text != text
                     field = it
@@ -489,59 +556,80 @@ private fun Composer(modifier: Modifier, store: Store, chat: Long, reply: Messag
                     .semantics { contentDescription = "Send" }, Alignment.Center,
             ) { Icon(R.drawable.ic_paper_plane_tilt_fill, null, look.onAccent) } }
         }
-        AnimatedVisibility(stickers, enter = expandVertically(spring(.85f, Spring.StiffnessMediumLow)) + fadeIn(), exit = shrinkVertically() + fadeOut()) { Picker(store, ::insert, ::erase) { store.send(it, options()); done() } }
+        // Under the field, because Android puts its own bar for selected words above it.
+        if (!field.selection.collapsed && store.pref("markdown") == "1") Marks(Modifier.arrive(), ::wrap)
+        AnimatedVisibility(stickers, enter = expandVertically(spring(.85f, Spring.StiffnessMediumLow)) + fadeIn(), exit = shrinkVertically() + fadeOut()) { Picker(store, ::insert, { one -> insert(one.emoji); custom += one }, ::erase) { store.send(it, options()); done() } }
     }
     BackHandler(stickers) { stickers = false }
     BackHandler(wishing) { wishing = false }
     // This one has a window of its own, which would lie over the app lock.
+    val shut = { attach = false; timing = false; showing = false; quick = false }
     if ((attach || timing) && !store.locked) androidx.compose.ui.window.Dialog(
-        { attach = false; timing = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        shut, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        Sheet(true, { attach = false; timing = false }) {
-            if (timing) {
+        Sheet(true, shut) {
+            if (showing) EffectRows(store) { shut(); go(options().copy(effect = it)) }
+            else if (timing) {
                 SheetTitle("Send")
-                SheetRow(R.drawable.ic_bell_slash, "Without a sound") { timing = false; go(options(silent = true)) }
-                SheetRow(R.drawable.ic_calendar_blank, "At a certain time") { timing = false; pickTime(context) { go(options(at = it)) } }
-            } else Attach(store, { attach = false }) { what -> scope.launch { what.forEach { store.send(it, options()) }; done() } }
+                SheetRow(R.drawable.ic_bell_slash, "Without a sound") { shut(); go(options(silent = true)) }
+                if ('.' in text) SheetRow(R.drawable.ic_link, "Without a card for the link") { shut(); go(options().copy(bare = true)) }
+                if (row.kind == ChatKind.PERSON && row.secret == null) SheetRow(R.drawable.ic_sparkle, "With an effect") { showing = true }
+                if (row.secret == null) { Txt("Or at a certain time", Modifier.padding(horizontal = 14.dp).padding(top = 6.dp), color = look.muted); Moments { shut(); go(options(at = it)) } }
+            } else if (quick) {
+                SheetTitle("Quick replies")
+                val all = store.quickReplies()
+                if (all.isEmpty()) Txt("Write down what you send often, and it is one tap away here.", Modifier.padding(horizontal = 6.dp), color = look.muted)
+                all.forEach { SheetRow(R.drawable.ic_lightning, it) { shut(); insert(it) } }
+                SheetRow(R.drawable.ic_pencil_simple_bold, "Change your quick replies") { shut(); store.card("quick") }
+            } else Attach(store, row, { attach = false }, { quick = true }) { what, together, how -> scope.launch {
+                var next = how.copy(replyTo = reply?.id ?: 0)
+                if (together && what.size > 1) store.sendAlbum(what, next) else what.forEach { store.send(it, next); next = next.copy(replyTo = 0) }
+                done()
+            } }
         }
     }
 }
 
-private fun pickTime(context: Context, done: (Long) -> Unit) {
-    val c = Calendar.getInstance()
-    DatePickerDialog(context, { _, y, m, d ->
-        TimePickerDialog(context, { _, h, min ->
-            c.set(y, m, d, h, min, 0)
-            // Telegram refuses times in the past.
-            done(maxOf(c.timeInMillis / 1000, System.currentTimeMillis() / 1000 + 60))
-        }, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), android.text.format.DateFormat.is24HourFormat(context)).show()
-    }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).apply { datePicker.minDate = System.currentTimeMillis() - 1000 }.show()
-}
-
 @Composable
-private fun ColumnScope.Attach(store: Store, close: () -> Unit, send: (List<Outgoing>) -> Unit) {
+private fun ColumnScope.Attach(store: Store, chat: uniffi.telelink_core.ChatRow, close: () -> Unit, quick: () -> Unit, give: (List<Outgoing>, Boolean, SendOptions) -> Unit) {
+    val send = { all: List<Outgoing> -> give(all, false, plainly) }
+    /** What was picked, waiting for its last touches. */
+    var ready by remember { mutableStateOf<List<File>>(emptyList()) }
+    var kinds by remember { mutableStateOf<List<String>>(emptyList()) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var polling by remember { mutableStateOf(false) }
     var shot by rememberSaveable { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    /** Sent as files, without making them smaller. */
+    var raw by remember { mutableStateOf(false) }
 
-    fun take(uris: List<Uri>, file: Boolean) {
+    fun take(uris: List<Uri>) {
         if (uris.isEmpty()) return
         busy = true
         scope.launch {
-            val all = withContext(Dispatchers.IO) {
-                uris.mapNotNull { u -> fetch(context, u)?.let { outgoing(context, it, context.contentResolver.getType(u).orEmpty(), "", file) } }
-            }
+            val all = withContext(Dispatchers.IO) { uris.mapNotNull { u -> fetch(context, u)?.let { it to context.contentResolver.getType(u).orEmpty() } } }
             if (all.size < uris.size) store.problem = "Some files could not be read."
-            send(all)
+            ready = all.map { it.first }
+            kinds = all.map { it.second }
+            busy = false
+            if (all.isEmpty()) close()
+        }
+    }
+    fun send(what: List<File>, types: List<String>, caption: String, plain: Boolean, together: Boolean, how: SendOptions) {
+        busy = true
+        scope.launch {
+            val all = withContext(Dispatchers.IO) { what.mapIndexed { i, f -> outgoing(context, f, types[i], if (i == 0) caption else "", plain) } }
+            // Pictures and files can't stand in one album.
+            val one = all.all { it is Outgoing.Photo || it is Outgoing.Video } || all.all { it is Outgoing.File } || all.all { it is Outgoing.Audio }
+            give(all, together && one, how)
             close()
         }
     }
-    val media = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { take(it, false) }
-    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { take(it, true) }
-    val music = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { take(it, false) }
-    val photo = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> shot?.let { if (ok) { send(listOf(outgoing(context, File(it), "image/jpeg", ""))); close() } } }
+    val media = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { take(it) }
+    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { raw = true; take(it) }
+    val music = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { take(it) }
+    val photo = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> shot?.let { if (ok) { ready = listOf(File(it)); kinds = listOf("image/jpeg") } } }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) {
             val f = File(outbox(context), "camera-${System.currentTimeMillis()}.jpg")
@@ -579,6 +667,7 @@ private fun ColumnScope.Attach(store: Store, close: () -> Unit, send: (List<Outg
         return
     }
     if (busy) { SheetTitle("One moment"); Txt("Getting it ready to send.", Modifier.padding(6.dp), color = look.muted); return }
+    if (ready.isNotEmpty()) return Ready(ready, kinds, raw, { raw = it }, chat.kind == ChatKind.PERSON) { caption, together, how -> send(ready, kinds, caption, raw, together, how) }
     val all = listOf(
         Triple(R.drawable.ic_image_fill, "Photos") { media.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
         Triple(R.drawable.ic_camera, "Camera") { camera.launch(Manifest.permission.CAMERA) },
@@ -587,6 +676,7 @@ private fun ColumnScope.Attach(store: Store, close: () -> Unit, send: (List<Outg
         Triple(R.drawable.ic_map_pin_fill, "Location") { place.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) },
         Triple(R.drawable.ic_user, "Contact") { contact.launch(Unit) },
         Triple(R.drawable.ic_chart_bar_horizontal, "Poll") { polling = true },
+        Triple(R.drawable.ic_lightning_fill, "Quick reply") { quick() },
     )
     SheetTitle("Send")
     all.chunked(4).forEach { row ->
@@ -601,6 +691,52 @@ private fun ColumnScope.Attach(store: Store, close: () -> Unit, send: (List<Outg
         }
     }
     Txt("Links and articles: paste the address into the message. A preview is added by itself.", Modifier.padding(6.dp, 8.dp), 13, color = look.muted)
+}
+
+/** The last look at pictures and files before they are sent. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun ColumnScope.Ready(all: List<File>, kinds: List<String>, raw: Boolean, plain: (Boolean) -> Unit, person: Boolean, send: (String, Boolean, SendOptions) -> Unit) {
+    var caption by remember { mutableStateOf("") }
+    var hide by remember { mutableStateOf(false) }
+    var above by remember { mutableStateOf(false) }
+    var together by remember { mutableStateOf(true) }
+    var silent by remember { mutableStateOf(false) }
+    var vanish by remember { mutableStateOf(0) }
+    val pictures = kinds.any { it.startsWith("image/") || it.startsWith("video/") }
+    SheetTitle(if (all.size == 1) "Send this?" else "Send ${all.size} files?")
+    Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(bottom = 6.dp), Arrangement.spacedBy(7.dp)) {
+        all.forEachIndexed { i, f ->
+            Box(Modifier.size(if (all.size == 1) 190.dp else 112.dp).clip(RoundedCornerShape(20.dp)).background(look.muted.copy(alpha = .16f)), Alignment.Center) {
+                if (kinds[i].startsWith("image/")) {
+                    Picture(f.path, "Picture ${i + 1}", Modifier.fillMaxSize(), 480)
+                    if (hide && !raw) Veil(f.path, 0f, null, Modifier.fillMaxSize())
+                } else Column(Modifier.padding(10.dp), Arrangement.spacedBy(7.dp), Alignment.CenterHorizontally) {
+                    Icon(if (kinds[i].startsWith("video/")) R.drawable.ic_play_fill else R.drawable.ic_file_fill, null, look.accent, 32.dp)
+                    Txt(f.name, size = 12, lines = 2, align = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+            }
+        }
+    }
+    FormField("Add a caption", caption) { caption = it }
+    if (kinds.any { it.startsWith("image/") }) SwitchRow(R.drawable.ic_file, "Send as files, without making them smaller", raw) { plain(!raw) }
+    if (!raw && pictures) {
+        SwitchRow(R.drawable.ic_eye_slash, "Hide as a spoiler", hide) { hide = !hide }
+        if (caption.isNotBlank()) SwitchRow(R.drawable.ic_text_aa, "Caption above the picture", above) { above = !above }
+        if (person) {
+            // Telegram allows this between two people only.
+            Txt("How long it can be seen", Modifier.padding(horizontal = 14.dp).padding(top = 6.dp), color = look.muted)
+            androidx.compose.foundation.layout.FlowRow(Modifier.padding(6.dp), Arrangement.spacedBy(7.dp), Arrangement.spacedBy(7.dp)) {
+                listOf(0 to "Always", -1 to "Once", 5 to "5 s", 30 to "30 s", 60 to "1 min").forEach { (v, name) -> Chip(name, vanish == v) { vanish = v } }
+            }
+        }
+    }
+    if (all.size > 1) SwitchRow(R.drawable.ic_squares_four, "Keep them together", together) { together = !together }
+    SwitchRow(R.drawable.ic_bell_slash, "Send without a sound", silent) { silent = !silent }
+    Pill("Send", Modifier.fillMaxWidth().padding(top = 6.dp)) {
+        val soft = !raw && pictures
+        send(caption.trim(), together, SendOptions(0, silent, 0, spoiler = hide && soft, above = above && soft && caption.isNotBlank(), vanish = if (soft) vanish else 0))
+    }
 }
 
 @android.annotation.SuppressLint("MissingPermission")

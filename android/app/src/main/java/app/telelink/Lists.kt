@@ -1,6 +1,5 @@
 package app.telelink
 
-import androidx.compose.ui.text.input.TextFieldValue
 import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,16 +15,18 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,15 +34,15 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -49,11 +50,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
 import java.util.Calendar
 import uniffi.telelink_core.CallRow
@@ -164,6 +165,7 @@ fun Field(
                 inner()
             }
         }
+        if (icon == R.drawable.ic_magnifying_glass && value.isNotEmpty()) Box(Modifier.size(34.dp).clip(CircleShape).clickable(role = Role.Button) { change("") }.semantics { contentDescription = "Clear the search" }, Alignment.Center) { Icon(R.drawable.ic_x, null, look.muted, 17.dp) }
     }
 }
 
@@ -171,7 +173,7 @@ fun Field(
 @Composable
 fun Field(
     value: TextFieldValue, hint: String, modifier: Modifier = Modifier, icon: Int? = null, lines: Int = 1,
-    keyboard: KeyboardOptions = KeyboardOptions.Default, change: (TextFieldValue) -> Unit,
+    keyboard: KeyboardOptions = KeyboardOptions.Default, send: () -> Unit = {}, change: (TextFieldValue) -> Unit,
 ) {
     Row(
         modifier.heightIn(min = 50.dp).padding(horizontal = 18.dp, vertical = 8.dp),
@@ -181,7 +183,7 @@ fun Field(
         BasicTextField(
             value, change, Modifier.weight(1f).semantics { contentDescription = hint },
             textStyle = TextStyle(color = look.text, fontSize = 16.sp, lineHeight = 21.sp, fontFamily = type),
-            singleLine = lines == 1, maxLines = lines, keyboardOptions = keyboard,
+            singleLine = lines == 1, maxLines = lines, keyboardOptions = keyboard, keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { send() }),
             cursorBrush = SolidColor(look.accent),
         ) { inner ->
             Box(contentAlignment = Alignment.CenterStart) {
@@ -189,6 +191,7 @@ fun Field(
                 inner()
             }
         }
+        if (icon == R.drawable.ic_magnifying_glass && value.text.isNotEmpty()) Box(Modifier.size(34.dp).clip(CircleShape).clickable(role = Role.Button) { change(TextFieldValue("")) }.semantics { contentDescription = "Clear the search" }, Alignment.Center) { Icon(R.drawable.ic_x, null, look.muted, 17.dp) }
     }
 }
 
@@ -245,14 +248,9 @@ fun ChatsScreen(store: Store) {
             }
             lines(store, mine) { menu = it }
         } else lines(store, chats) { menu = it }
-        if (query.isBlank() && store.filter == Filter.All) item {
-            Row(Modifier.fillMaxWidth().padding(top = 6.dp).clip(Card).clickable { store.show(Filter.Archived) }.padding(18.dp, 14.dp), Arrangement.spacedBy(13.dp), Alignment.CenterVertically) {
-                Icon(R.drawable.ic_archive, null, look.muted, 22.dp)
-                Txt("Archived chats", color = look.muted, weight = FontWeight.Medium)
-            }
-        }
         if (chats.isEmpty()) item {
             if (store.filter is Filter.Tag) Blank(R.drawable.art_empty, "Nothing with this tag", "Hold a chat and choose Add tags.")
+            else if (store.filter == Filter.Archived) Blank(R.drawable.art_empty, "The archive is empty", "Hold a chat and choose Archive.")
             else if (store.filter == Filter.CatchUp) Blank(R.drawable.art_fast, "All caught up", "You have read everything here.")
             else if (store.filter == Filter.Unread) Blank(R.drawable.art_fast, "All read", "Chats with new messages show up here.")
             else Blank(R.drawable.art_empty, "No chats here yet", "They appear as soon as they arrive.")
@@ -265,7 +263,7 @@ fun ChatsScreen(store: Store) {
 
 /** All chats lie on one sheet; only its first and last row have round corners. */
 private fun LazyListScope.lines(store: Store, chats: List<ChatRow>, menu: (ChatRow) -> Unit) = itemsIndexed(chats, { _, c -> c.id }, { _, _ -> "chat" }) { i, chat ->
-    ChatLine(chat, Modifier.animateItem().arrive(), { menu(chat) }, i == 0, i == chats.lastIndex, store.drafts[chat.id]) { store.openChat(chat.id) }
+    ChatLine(store, chat, Modifier.animateItem().arrive(), { menu(chat) }, i == 0, i == chats.lastIndex, store.drafts[chat.id]) { store.openChat(chat.id) }
 }
 
 /** The newest messages of a chat, without opening it, so nobody is told they were read. */
@@ -311,7 +309,7 @@ private fun ChatMenu(store: Store, c: ChatRow?, tag: (ChatRow) -> Unit, peek: (C
         if (saving) { SaveForm(store, chat, close); return@Sheet }
         SheetTitle(chat.title)
         StrangerRows(store, chat, close) { saving = true }
-        SheetRow(R.drawable.ic_eye, "Peek without opening") { act { peek(chat) } }
+        if (!chat.locked) SheetRow(R.drawable.ic_eye, "Peek without opening") { act { peek(chat) } }
         SheetRow(if (chat.pinned) R.drawable.ic_push_pin_slash else R.drawable.ic_push_pin, if (chat.pinned) "Unpin" else "Pin") { act { store.pinChat(chat) } }
         SheetRow(R.drawable.ic_tag, if (chat.tags.isEmpty()) "Add tags" else "Tags: ${chat.tags.joinToString { it.name }}") { act { tag(chat) } }
         SheetRow(if (chat.muted) R.drawable.ic_bell else R.drawable.ic_bell_slash, if (chat.muted) "Unmute" else "Mute") { act { store.mute(chat) } }
@@ -323,6 +321,7 @@ private fun ChatMenu(store: Store, c: ChatRow?, tag: (ChatRow) -> Unit, peek: (C
         else SheetRow(R.drawable.ic_check_bold, "Mark as read") { act { store.markUnread(chat) } }
         if (store.chats.count { it.unread > 0u } > 1) SheetRow(R.drawable.ic_checks_bold, "Mark all chats as read") { act { store.readAll() } }
         SheetRow(R.drawable.ic_archive, if (chat.archived) "Take out of the archive" else "Archive") { act { store.archive(chat) } }
+        SheetRow(if (chat.locked) R.drawable.ic_lock_open else R.drawable.ic_lock, if (chat.locked) "Unlock this chat" else "Lock this chat") { act { store.lockChat(chat) } }
         SheetRow(R.drawable.ic_trash, if (group) "Leave" else "Delete", true) { asking = true }
     }
 }
@@ -354,29 +353,33 @@ private fun CatchUpCard(store: Store) {
 }
 
 @Composable
-fun ChatLine(c: ChatRow, modifier: Modifier, menu: () -> Unit, first: Boolean = true, end: Boolean = true, draft: String? = null, open: () -> Unit) {
+fun ChatLine(store: Store, c: ChatRow, modifier: Modifier, menu: () -> Unit, first: Boolean = true, end: Boolean = true, draft: String? = null, open: () -> Unit) {
     val (top, bottom) = (if (first) 24.dp else 0.dp) to (if (end) 24.dp else 0.dp)
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(look.card)
             .combinedClickable(onLongClickLabel = "Chat options", onLongClick = menu, onClick = open).padding(horizontal = 14.dp, vertical = 9.dp),
         Arrangement.spacedBy(13.dp), Alignment.CenterVertically,
     ) {
-        Face(c.id, c.title, c.avatar, 54.dp, c.online)
+        Face(c.id, c.title, c.avatar, 54.dp, c.online, saved = c.kind == ChatKind.SAVED)
         Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (c.spam) SpamMark()
-                if (c.secret != null) Icon(R.drawable.ic_lock_fill, "Secret chat", look.accent, 15.dp)
+                if (c.secret != null || c.locked) Icon(R.drawable.ic_lock_fill, if (c.locked) "Locked chat" else "Secret chat", look.accent, 15.dp)
                 Txt(c.title, Modifier.weight(1f, false), 17, FontWeight.SemiBold, lines = 1)
+                Badges(store, c.verified, c.premium, c.status)
                 TagMarks(c.tags)
                 if (c.muted) Icon(R.drawable.ic_bell_slash, "Muted", look.muted, 14.dp)
                 if (c.pinned) Icon(R.drawable.ic_push_pin, "Pinned", look.muted, 15.dp)
             }
             if (c.activity == "typing") Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) { Txt("typing", size = 15, color = look.accent, lines = 1); Dots(look.accent) }
             else if (!draft.isNullOrBlank()) Txt("Draft: $draft", size = 15, color = look.accent, lines = 1)
-            else Txt(c.activity ?: c.preview, size = 15, color = if (c.activity != null) look.accent else if (c.unread > 0u) look.text else look.muted, lines = 1)
+            else Hushed(c.activity ?: c.preview, size = 15, color = if (c.activity != null) look.accent else if (c.unread > 0u) look.text else look.muted)
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Txt(shortTime(c.time), size = 13, color = look.muted)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (c.mentions > 0u) Mark(R.drawable.ic_at, "You are mentioned")
+            if (c.hearts > 0u) Mark(R.drawable.ic_heart_fill, "Somebody reacted to your message")
             if (c.unread > 0u) {
                 val quiet = c.muted
                 Box(
@@ -384,29 +387,55 @@ fun ChatLine(c: ChatRow, modifier: Modifier, menu: () -> Unit, first: Boolean = 
                         .background(if (quiet) look.muted.copy(alpha = .3f) else look.unread).padding(horizontal = 7.dp),
                     Alignment.Center,
                 ) { Txt("${c.unread}", size = 13, weight = FontWeight.Bold, color = if (quiet) look.text else look.onUnread) }
-            } else Spacer(Modifier.size(22.dp))
+            } else Spacer(Modifier.height(22.dp))
+            }
         }
     }
 }
 
 @Composable
+private fun Mark(icon: Int, what: String) = Box(Modifier.size(22.dp).clip(CircleShape).background(look.accent), Alignment.Center) { Icon(icon, what, look.onAccent, 14.dp) }
+
+@Composable
 fun CallsScreen(store: Store, call: (Talk) -> Unit) {
     val context = LocalContext.current
     var choosing by rememberSaveable { mutableStateOf(false) }
+    var find by remember(choosing) { mutableStateOf("") }
     var link by remember { mutableStateOf<String?>(null) }
     Page("Calls", head = {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
-            BigButton(R.drawable.ic_video_camera_fill, if (choosing) "Close" else "New call", true, Modifier.weight(1f)) { choosing = !choosing }
+            BigButton(R.drawable.ic_video_camera_fill, "New call", true, Modifier.weight(1f)) { choosing = true }
             BigButton(R.drawable.ic_link, "Create link", false, Modifier.weight(1f)) { store.callLink { link = it } }
         }
     }) {
-        if (choosing) {
-            item { Section("Who do you want to call?") }
-            items(store.people, { "new${it.id}" }) { p -> PersonLine(p, call) { call(p.talk(true)) } }
-        }
         item { Section("Recent") }
         items(store.calls, { it.id }) { c -> CallLine(c) { call(Talk(c.chatId, c.name, c.avatar, store.isGroup(c.chatId), c.video, if (c.chatId > 0) c.chatId else 0)) } }
         if (store.calls.isEmpty()) item { Blank(R.drawable.art_calls, "No calls yet", "Calls you make and miss are kept here.") }
+    }
+    Sheet(choosing, { choosing = false }) {
+        SheetTitle("Who do you want to call?")
+        Field(find, "Search people", Modifier.fillMaxWidth().clip(CircleShape).background(look.muted.copy(alpha = .14f)), R.drawable.ic_magnifying_glass) { find = it }
+        // People somebody talks to without having saved them can be called too.
+        val all = remember(find, store.contacts, store.people) {
+            val book = store.contacts.map { Talk(it.userId, it.name, it.avatar, false, false, it.userId) }
+            (book + store.people.map { it.talk(false) }).filter { it.user != 0L && it.user != store.myId() && it.name.contains(find.trim(), true) }.distinctBy { it.user }
+        }
+        if (all.isEmpty()) Txt("Nobody found", Modifier.padding(14.dp), color = look.muted)
+        LazyColumn(Modifier.heightIn(max = 420.dp)) {
+            items(all, { it.user }) { t ->
+                val p = store.person(t.user)
+                fun go(video: Boolean) { choosing = false; call(t.copy(video = video)) }
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable(role = Role.Button) { go(false) }.padding(8.dp, 6.dp), Arrangement.spacedBy(11.dp), Alignment.CenterVertically) {
+                    Face(t.user, t.name, t.avatar, 46.dp, p?.online == true)
+                    Row(Modifier.weight(1f), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+                        Txt(t.name, Modifier.weight(1f, false), 16, FontWeight.SemiBold, lines = 1)
+                        if (p != null) Badges(store, p.verified, p.premium, p.status)
+                    }
+                    Soft(R.drawable.ic_phone_fill, "Voice call ${t.name}") { go(false) }
+                    Soft(R.drawable.ic_video_camera_fill, "Video call ${t.name}") { go(true) }
+                }
+            }
+        }
     }
     Sheet(link != null, { link = null }) {
         val url = link.orEmpty()
@@ -465,18 +494,19 @@ fun Soft(icon: Int, label: String, tap: () -> Unit) = Box(
 ) { Icon(icon, null, look.accent, 22.dp) }
 
 @Composable
-private fun PersonLine(p: ChatRow, call: (Talk) -> Unit, tap: () -> Unit) = PersonLine(p.id, p.title, p.avatar, p.online, { call(p.talk(it)) }, tap)
-
-@Composable
-private fun PersonLine(id: Long, name: String, avatar: String?, online: Boolean, call: (Boolean) -> Unit, tap: () -> Unit) {
+private fun PersonLine(store: Store, p: uniffi.telelink_core.Person, call: (Boolean) -> Unit, tap: () -> Unit) {
+    val name = p.name
     Row(
         Modifier.arrive().fillMaxWidth().resting().clickable(onClick = tap).padding(12.dp),
         Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
     ) {
-        Face(id, name, avatar, 48.dp, online)
+        Face(p.userId, name, p.avatar, 48.dp, p.online)
         Column(Modifier.weight(1f)) {
-            Txt(name, size = 17, weight = FontWeight.SemiBold, lines = 1)
-            if (online) Txt("online", size = 14, color = look.accent)
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Txt(name, Modifier.weight(1f, false), 17, FontWeight.SemiBold, lines = 1)
+                Badges(store, p.verified, p.premium, p.status)
+            }
+            if (p.online) Txt("online", size = 14, color = look.accent)
         }
         Soft(R.drawable.ic_phone_fill, "Voice call $name") { call(false) }
         Soft(R.drawable.ic_video_camera_fill, "Video call $name") { call(true) }
@@ -497,7 +527,7 @@ fun PeopleScreen(store: Store, call: (Talk) -> Unit) {
                 SheetRow(R.drawable.ic_screencast, "New channel") { making = "channel" }
             }
         }
-        items(found, { it.userId }) { p -> PersonLine(p.userId, p.name, p.avatar, p.online, { call(Talk(p.userId, p.name, p.avatar, false, it, p.userId)) }) { store.openPerson(p.userId) } }
+        items(found, { it.userId }) { p -> PersonLine(store, p, { call(Talk(p.userId, p.name, p.avatar, false, it, p.userId)) }) { store.openPerson(p.userId) } }
         if (found.isEmpty()) item { Blank(R.drawable.art_empty, "Nobody found", "Your Telegram contacts are listed here.") }
     }
     Sheet(making != null, { making = null }) {

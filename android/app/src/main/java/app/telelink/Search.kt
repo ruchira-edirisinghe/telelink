@@ -69,10 +69,10 @@ fun Marked(text: String, query: String, size: Int = 15, lines: Int = 2) {
 }
 
 fun LazyListScope.results(f: Findings, query: String, store: Store, menu: (ChatRow) -> Unit) {
-    items(f.chats, { it.id }) { c -> ChatLine(c, Modifier, { menu(c) }) { store.openChat(c.id) } }
+    items(f.chats, { it.id }) { c -> ChatLine(store, c, Modifier, { menu(c) }) { store.openChat(c.id) } }
     if (f.people.isNotEmpty()) {
         item("people") { Section("People") }
-        items(f.people, { "p${it.userId}" }) { p -> Line({ store.openPerson(p.userId) }, { Face(p.userId, p.name, p.avatar, 46.dp, p.online) }) { Txt(p.name, size = 16, weight = FontWeight.SemiBold, lines = 1) } }
+        items(f.people, { "p${it.userId}" }) { p -> Line({ store.openPerson(p.userId) }, { Face(p.userId, p.name, p.avatar, 46.dp, p.online) }) { Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) { Txt(p.name, Modifier.weight(1f, false), 16, FontWeight.SemiBold, lines = 1); Badges(store, p.verified, p.premium, p.status) } } }
     }
     if (f.messages.isNotEmpty()) {
         item("messages") { Section("Messages") }
@@ -80,7 +80,7 @@ fun LazyListScope.results(f: Findings, query: String, store: Store, menu: (ChatR
     }
     if (f.public.isNotEmpty()) {
         item("public") { Section("On Telegram") }
-        items(f.public, { "g${it.id}" }) { c -> ChatLine(c, Modifier, {}) { store.openChat(c.id) } }
+        items(f.public, { "g${it.id}" }) { c -> ChatLine(store, c, Modifier, {}) { store.openChat(c.id) } }
     }
     val none = f.chats.isEmpty() && f.people.isEmpty() && f.messages.isEmpty() && f.public.isEmpty()
     if (!f.done) item("more") { Row(Modifier.fillMaxWidth().padding(14.dp), Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
@@ -105,11 +105,17 @@ private fun HitLine(m: Hit, query: String, open: () -> Unit) = Line(open, { Face
 }
 
 @Composable
-fun Finder(store: Store, modifier: Modifier, pick: (Hit) -> Unit) {
-    var query by remember { mutableStateOf("") }
+fun Finder(store: Store, modifier: Modifier, close: () -> Unit, pick: (Hit) -> Unit) {
+    // A tag that was tapped is looked for right away.
+    var query by remember { mutableStateOf(store.seeking.orEmpty().also { store.seeking = null }) }
+    val context = androidx.compose.ui.platform.LocalContext.current
     val f = found(query, true, store)
     Column(modifier.clip(RoundedCornerShape(26.dp)).background(look.solid)) {
         Field(query, "Search in this chat", Modifier.fillMaxWidth(), R.drawable.ic_magnifying_glass) { query = it }
+        if (query.isBlank()) Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { pickDay(context, false) { d -> d.set(java.util.Calendar.HOUR_OF_DAY, 0); d.set(java.util.Calendar.MINUTE, 0); store.goToDay(d.timeInMillis / 1000); close() } }.padding(18.dp, 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Icon(R.drawable.ic_calendar_blank, null, look.accent, 21.dp)
+            Txt("Go to a day", weight = FontWeight.Medium, color = look.accent)
+        }
         LazyColumn(Modifier.heightIn(max = 340.dp)) {
             items(f.messages, { it.messageId }) { m ->
                 Column(Modifier.fillMaxWidth().clickable { pick(m) }.padding(18.dp, 10.dp)) {

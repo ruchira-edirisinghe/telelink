@@ -72,12 +72,15 @@ class Alerts(private val app: Context) {
     /** `account` is given when there are several, so it is clear who was written to. */
     fun message(slot: Int, n: Change.Notify, showOnLock: Boolean, account: String? = null) {
         val key = key(slot, n.chatId)
-        // Behind the app lock not even the name is shown, and nobody can answer from here.
-        if ((app as TeleLinkApp).store.shut) {
+        val store = (app as TeleLinkApp).store
+        // In the quiet hours messages wait in the shade without a sound.
+        val low = if (n.silent || store.isQuiet(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY))) "quiet" else "messages"
+        // Behind the app lock, or in a locked chat, not even the name is shown, and nobody can answer from here.
+        if (store.shut || store.isLocked(slot, n.chatId)) {
             threads.remove(key)
             return post(
                 key.hashCode(),
-                NotificationCompat.Builder(app, if (n.silent) "quiet" else "messages").setSmallIcon(R.drawable.ic_paper_plane_tilt_fill)
+                NotificationCompat.Builder(app, low).setSmallIcon(R.drawable.ic_paper_plane_tilt_fill)
                     .setContentTitle("TeleLink").setContentText("New message").setContentIntent(tap(slot, n.chatId)).setAutoCancel(true)
                     .setCategory(NotificationCompat.CATEGORY_MESSAGE).build(),
             )
@@ -86,12 +89,12 @@ class Alerts(private val app: Context) {
         if (n.sender.isNotEmpty()) style.setConversationTitle(n.title).setGroupConversation(true)
         val from = Person.Builder().setName(n.sender.ifEmpty { n.title }.ifEmpty { "Someone" }).setKey("${n.chatId}${n.sender}").build()
         style.addMessage(n.text, System.currentTimeMillis(), from)
-        val avatar = (app as TeleLinkApp).store.chats.find { it.id == n.chatId }?.avatar
+        val avatar = store.chats.find { it.id == n.chatId }?.avatar
         val answer = NotificationCompat.Action.Builder(R.drawable.ic_arrow_bend_up_left, "Reply", act("reply", slot, n.chatId, n.messageId, true))
             .addRemoteInput(RemoteInput.Builder("text").setLabel("Reply").build()).setAllowGeneratedReplies(true).build()
         post(
             key.hashCode(),
-            NotificationCompat.Builder(app, if (n.silent) "quiet" else "messages")
+            NotificationCompat.Builder(app, low)
                 .setSmallIcon(R.drawable.ic_paper_plane_tilt_fill).setStyle(style).setContentIntent(tap(slot, n.chatId)).setAutoCancel(true).setSubText(account)
                 .setLargeIcon(avatar?.let(BitmapFactory::decodeFile)).setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setVisibility(if (showOnLock) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)

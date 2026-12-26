@@ -243,6 +243,10 @@ fun ProfileScreen(store: Store, call: (Talk) -> Unit) {
     var privately by remember { mutableStateOf<String?>(null) }
     var calling by remember { mutableStateOf(false) }
     val scroll = rememberLazyGridState()
+    val later = rememberCoroutineScope()
+    val export = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain")) { to ->
+        if (to != null) store.exportTo(chat.id, to)
+    }
     LaunchedEffect(chat.id) {
         if (chat.userId == 0L) return@LaunchedEffect
         store.ask(org.json.JSONObject().put("@type", "getUserFullInfo").put("user_id", chat.userId)) { about = it.optJSONObject("bio")?.optString("text").orEmpty() }
@@ -271,11 +275,14 @@ fun ProfileScreen(store: Store, call: (Talk) -> Unit) {
                 Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(5.dp), Alignment.CenterHorizontally) {
                     Box(Modifier.fillMaxWidth()) {
                         val all = if (store.slides.first == chat.id) store.slides.second else emptyList()
-                        if (all.isEmpty()) Box(Modifier.fillMaxWidth().padding(top = 30.dp), Alignment.Center) { Face(chat.id, chat.title, chat.avatar, 128.dp, chat.online) }
+                        if (all.isEmpty()) Box(Modifier.fillMaxWidth().padding(top = 30.dp), Alignment.Center) { Face(chat.id, chat.title, chat.avatar, 128.dp, chat.online, saved = chat.kind == ChatKind.SAVED) }
                         else Slides(store, all, chat.title)
                         Round(R.drawable.ic_caret_left, "Back", Modifier.padding(8.dp)) { store.profile = false }
                     }
-                    Txt(chat.title, Modifier.padding(top = 10.dp), 27, FontWeight.Bold, align = androidx.compose.ui.text.style.TextAlign.Center)
+                    Row(Modifier.padding(top = 10.dp), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
+                        Txt(chat.title, Modifier.weight(1f, false), 27, FontWeight.Bold, align = androidx.compose.ui.text.style.TextAlign.Center)
+                        Badges(store, chat.verified, chat.premium, chat.status, 24.dp)
+                    }
                     if (chat.spam) SpamMark()
                     presence(chat)?.let { Txt(it, color = if (chat.online) look.accent else look.muted) }
                     if (line.isNotBlank()) Txt(line, size = 14, color = look.muted)
@@ -300,6 +307,15 @@ fun ProfileScreen(store: Store, call: (Talk) -> Unit) {
                 if (chat.unsaved || chat.spam) Column(Modifier.fillMaxWidth().resting().padding(vertical = 4.dp)) { StrangerRows(store, chat, {}) { saving = true } }
                 val how = store.autoDownload(chat.id)
                 Column(Modifier.fillMaxWidth().resting().padding(vertical = 4.dp)) {
+                    val group = chat.kind == ChatKind.GROUP || chat.kind == ChatKind.CHANNEL
+                    if (chat.kind != ChatKind.SAVED) {
+                        SheetRow(R.drawable.ic_sliders_horizontal, if (group) "Members, links and rules" else "Name, note and more") { store.card(if (group) "chat/${chat.id}" else "person/${chat.userId}") }
+                        SheetRow(R.drawable.ic_bell, "Notifications") { store.card("notify/${chat.id}") }
+                    }
+                    if (chat.topics) SheetRow(R.drawable.ic_article, "Topics") { store.card("topics/${chat.id}") }
+                    SheetRow(R.drawable.ic_archive, if (chat.archived) "Take out of the archive" else "Archive") { store.archive(chat) }
+                    SheetRow(if (chat.locked) R.drawable.ic_lock_open else R.drawable.ic_lock, if (chat.locked) "Unlock this chat" else "Lock this chat") { store.lockChat(chat) }
+                    if (!chat.protected && chat.secret == null) SheetRow(R.drawable.ic_export, "Save the chat as a text file") { export.launch("${chat.title.filter { it.isLetterOrDigit() || it == ' ' }.trim().ifBlank { "Chat" }}.txt") }
                     SheetRow(R.drawable.ic_download_simple, "Media downloads: " + when (how) { "always" -> "Always"; "never" -> "Never"; else -> "As in the settings" }) { getting = true }
                 }
                 Privately(store, chat) { privately = it }
@@ -320,6 +336,7 @@ fun ProfileScreen(store: Store, call: (Talk) -> Unit) {
                 Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(14.dp)).background(look.card).clickable { store.viewing = m }, Alignment.Center) {
                     Icon(R.drawable.ic_image_fill, null, look.muted, 28.dp)
                     Picture(if (m.body == Body.PHOTO) m.media?.path ?: m.media?.thumb else m.media?.thumb, m.text.ifBlank { if (m.body == Body.PHOTO) "Photo" else "Video" }, Modifier.fillMaxSize(), 360)
+                    if (m.spoiler) uncovered(store, m.chatId, m.id).let { if (it < 1f) Veil(m.media?.thumb, it, null, Modifier.fillMaxSize()) }
                     if (m.body == Body.VIDEO) Txt(length(m.seconds), Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(CircleShape).background(Color(0x99000000)).padding(7.dp, 2.dp), 12, color = Color.White)
                 }
             } else items(found, { it.id }, { GridItemSpan(3) }) { m ->

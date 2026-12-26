@@ -1,13 +1,5 @@
 package app.telelink
 
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.foundation.layout.offset
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -23,10 +15,13 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -34,6 +29,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,8 +39,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -112,6 +113,59 @@ private fun Me(store: Store) {
         Soft(R.drawable.ic_camera, "Change your photo") { pick() }
     }
 }
+
+/** A page about a person, a group or a message, over whatever is on the screen. */
+@Composable
+fun Cards(store: Store) {
+    var asking by remember { mutableStateOf<Pair<String, Setting>?>(null) }
+    var last by remember { mutableStateOf("") }
+    store.cards.lastOrNull()?.let { last = it }
+    Sheet(store.cards.isNotEmpty(), { store.cards.removeLastOrNull() }) {
+        val page = store.page(last) ?: return@Sheet
+        val who = last.removePrefix("person/").takeIf { it != last }?.substringBefore('/')?.toLongOrNull()
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+            if (store.cards.size > 1) Round(R.drawable.ic_caret_left, "Back", size = 40.dp, fill = Color.Transparent) { store.cards.removeLastOrNull() }
+            Box(Modifier.weight(1f)) { if (who == null) SheetTitle(page.title) }
+            Round(R.drawable.ic_x, "Close", size = 40.dp, fill = Color.Transparent) { store.cards.clear() }
+        }
+        val high = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * .7f).dp
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = high), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (who != null) item { Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), Arrangement.spacedBy(5.dp), Alignment.CenterHorizontally) {
+                val p = store.person(who)
+                val name = p?.name.orEmpty().ifBlank { page.title }
+                Face(who, name, p?.avatar, 96.dp, p?.online == true)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Txt(name, Modifier.weight(1f, false), 22, FontWeight.Bold, align = androidx.compose.ui.text.style.TextAlign.Center)
+                    if (p != null) Badges(store, p.verified, p.premium, p.status, 20.dp)
+                }
+                if (p?.online == true) Txt("online", size = 14, color = look.accent)
+            } }
+            if (page.loading) item { Box(Modifier.fillMaxWidth().padding(14.dp), Alignment.Center) { Dots(look.accent, 7.dp) } }
+            rows(store, page) { asking = it }
+        }
+    }
+    Asking(store, asking) { asking = null }
+    val frame = pickPhoto(store) { path -> store.framing?.let { store.chatPhoto(it, path) } }
+    LaunchedEffect(store.framing) { if (store.framing != null) frame() }
+}
+
+/** Follows a row that leads somewhere. */
+private fun lead(store: Store, context: android.content.Context, to: String) {
+    when {
+        to.startsWith("open:") -> openLink(context, to.removePrefix("open:"))
+        to.startsWith("status:") -> if (store.isPremium || store.demo) store.dressing = true else store.problem = "Telegram gives an emoji next to the name only to accounts with Premium."
+        to.startsWith("photo:") -> { store.framing = null; store.framing = to.removePrefix("photo:").toLongOrNull() }
+        store.follow(to) -> {}
+        store.cards.isNotEmpty() || store.pages.isEmpty() && store.open != null || to.startsWith("person/") || to.startsWith("message/") -> store.card(to)
+        else -> store.openPage(to)
+    }
+}
+
+/** Some words of the core are for the app to say: `at:` and a time becomes that time here. */
+@Composable
+private fun said(text: String): String = if (!text.startsWith("at:")) text else text.removePrefix("at:").toLongOrNull()?.let {
+    "${java.text.SimpleDateFormat("d MMMM yyyy", java.util.Locale.ENGLISH).format(it * 1000)}, ${clock(it)}"
+} ?: text
 
 /** Any other settings page. The core says what is on it. */
 @Composable
@@ -182,6 +236,7 @@ private fun icon(name: String): Int? {
 @Composable
 private fun SettingLine(store: Store, page: String, r: Setting, ask: (Pair<String, Setting>) -> Unit) {
     val context = LocalContext.current
+    val who = r.icon.removePrefix("face:").takeIf { it != r.icon }?.toLongOrNull()
     when (val k = r.kind) {
         is RowKind.Choice -> when {
             r.id == "pref/font" -> Fonts(k) { store.set(page, r.id, listOf(it)) }
@@ -193,18 +248,17 @@ private fun SettingLine(store: Store, page: String, r: Setting, ask: (Pair<Strin
             Modifier.fillMaxWidth().toggleable(k.on, role = Role.Switch) { store.set(page, r.id, listOf(if (it) "1" else "0")) }.heightIn(min = 56.dp).padding(18.dp, 9.dp),
             Arrangement.spacedBy(13.dp), Alignment.CenterVertically,
         ) {
+            if (who != null) Face(who, r.title, store.person(who)?.avatar, 40.dp)
             Column(Modifier.weight(1f)) {
-                Txt(r.title, size = 16, weight = FontWeight.Medium)
-                if (r.detail.isNotEmpty()) Txt(r.detail, size = 14, color = look.muted)
+                Txt(said(r.title), size = 16, weight = FontWeight.Medium)
+                if (r.detail.isNotEmpty()) Txt(said(r.detail), size = 14, color = look.muted)
             }
             Switch(k.on)
         }
-        is RowKind.Link -> Line(icon(if (r.tint > 0u) r.icon + "-fill" else r.icon) ?: icon(r.icon), r.title, r.detail, tint = r.tint.toInt()) {
-            if (k.page.startsWith("open:")) openLink(context, k.page.removePrefix("open:")) else store.openPage(k.page)
-        }
-        is RowKind.Action -> Line(icon(r.icon), r.title, r.detail, k.danger, r.tint.toInt()) { if (k.confirm.isEmpty()) store.set(page, r.id, emptyList()) else ask(page to r) }
-        is RowKind.Info -> Line(icon(r.icon), r.title, r.detail)
-        else -> Line(icon(r.icon), r.title, r.detail) { ask(page to r) }
+        is RowKind.Link -> Line(icon(if (r.tint > 0u) r.icon + "-fill" else r.icon) ?: icon(r.icon), r.title, r.detail, tint = r.tint.toInt(), face = who, store = store) { lead(store, context, k.page) }
+        is RowKind.Action -> Line(icon(r.icon), r.title, r.detail, k.danger, r.tint.toInt(), who, store) { if (k.confirm.isEmpty()) store.set(page, r.id, emptyList()) else ask(page to r) }
+        is RowKind.Info -> Line(icon(r.icon), r.title, r.detail, face = who, store = store)
+        else -> Line(icon(r.icon), r.title, r.detail, face = who, store = store) { ask(page to r) }
     }
 }
 
@@ -229,17 +283,12 @@ private fun Asking(store: Store, asked: Pair<String, Setting>?, close: () -> Uni
             is RowKind.Chats -> {
                 val chosen = remember(r.id) { mutableStateListOf(*k.selected.toTypedArray()) }
                 SheetTitle(r.title)
-                store.everyChat().forEach { c ->
-                    val on = c.id in chosen
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).selectable(on, role = Role.Checkbox) { if (!chosen.remove(c.id)) chosen += c.id }.padding(8.dp),
-                        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
-                    ) {
-                        Face(c.id, c.title, c.avatar, 40.dp)
-                        Txt(c.title, Modifier.weight(1f), 16, FontWeight.Medium, lines = 1)
-                        if (on) Icon(R.drawable.ic_check_circle_fill, "Chosen", look.accent)
-                    }
-                }
+                var find by remember(r.id) { mutableStateOf("") }
+                Field(find, "Search", Modifier.fillMaxWidth().clip(CircleShape).background(look.muted.copy(alpha = .14f)), R.drawable.ic_magnifying_glass) { find = it }
+                // Only people can be members, admins or friends.
+                val people = "people" in r.id
+                val all = remember(find, r.id) { store.everyChat().filter { (!people || it.kind == uniffi.telelink_core.ChatKind.PERSON) && it.title.contains(find.trim(), true) } }
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 380.dp)) { items(all.size, { all[it].id }) { i -> val c = all[i]; Pick(c, c.id in chosen) { if (!chosen.remove(c.id)) chosen += c.id } } }
                 Pill("Save", Modifier.fillMaxWidth()) { set(chosen.map { it.toString() }) }
             }
             else -> {}
@@ -292,6 +341,8 @@ private fun sample(text: String, mine: Boolean) = uniffi.telelink_core.MessageRo
     id = if (mine) 2 else 1, chatId = 0, senderId = 0, sender = if (mine) "" else "Asha", face = null, role = "", text = text, time = System.currentTimeMillis() / 1000, outgoing = mine,
     delivery = if (mine) uniffi.telelink_core.Delivery.READ else uniffi.telelink_core.Delivery.RECEIVED, body = uniffi.telelink_core.Body.TEXT,
     seconds = 0u, media = null, reply = null, reactions = emptyList(), forwarded = null, edited = false, link = null, poll = null, once = false, buttons = emptyList(),
+    spans = emptyList(), origin = 0, originMessage = 0, spoiler = false, above = false, album = 0, pinned = false, views = 0u, answers = 0u, thread = false, signature = "",
+    effect = 0, premium = false, status = 0, accent = 0, verified = false,
 )
 
 /** All answers next to each other, if they are few and short. */
@@ -422,20 +473,20 @@ private fun MyPictures(store: Store) {
 
 /** Lets the user choose a photo and makes it their profile picture. */
 @Composable
-private fun pickPhoto(store: Store): () -> Unit {
+private fun pickPhoto(store: Store, use: (String) -> Unit = { store.photo(it) }): () -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) scope.launch {
             val f = withContext(Dispatchers.IO) { fetch(context, uri)?.let { outgoing(context, it, "image/jpeg", "") } }
-            (f as? Outgoing.Photo)?.let { store.photo(it.path) } ?: run { store.problem = "That picture could not be read." }
+            (f as? Outgoing.Photo)?.let { use(it.path) } ?: run { store.problem = "That picture could not be read." }
         }
     }
     return { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
 }
 
 @Composable
-private fun Switch(on: Boolean) {
+fun Switch(on: Boolean) {
     val x by animateDpAsState(if (on) 23.dp else 3.dp, androidx.compose.animation.core.spring(.6f, 500f))
     val fill by androidx.compose.animation.animateColorAsState(if (on) look.accent else look.muted.copy(alpha = .45f))
     val knob by androidx.compose.animation.animateColorAsState(if (on) look.onAccent else look.solid)
@@ -448,17 +499,22 @@ private val tiles = listOf(0xFF5F6B7A, 0xFF2F7DE1, 0xFF1F8F4E, 0xFFD0572A, 0xFF7
 
 /** `tint` 1 to 8 puts the icon on a coloured tile, for the first page. */
 @Composable
-private fun Line(icon: Int?, title: String, text: String?, danger: Boolean = false, tint: Int = 0, tap: (() -> Unit)? = null) {
+private fun Line(icon: Int?, title: String, text: String?, danger: Boolean = false, tint: Int = 0, face: Long? = null, store: Store? = null, tap: (() -> Unit)? = null) {
     val ink = if (danger) look.danger else look.text
     Row(
         Modifier.fillMaxWidth().then(if (tap != null) Modifier.clickable(role = Role.Button, onClick = tap) else Modifier).heightIn(min = 56.dp).padding(18.dp, 9.dp),
         Arrangement.spacedBy(15.dp), Alignment.CenterVertically,
     ) {
-        if (icon != null && tint > 0) Box(Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(tiles[tint.coerceAtMost(8)]), Alignment.Center) { Icon(icon, null, Color.White, 20.dp) }
+        if (face != null) Face(face, title, store?.person(face)?.avatar, 40.dp)
+        else if (icon != null && tint > 0) Box(Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(tiles[tint.coerceAtMost(8)]), Alignment.Center) { Icon(icon, null, Color.White, 20.dp) }
         else if (icon != null) Icon(icon, null, if (danger) ink else look.accent, 23.dp)
         Column(Modifier.weight(1f)) {
-            Txt(title, size = 16, weight = FontWeight.Medium, color = ink)
-            if (!text.isNullOrEmpty()) Txt(text, size = 14, color = look.muted)
+            Txt(said(title), size = 16, weight = FontWeight.Medium, color = ink)
+            if (!text.isNullOrEmpty() && !text.startsWith("state:")) Txt(said(text), size = 14, color = look.muted)
+        }
+        if (text?.startsWith("state:") == true) {
+            val on = text == "state:on"
+            Txt(if (on) "ACTIVE" else "INACTIVE", Modifier.clip(CircleShape).background(Color(if (on) 0xFF1F8F4E else 0xFFC93C3C)).padding(11.dp, 5.dp), 12, FontWeight.Bold, Color.White)
         }
         if (tap != null && !danger) Icon(R.drawable.ic_caret_right, null, look.muted, 15.dp)
     }
