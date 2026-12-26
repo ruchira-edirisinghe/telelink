@@ -808,3 +808,112 @@ fn eight_chats_can_be_pinned() {
     r.engine.pin_chat(107, false);
     assert!(!r.engine.chat(107).unwrap().pinned && r.sent.lock().unwrap().iter().all(|v| v["@type"] != "toggleChatIsPinned"));
 }
+
+fn sticker(file_id: i64, path: &str, custom: i64) -> Value {
+    json!({"@type": "sticker", "width": 512, "height": 512, "emoji": "⭐", "format": {"@type": "stickerFormatTgs"}, "sticker": file(file_id, path),
+        "full_type": {"@type": "stickerFullTypeCustomEmoji", "custom_emoji_id": custom.to_string(), "needs_repainting": true}})
+}
+
+#[test]
+fn emoji_have_telegrams_pictures() {
+    let r = Rig::new();
+    r.engine.open_chat(7);
+    r.push(json!({"@type": "updateNewMessage", "message": {"id": 9, "chat_id": 7, "date": 5, "sender_id": {"@type": "messageSenderUser", "user_id": 7},
+        "content": {"@type": "messageAnimatedEmoji", "emoji": "👍🏾", "animated_emoji": {"sticker": sticker(50, "/up.tgs", 0), "fitzpatrick_type": 5}}}}));
+    let m = r.wait("the emoji", |r| r.engine.messages(7).pop());
+    let art = m.media.unwrap();
+    assert_eq!((m.body, m.text.as_str(), art.path.as_deref(), art.mime.as_str(), art.tone), (Body::Emoji, "👍🏾", Some("/up.tgs"), "tgs", 5));
+
+    // Custom ones are asked for together, once.
+    for key in ["71", "72", "71"] {
+        assert_eq!(r.engine.art(key.into()), None);
+    }
+    let q = r.request("getCustomEmojiStickers");
+    assert_eq!(q["custom_emoji_ids"], json!(["71", "72"]));
+    r.answer(&q, json!({"@type": "stickers", "stickers": [sticker(51, "/star.tgs", 71), sticker(52, "", 72)]}));
+    let star = r.wait("the star", |r| r.engine.art("71".into()));
+    assert_eq!((star.path.as_deref(), star.custom, star.plain), (Some("/star.tgs"), 71, true));
+    assert_eq!(r.request("downloadFile")["file_id"], 52);
+    assert_eq!(r.sent.lock().unwrap().iter().filter(|v| v["@type"] == "getCustomEmojiStickers").count(), 1);
+}
+
+#[test]
+fn reactions_play_here_and_over_everything() {
+    let r = Rig::new();
+    r.engine.open_chat(7);
+    r.push(json!({"@type": "updateNewMessage", "message": said(3, 7, "look")}));
+    r.wait("the message", |r| r.engine.messages(7).pop());
+    r.engine.react(7, 3, "🎉".into(), true, true);
+    assert_eq!(r.request("addMessageReaction")["is_big"], true);
+    let q = r.request("getEmojiReaction");
+    r.answer(&q, json!({"@type": "emojiReaction", "around_animation": sticker(60, "/round.tgs", 0), "effect_animation": sticker(61, "", 0)}));
+    let play = |full: bool| move |c: &Change| match c {
+        Change::Effect { message_id: 3, sticker, full: f, .. } if *f == full => sticker.path.clone(),
+        _ => None,
+    };
+    assert_eq!(r.change("the small one", play(false)), "/round.tgs");
+    // The large one waits for its file.
+    assert_eq!(r.log.0.lock().unwrap().iter().find_map(play(true)), None);
+    r.push(json!({"@type": "updateFile", "file": file(61, "/all.tgs")}));
+    assert_eq!(r.change("the large one", play(true)), "/all.tgs");
+
+    // Somebody else's reaction plays once, however often Telegram repeats it.
+    let news = json!({"@type": "updateMessageUnreadReactions", "chat_id": 7, "message_id": 3, "unread_reaction_count": 1,
+        "unread_reactions": [{"type": {"@type": "reactionTypeEmoji", "emoji": "🎉"}, "sender_id": {"@type": "messageSenderUser", "user_id": 7}, "is_big": false}]});
+    let count = |r: &Rig| r.log.0.lock().unwrap().iter().filter(|c| play(false)(c).is_some()).count();
+    r.push(news.clone());
+    r.wait("their reaction", |r| (count(r) == 2).then_some(()));
+    r.push(news);
+    r.push(json!({"@type": "updateMessageInteractionInfo", "chat_id": 7, "message_id": 3, "interaction_info": {"reactions": {"reactions": [
+        {"type": {"@type": "reactionTypeCustomEmoji", "custom_emoji_id": "71"}, "total_count": 2, "is_chosen": true}, {"type": {"@type": "reactionTypePaid"}, "total_count": 5}]}}}));
+    let all = r.wait("the reactions", |r| r.engine.messages(7).pop().map(|m| m.reactions).filter(|r| r.len() == 2));
+    assert_eq!((all[0].key.as_str(), all[0].mine, all[1].paid), ("71", true, true));
+    assert_eq!(count(&r), 2);
+
+    r.engine.load_choices(7, 3);
+    let q = r.request("getMessageAvailableReactions");
+    r.answer(&q, json!({"@type": "availableReactions", "allow_custom_emoji": true, "top_reactions": [{"type": {"@type": "reactionTypeEmoji", "emoji": "❤"}}, {"type": {"@type": "reactionTypeCustomEmoji", "custom_emoji_id": "71"}, "needs_premium": true}]}));
+    let choices = r.wait("the choices", |r| r.engine.choices(7, 3));
+    assert_eq!((choices.keys, choices.custom), (vec!["❤".to_owned()], false));
+}
+
+#[test]
+fn premium_adds_its_own_things() {
+    let r = Rig::new();
+    assert!(!r.engine.is_premium() && r.engine.settings_page("premium".into()).sections[0].rows.is_empty());
+    r.push(json!({"@type": "user", "@extra": {"about": "me"}, "id": 5, "first_name": "Me", "is_premium": true}));
+    r.wait("Premium", |r| r.engine.is_premium().then_some(()));
+    let how = SendOptions { emoji: vec![CustomEmoji { emoji: "⭐".into(), id: 71 }, CustomEmoji { emoji: "⭐".into(), id: 72 }], effect: 9, ..Default::default() };
+    r.engine.send(7, Outgoing::Text { text: "අද ⭐ and ⭐".into() }, how);
+    let sent = r.request("sendMessage");
+    let marks = &sent["input_message_content"]["text"]["entities"];
+    assert_eq!((&marks[0]["offset"], &marks[1]["offset"], &marks[1]["type"]["custom_emoji_id"]), (&json!(3), &json!(9), &json!("72")));
+    assert_eq!(sent["options"]["effect_id"], "9");
+
+    r.push(json!({"@type": "updateUser", "user": {"id": 7, "first_name": "Asha", "is_premium": true, "accent_color_id": 9, "verification_status": {"is_verified": true},
+        "emoji_status": {"type": {"@type": "emojiStatusTypeCustomEmoji", "custom_emoji_id": "71"}}}}));
+    r.push(json!({"@type": "updateAccentColors", "colors": [{"id": 9, "built_in_accent_color_id": 2}]}));
+    let c = r.wait("the badge", |r| r.engine.chat(7).filter(|c| c.verified && c.accent == 2));
+    assert_eq!((c.premium, c.status), (true, 71));
+
+    // Editing keeps the custom emoji a text has.
+    r.push(json!({"@type": "updateNewMessage", "message": styled(4, "a ⭐ b", json!([{"offset": 2, "length": 1, "type": {"@type": "textEntityTypeCustomEmoji", "custom_emoji_id": "71"}}]))}));
+    r.wait("the message", |r| r.engine.messages(7).iter().find(|m| m.id == 4).cloned());
+    r.engine.edit_text(7, 4, "now a ⭐".into(), vec![]);
+    assert_eq!(r.request("editMessageText")["input_message_content"]["text"]["entities"][0]["offset"], 6);
+}
+
+#[test]
+fn login_codes_stay_hidden_in_lists() {
+    let r = Rig::new();
+    let code = json!({"id": 4, "chat_id": 777_000, "date": 5, "sender_id": {"@type": "messageSenderUser", "user_id": 777_000},
+        "content": {"@type": "messageText", "text": {"text": "Login code: 12345. Do not give it to anyone in 2026"}}});
+    r.push(json!({"@type": "updateNewChat", "chat": {"id": 777_000, "title": "Telegram", "last_message": code,
+        "type": {"@type": "chatTypePrivate", "user_id": 777_000}, "positions": [{"list": {"@type": "chatListMain"}, "order": "5"}]}}));
+    let c = r.wait("the chat", |r| r.engine.chat(777_000));
+    assert_eq!(c.preview, "Login code: ▒▒▒▒▒. Do not give it to anyone in 2026");
+    r.push(json!({"@type": "updateNotificationGroup", "chat_id": 777_000, "type": {"@type": "notificationGroupTypeMessages"}, "total_count": 1,
+        "added_notifications": [{"type": {"@type": "notificationTypeNewMessage", "show_preview": true, "message": code}}]}));
+    let shown = r.change("the notification", |c| if let Change::Notify { text, .. } = c { Some(text.clone()) } else { None });
+    assert!(shown.contains("▒▒▒▒▒") && !shown.contains("12345"));
+}

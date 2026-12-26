@@ -2,6 +2,7 @@
 
 use crate::model::*;
 use crate::parse;
+use crate::settings::array;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -45,6 +46,11 @@ fn blank(chat_id: i64, id: i64, sender: &str, outgoing: bool, time: i64) -> Mess
         poll: None,
         once: false,
         buttons: vec![],
+        effect: 0,
+        premium: false,
+        status: 0,
+        accent: 0,
+        verified: false,
     }
 }
 
@@ -55,7 +61,12 @@ pub fn add(s: &mut State, chat_id: i64, id: i64, what: &Outgoing, how: &SendOpti
     let mut m = blank(chat_id, id, if outgoing { "" } else { &title }, outgoing, time);
     let own = |path: &String| Media { path: Some(path.clone()), ..Default::default() };
     match what.clone() {
-        Outgoing::Text { text } => m.text = text,
+        Outgoing::Text { text } => {
+            let start = |e: &CustomEmoji| text.find(&e.emoji).map(|at| text[..at].encode_utf16().count() as u32);
+            m.spans = how.emoji.iter().filter_map(|e| start(e).map(|s| Span { start: s, end: s + e.emoji.encode_utf16().count() as u32, mark: Mark::Emoji { id: e.id } })).collect();
+            let one = crate::emoji::is_one(&text);
+            (m.body, m.text, m.effect) = (if one { Body::Emoji } else { Body::Text }, text, how.effect);
+        }
         Outgoing::Photo { path, caption, width, height } => {
             (m.body, m.text, m.media) = (Body::Photo, caption, Some(Media { width, height, ..own(&path) }));
         }
@@ -128,9 +139,26 @@ pub struct Server {
     pictures: Vec<(i64, String)>,
     /// Those of the others, by person.
     others: HashMap<i64, Vec<String>>,
+    /// Where the moving pictures are.
+    moving: Option<std::path::PathBuf>,
 }
 
+/// The moving pictures of the samples, with the emoji or the number of the custom emoji they stand for.
+const MOVING: [(&str, &str, &[u8]); 7] = [
+    ("heart", "❤", include_bytes!("samples/heart.tgs")), ("flame", "🔥", include_bytes!("samples/flame.tgs")), ("face", "😁", include_bytes!("samples/face.tgs")),
+    ("star", "101", include_bytes!("samples/star.tgs")), ("leaf", "102", include_bytes!("samples/leaf.tgs")),
+    ("burst", "", include_bytes!("samples/burst.tgs")), ("shower", "", include_bytes!("samples/shower.tgs")),
+];
+
 impl Server {
+    fn moving(&self, name: &str) -> Value {
+        let (Some(folder), Some(at)) = (&self.moving, MOVING.iter().position(|m| m.0 == name)) else { return Value::Null };
+        let path = folder.join(format!("{name}.tgs")).to_string_lossy().into_owned();
+        json!({"@type": "sticker", "width": 512, "height": 512, "emoji": if at == 3 { "⭐" } else { "🌿" }, "format": {"@type": "stickerFormatTgs"},
+            "full_type": {"@type": "stickerFullTypeCustomEmoji", "custom_emoji_id": MOVING[at].1.parse::<i64>().unwrap_or(0).to_string()},
+            "sticker": {"@type": "file", "id": -9000 - at as i64, "size": 1, "local": {"path": path, "is_downloading_completed": true, "downloaded_size": 1}}})
+    }
+
     pub fn picture(&self) -> Option<String> {
         self.pictures.first().map(|p| p.1.clone())
     }
@@ -168,6 +196,7 @@ impl Server {
                 json!({"has_password": r["new_password"] != "", "password_hint": r["new_hint"]}),
             ),
             "setName" => self.kept.insert("name".into(), r.clone()),
+            "setNewChatPrivacySettings" => self.kept.insert("new-chats".into(), r["settings"].clone()),
             "setBio" => self.kept.insert("bio".into(), r["bio"].clone()),
             "setBirthdate" => self.kept.insert("birthday".into(), r["birthdate"].clone()),
             "setUsername" => self.kept.insert("username".into(), r["username"].clone()),
@@ -248,6 +277,26 @@ impl Server {
                     "rights": {"can_change_info": true, "can_delete_messages": true, "can_invite_users": true, "can_pin_messages": true}});
                 json!({"member_id": r["member_id"], "status": or(format!("member{id}"), plain)})
             }
+            "getAnimatedEmoji" => {
+                let said = r["emoji"].as_str().unwrap_or_default().trim_end_matches('\u{fe0f}');
+                match MOVING.iter().find(|m| m.1 == said) {
+                    Some(m) => json!({"@type": "animatedEmoji", "sticker": self.moving(m.0), "fitzpatrick_type": 0}),
+                    None => json!({"@type": "error", "code": 404, "message": "Not Found"}),
+                }
+            }
+            "getCustomEmojiStickers" => json!({"stickers": MOVING.iter().filter(|m| array(&r["custom_emoji_ids"]).iter().any(|id| id == m.1)).map(|m| self.moving(m.0)).collect::<Vec<_>>()}),
+            "getCustomEmojiReactionAnimations" => json!({"stickers": [self.moving("burst")]}),
+            "getEmojiReaction" => json!({"@type": "emojiReaction", "around_animation": self.moving("burst"), "effect_animation": self.moving("shower")}),
+            "getMessageAvailableReactions" => {
+                let one = |k: &str| json!({"type": parse::reaction(k), "needs_premium": false});
+                let (top, own) = (["❤", "👍", "🔥", "😁", "🎉", "🙏", "😢"].map(one), [one("101")]);
+                let more = ["👏", "🤔", "🤯", "😱", "🤩", "💯", "🤣", "⚡", "🏆", "💔", "🍓", "👀"].map(one);
+                json!({"top_reactions": (top), "recent_reactions": (own), "popular_reactions": (more), "allow_custom_emoji": true})
+            }
+            "getThemedEmojiStatuses" => json!({"custom_emoji_ids": ["101", "102"]}),
+            "getInstalledStickerSets" if r["sticker_type"]["@type"] == "stickerTypeCustomEmoji" => json!({"sets": [{"id": "9", "title": "Garden", "name": "Garden", "size": 2, "is_installed": true}]}),
+            "getStickerSet" if r["set_id"] == "9" => json!({"stickers": [self.moving("star"), self.moving("leaf")]}),
+            "getNewChatPrivacySettings" => or("new-chats".into(), json!({"allow_new_chats_from_unknown_users": true})),
             "getForumTopics" => {
                 let topic = |(id, name, new, pinned): (i64, &str, i64, bool)| {
                     let said = ["Good morning everyone", "The colours look much better now", "the build is ready"][id as usize - 1];
@@ -278,7 +327,7 @@ impl Server {
 pub fn state(account: u8) -> State {
     use ChatKind::*;
     let mut s = State { login: Some(Login::Ready), link: Some(Link::Ready), me: 5, ..Default::default() };
-    s.users.insert(5, UserRec { name: ["You", "You at work", "You at home"][account.min(2) as usize].into(), ..Default::default() });
+    s.users.insert(5, UserRec { premium: account != 1, status: if account == 1 { 0 } else { 101 }, name: ["You", "You at work", "You at home"][account.min(2) as usize].into(), ..Default::default() });
     let t = now();
     let chats = [
         (1, "Nimal", Person, "Voice message", 2, 2, true),
@@ -287,7 +336,7 @@ pub fn state(account: u8) -> State {
         (4, "Kasun", Person, "හරි, හෙට හමුවෙමු", 46, 0, true),
         (6, "Asha", Person, "You: sent the files", 134, 0, true),
         (5, "Saved messages", Person, "Shopping list", 209, 0, false),
-        (7, "Tech news", Channel, "Weekly roundup is out", 260, 8, false),
+        (7, "Tech news", Channel, "The winner is ▒▒▒▒▒. More inside", 260, 8, false),
         (8, "Family", Group, "Amma: call me tonight", 1500, 0, false),
         (9, "Ravi", Person, "Photo", 1640, 0, false),
         (10, "Weather alerts", Channel, "Rain expected this evening", 1700, 1, false),
@@ -380,7 +429,7 @@ pub fn state(account: u8) -> State {
     });
     say(7, false, 13, &|m| {
         (m.body, m.text) = (Body::Photo, "Look at this sunset".into());
-        m.reactions = vec![Reaction { emoji: "🔥".into(), count: 1, mine: true }];
+        m.reactions = vec![Reaction { key: "🔥".into(), emoji: "🔥".into(), count: 1, mine: true, paid: false }];
     });
     say(8, true, 8, &|m| m.text = "හරි, හෙට යමු!".into());
     say(9, false, 2, &|m| {
@@ -440,7 +489,20 @@ pub fn state(account: u8) -> State {
     if let Some(c) = s.chats.get_mut(&2) {
         (c.supergroup, c.mentions) = (2, 1);
     }
+    if let Some(c) = s.chats.get_mut(&7) {
+        c.supergroup = 7;
+    }
+    if let Some(m) = s.messages.get_mut(&7).and_then(|m| m.get_mut(&8)) {
+        (m.text, m.spans) = ("The winner is Galle. More inside".into(), vec![Span { start: 14, end: 19, mark: Mark::Spoiler }]);
+    }
+    for (id, status) in [(6, 102), (9, 0)] {
+        if let Some(u) = s.users.get_mut(&id) {
+            (u.premium, u.status, u.accent) = (true, status, 3);
+        }
+    }
+    group_emoji(&mut s, t);
     s.groups.insert(2, json!({"id": 2, "status": {"@type": "chatMemberStatusCreator", "is_member": true}, "is_forum": true, "usernames": null}));
+    s.groups.insert(7, json!({"id": 7, "status": {"@type": "chatMemberStatusMember"}, "is_channel": true, "verification_status": {"is_verified": true}}));
     s.admins.insert(2, [(4, "admin".to_owned()), (6, "owner".to_owned())].into());
     s.admins.insert(8, [(17, "admin".to_owned())].into());
     let look = |accent: u32, mine: [u32; 2], colors: [u32; 4]| json!({"accent_color": accent,
@@ -494,6 +556,23 @@ pub fn state(account: u8) -> State {
     s
 }
 
+/// Asha has Premium and shows it.
+fn group_emoji(s: &mut State, t: i64) {
+    let Some(all) = s.messages.get_mut(&6) else { return };
+    let mut say = |id: i64, outgoing: bool, minutes: i64, body, text: &str, spans: Vec<Span>| {
+        let mut m = blank(6, id, if outgoing { "" } else { "Asha" }, outgoing, t - minutes * 60);
+        (m.sender_id, m.body, m.text, m.spans) = (if outgoing { 5 } else { 6 }, body, text.into(), spans);
+        all.insert(id, m);
+    };
+    say(1, false, 150, Body::Text, "Look what I planted ⭐ and 🌿 in the garden ❤", vec![Span { start: 20, end: 21, mark: Mark::Emoji { id: 101 } }, Span { start: 26, end: 28, mark: Mark::Emoji { id: 102 } }]);
+    say(2, false, 149, Body::Emoji, "❤", vec![]);
+    say(3, true, 140, Body::Emoji, "😁", vec![]);
+    say(4, false, 138, Body::Text, "Guess what grows first. It is the lemon tree by the kitchen door", vec![Span { start: 24, end: 64, mark: Mark::Spoiler }]);
+    if let Some(m) = all.get_mut(&4) {
+        m.reactions = vec![Reaction { key: "101".into(), emoji: "💟".into(), count: 2, mine: false, paid: false }, Reaction { key: "❤".into(), emoji: "❤".into(), count: 1, mine: true, paid: false }];
+    }
+}
+
 /// Puts the sample pictures next to the database and shows them in the sample chats.
 pub fn pictures(s: &mut State, server: &mut Server, folder: &str) -> std::io::Result<()> {
     macro_rules! files {
@@ -501,6 +580,10 @@ pub fn pictures(s: &mut State, server: &mut Server, folder: &str) -> std::io::Re
     }
     let place = std::path::Path::new(folder).join("samples");
     std::fs::create_dir_all(&place)?;
+    for (name, _, bytes) in MOVING {
+        std::fs::write(place.join(format!("{name}.tgs")), bytes)?;
+    }
+    server.moving = Some(place.clone());
     let path = |name: &str| place.join(format!("{name}.jpg")).to_string_lossy().into_owned();
     for (name, bytes) in files!("red" "blue" "dome" "peach" "mint" "moon" "evening") {
         if std::fs::metadata(path(name)).map_or(true, |m| m.len() != bytes.len() as u64) {

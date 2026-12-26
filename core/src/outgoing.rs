@@ -1,11 +1,25 @@
 //! Builds the requests that send messages.
 
-use crate::model::{Outgoing, SendOptions};
+use crate::model::{CustomEmoji, Outgoing, SendOptions};
 use crate::parse;
 use serde_json::{Value, json};
 
 pub fn formatted(text: &str) -> Value {
     json!({"@type": "formattedText", "text": text, "entities": []})
+}
+
+/// The text with its custom emoji marked. Each takes the first place of its emoji that is still free,
+/// so they may have been put in anywhere, and other text may have changed around them.
+pub fn dressed(text: &str, emoji: &[CustomEmoji]) -> Value {
+    let mut v = formatted(text);
+    let (mut marks, mut taken) = (vec![], std::collections::HashSet::new());
+    for e in emoji.iter().filter(|e| !e.emoji.is_empty()) {
+        let Some((start, _)) = text.match_indices(&e.emoji).find(|(at, _)| taken.insert(*at)) else { continue };
+        marks.push(json!({"@type": "textEntity", "offset": text[..start].encode_utf16().count(), "length": e.emoji.encode_utf16().count(),
+            "type": {"@type": "textEntityTypeCustomEmoji", "custom_emoji_id": e.id.to_string()}}));
+    }
+    v["entities"] = json!(marks);
+    v
 }
 
 fn local(path: &str) -> Value {
@@ -17,6 +31,13 @@ const DICE: [&str; 6] = ["🎲", "🎯", "🏀", "⚽", "🎳", "🎰"];
 
 pub fn content(what: &Outgoing, how: &SendOptions) -> Value {
     let mut c = plain(what);
+    if !how.emoji.is_empty() {
+        match what {
+            Outgoing::Text { text } if c["@type"] == "inputMessageText" => c["text"] = dressed(text, &how.emoji),
+            Outgoing::Photo { caption, .. } | Outgoing::Video { caption, .. } | Outgoing::File { caption, .. } => c["caption"] = dressed(caption, &how.emoji),
+            _ => {}
+        }
+    }
     if matches!(what, Outgoing::Photo { .. } | Outgoing::Video { .. } | Outgoing::Gif { .. }) {
         c["has_spoiler"] = json!(how.spoiler);
         c["show_caption_above_media"] = json!(how.above);
@@ -104,7 +125,7 @@ fn options(how: &SendOptions) -> Value {
     } else {
         json!({"@type": "messageSchedulingStateSendAtDate", "send_date": how.at, "repeat_period": 0})
     };
-    json!({"@type": "messageSendOptions", "disable_notification": how.silent, "scheduling_state": when})
+    json!({"@type": "messageSendOptions", "disable_notification": how.silent, "scheduling_state": when, "effect_id": how.effect.to_string()})
 }
 
 pub fn request(chat_id: i64, thread: &Value, what: &Outgoing, how: &SendOptions) -> Value {

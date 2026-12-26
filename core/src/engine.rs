@@ -1,4 +1,5 @@
 mod bots;
+mod lively;
 mod media;
 mod more;
 mod search;
@@ -8,7 +9,7 @@ use crate::apikey::ApiKey;
 use crate::demo;
 use crate::look::{self, Theme};
 use crate::model::*;
-use crate::outgoing::{self, formatted};
+use crate::outgoing::{self, dressed, formatted};
 use crate::parse::{self, int, kind, text};
 use crate::spam;
 use crate::settings::{self, Cache, Do, Page, Prefs};
@@ -114,6 +115,7 @@ struct Inner {
     tap: Mutex<Option<UpdateTap>>,
     /// News that can wait until the current rush of updates is over.
     soon: Mutex<Vec<Change>>,
+    art: Mutex<lively::Art>,
     thread: OnceLock<ThreadId>,
     /// The first loading after a login, while it runs.
     job: Mutex<Option<setup::Job>>,
@@ -495,20 +497,22 @@ impl Engine {
     }
 
     /// Changes a message's text or the caption of a picture or file.
-    pub fn edit_text(&self, chat_id: i64, message_id: i64, text: String) {
+    /// `emoji` are the custom emoji added now; those the message already had stay.
+    pub fn edit_text(&self, chat_id: i64, message_id: i64, text: String, emoji: Vec<CustomEmoji>) {
         if self.inner.config.demo {
             self.inner.demo_edit(chat_id, message_id, |m| (m.text, m.edited, m.spans) = (text, true, vec![]));
             return;
         }
+        let text = dressed(&text, &self.inner.old_emoji(chat_id, message_id).into_iter().chain(emoji).collect::<Vec<_>>());
         let of = lock(&self.inner.state).messages.get(&chat_id).and_then(|l| l.get(&message_id)).map(|m| (m.body, m.above));
         if let Some((_, above)) = of.filter(|m| m.0 != Body::Text) {
             return self.inner.ask("send", json!({
-                "@type": "editMessageCaption", "chat_id": chat_id, "message_id": message_id, "caption": formatted(&text), "show_caption_above_media": above
+                "@type": "editMessageCaption", "chat_id": chat_id, "message_id": message_id, "caption": text, "show_caption_above_media": above
             }));
         }
         self.inner.ask("send", json!({
             "@type": "editMessageText", "chat_id": chat_id, "message_id": message_id,
-            "input_message_content": {"@type": "inputMessageText", "text": formatted(&text), "clear_draft": false}
+            "input_message_content": {"@type": "inputMessageText", "text": text, "clear_draft": false}
         }));
     }
 
@@ -538,20 +542,25 @@ impl Engine {
         }));
     }
 
-    pub fn react(&self, chat_id: i64, message_id: i64, emoji: String, on: bool) {
+    /// `key` is an emoji or the number of a custom one. A big reaction plays over the whole screen, for the other side too.
+    pub fn react(&self, chat_id: i64, message_id: i64, key: String, on: bool, big: bool) {
+        if on {
+            self.inner.play(chat_id, message_id, &key, big);
+        }
         if self.inner.config.demo {
             self.inner.demo_edit(chat_id, message_id, |m| {
                 m.reactions.retain(|r| !r.mine);
                 if on {
-                    m.reactions.push(Reaction { emoji, count: 1, mine: true });
+                    let emoji = if key.parse::<i64>().is_ok() { "💟".into() } else { key.clone() };
+                    m.reactions.push(Reaction { key, emoji, count: 1, mine: true, paid: false });
                 }
             });
             return;
         }
-        let reaction = json!({"@type": "reactionTypeEmoji", "emoji": emoji});
+        let reaction = parse::reaction(&key);
         self.inner.ask("send", if on {
             json!({"@type": "addMessageReaction", "chat_id": chat_id, "message_id": message_id,
-                "reaction_type": reaction, "is_big": false, "update_recent_reactions": true})
+                "reaction_type": reaction, "is_big": big, "update_recent_reactions": true})
         } else {
             json!({"@type": "removeMessageReaction", "chat_id": chat_id, "message_id": message_id, "reaction_type": reaction})
         });
@@ -1171,6 +1180,7 @@ impl Engine {
             next_id: AtomicI64::new(1 << 40),
             tap: Mutex::default(),
             soon: Mutex::default(),
+            art: Mutex::default(),
             thread: OnceLock::new(),
             job: Mutex::default(),
         });
@@ -1507,7 +1517,7 @@ impl Inner {
                     let size = s.files.get(&media.file).map_or(media.size, |f| f.size);
                     let wanted = match m.body {
                         Body::Photo => may("photos", 0),
-                        Body::Voice | Body::Sticker => true,
+                        Body::Voice | Body::Sticker | Body::Emoji => true,
                         Body::Video | Body::VideoNote | Body::Gif => may("videos", size),
                         _ => may("files", size),
                     };
@@ -1592,7 +1602,7 @@ impl Inner {
                     title: chat.title,
                     sender: if chat.kind == ChatKind::Group { sender(&s, m) } else { String::new() },
                     text: if n["type"]["show_preview"] == true && !chat.locked {
-                        covered(&parse::content(&m["content"]))
+                        covered(&safe(m))
                     } else {
                         "New message".into()
                     },
@@ -1717,6 +1727,7 @@ impl Inner {
             }
             self.act(action);
             self.setup_step();
+            self.fetch_art();
         }
     }
 
@@ -1763,7 +1774,11 @@ impl Inner {
             "error" => return self.on_error(v),
             "messages" => self.on_history(v),
             "foundMessages" => self.on_calls(v),
-            "updateFile" => self.on_file(&v["file"]),
+            "updateFile" => {
+                let change = self.on_file(&v["file"]);
+                self.arrived(int(&v["file"]["id"]));
+                change
+            }
             "updateCall" => return self.on_call(&v["call"]),
             "updateNewCallSignalingData" => Some(Change::CallSignal {
                 call_id: int(&v["call_id"]) as i32,
@@ -1790,6 +1805,24 @@ impl Inner {
                 }
                 return;
             }
+            "updateAnimatedEmojiMessageClicked" => {
+                self.absorb(v, 0);
+                self.when_here(parse::sticker(&v["sticker"]), int(&v["chat_id"]), int(&v["message_id"]), String::new(), true);
+                None
+            }
+            "updateAccentColors" => {
+                let own = |c: &Value| (int(&c["id"]) as i32, int(&c["built_in_accent_color_id"]) as i32);
+                lock(&self.state).accents = v["colors"].as_array().into_iter().flatten().map(own).collect();
+                None
+            }
+            "updateAvailableMessageEffects" => {
+                self.effects_known(v);
+                None
+            }
+            "updateMessageUnreadReactions" => {
+                self.reacted(v);
+                self.on_update(v)
+            }
             "updateDefaultReactionType" => {
                 lock(&self.cache).insert("reaction".into(), v["reaction_type"].clone());
                 Some(Change::Settings)
@@ -1806,6 +1839,9 @@ impl Inner {
                 self.absorb(v, chat_id);
                 let change = self.on_update(v);
                 self.complete(chat_id);
+                if v["message"].is_object() {
+                    self.greet(chat_id, int(&of["id"]));
+                }
                 change
             }
             "updateUserFullInfo" | "updateBasicGroupFullInfo" | "updateSupergroupFullInfo" => return self.on_full_info(v),
@@ -1979,6 +2015,7 @@ impl Inner {
                 (c.preview, c.time) = (preview, time);
             }
             c.draft = draft(&v["draft_message"]);
+            c.status = parse::status_emoji(&v["emoji_status"]);
             c.photo_file = photo;
             positions(c, &v["positions"]);
         }
@@ -2120,6 +2157,7 @@ impl Inner {
             "updateChatUnreadMentionCount" => s.chats.get_mut(&chat_id)?.mentions = int(&v["unread_mention_count"]).max(0) as u32,
             "updateMessageMentionRead" => s.chats.get_mut(&chat_id)?.mentions = int(&v["unread_mention_count"]).max(0) as u32,
             "updateChatUnreadReactionCount" | "updateMessageUnreadReactions" => s.chats.get_mut(&chat_id)?.hearts = int(&v["unread_reaction_count"]).max(0) as u32,
+            "updateChatEmojiStatus" => s.chats.get_mut(&chat_id)?.status = parse::status_emoji(&v["emoji_status"]),
             "updateChatPendingJoinRequests" => s.chats.get_mut(&chat_id)?.waiting = int(&v["pending_join_requests"]["total_count"]).max(0) as u32,
             "updateChatHasScheduledMessages" => s.chats.get_mut(&chat_id)?.scheduled = v["has_scheduled_messages"] == true,
             "updateReactionNotificationSettings" => {
@@ -2388,11 +2426,31 @@ fn covered(c: &parse::Content) -> String {
     String::from_utf16_lossy(&words)
 }
 
+/// The account Telegram sends login codes from.
+const TELEGRAM: i64 = 777_000;
+
+/// What a message says, with a login code hidden: whoever looks over a shoulder must not read it in a list.
+fn safe(m: &Value) -> parse::Content {
+    let mut c = parse::content(&m["content"]);
+    if int(&m["chat_id"]) == TELEGRAM && !c.spans.iter().any(|s| s.mark == Mark::Spoiler) {
+        let words: Vec<u16> = c.text.encode_utf16().collect();
+        let digit = |w: &u16| (48..58).contains(w);
+        let mut at = 0;
+        for run in words.chunk_by(|a, b| digit(a) == digit(b)) {
+            if digit(&run[0]) && (5..=8).contains(&run.len()) {
+                c.spans.push(Span { start: at, end: at + run.len() as u32, mark: Mark::Spoiler });
+            }
+            at += run.len() as u32;
+        }
+    }
+    c
+}
+
 fn last(s: &State, m: &Value) -> (String, i64) {
     if m.is_null() {
         return Default::default();
     }
-    let body = covered(&parse::content(&m["content"]));
+    let body = covered(&safe(m));
     let group = s.chats.get(&int(&m["chat_id"])).is_some_and(|c| c.kind == Some(ChatKind::Group));
     let who = sender(s, m);
     let first = who.split(' ').next().unwrap_or_default();
@@ -2472,6 +2530,11 @@ fn message(s: &State, m: &Value) -> MessageRow {
         poll: c.poll,
         once: m["self_destruct_type"].is_object() || m["content"]["is_secret"] == true,
         buttons: parse::buttons(&m["reply_markup"]),
+        effect: int(&m["effect_id"]),
+        premium: false,
+        status: 0,
+        accent: 0,
+        verified: false,
     }
 }
 
