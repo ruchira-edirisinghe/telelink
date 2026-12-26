@@ -16,8 +16,8 @@ const PREFS: &str = "prefs.bin";
 fn cipher(key: &str) -> Option<XChaCha20Poly1305> {
     let raw = BASE64_STANDARD.decode(key).ok().filter(|k| k.len() >= 32)?;
     // A key of its own, so the same one never does two jobs. The password is random, so one round is enough.
-    let own = Sha256::new().chain_update(b"telelink preferences").chain_update(raw).finalize();
-    Some(XChaCha20Poly1305::new(&own))
+    let own: [u8; 32] = Sha256::new().chain_update(b"telelink preferences").chain_update(raw).finalize().into();
+    Some(XChaCha20Poly1305::new(&own.into()))
 }
 
 fn lock(key: &str, plain: &[u8]) -> Option<Vec<u8>> {
