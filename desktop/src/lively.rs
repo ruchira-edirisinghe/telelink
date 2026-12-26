@@ -30,6 +30,8 @@ struct Key {
     still: bool,
     /// Only a soft shadow of the picture, for what is hidden.
     soft: bool,
+    /// The other way round, for messages on the left.
+    flip: bool,
     ink: Option<u32>,
 }
 
@@ -110,7 +112,11 @@ fn make(key: &Key) -> Option<(Vec<image::Frame>, u32)> {
                 None => p.swap(0, 2),
             }
         }
-        Some(image::Frame::new(image::RgbaImage::from_raw(wide, high, f)?))
+        let mut i = image::RgbaImage::from_raw(wide, high, f)?;
+        if key.flip {
+            image::imageops::flip_horizontal_in_place(&mut i);
+        }
+        Some(image::Frame::new(i))
     });
     Some((frames.collect::<Vec<_>>(), delay.max(1))).filter(|f| !f.0.is_empty())
 }
@@ -203,9 +209,13 @@ impl TeleLink {
 
     /// A finished film, or nothing while it is being drawn.
     pub fn reel(&self, art: &Sticker, wide: f32, moving: bool, ink: Rgba) -> Option<Rc<Reel>> {
+        self.reel_to(art, wide, moving, ink, false)
+    }
+
+    fn reel_to(&self, art: &Sticker, wide: f32, moving: bool, ink: Rgba, flip: bool) -> Option<Rc<Reel>> {
         let c = |v: f32| (v * 255.) as u32;
         let ink = art.plain.then(|| c(ink.r) << 16 | c(ink.g) << 8 | c(ink.b));
-        self.film_of(Key { path: art.path.clone()?, edge: edge(wide), tone: art.tone, still: !moving || !self.motion, soft: false, ink })
+        self.film_of(Key { path: art.path.clone()?, edge: edge(wide), tone: art.tone, still: !moving || !self.motion, soft: false, flip, ink })
     }
 
     fn film_of(&self, key: Key) -> Option<Rc<Reel>> {
@@ -254,7 +264,7 @@ impl TeleLink {
 
     /// A picture that is hidden: its colours without anything to recognise, and dust over them.
     pub fn veiled(&self, picture: Option<&str>, round: Pixels, bared: f32, from: Option<Point<Pixels>>) -> AnyElement {
-        let soft = picture.and_then(|f| self.film_of(Key { path: f.into(), edge: 96, tone: 0, still: true, soft: true, ink: None }));
+        let soft = picture.and_then(|f| self.film_of(Key { path: f.into(), edge: 96, tone: 0, still: true, soft: true, flip: false, ink: None }));
         if self.motion {
             self.stir();
         }
@@ -274,6 +284,16 @@ impl TeleLink {
     pub fn since(&self, message: i64) -> Instant {
         let now = Instant::now();
         *self.live.rolled.borrow_mut().entry(message).or_insert_with(|| if message > self.known { now } else { now.checked_sub(Duration::from_secs(60)).unwrap_or(now) })
+    }
+
+    /// When a large emoji began to move. It does so once when it is first seen, and again with every click.
+    pub fn moved(&self, message: i64) -> Instant {
+        *self.live.rolled.borrow_mut().entry(message).or_insert_with(Instant::now)
+    }
+
+    pub fn move_again(&self, message: i64) {
+        self.live.rolled.borrow_mut().insert(message, Instant::now());
+        self.stir();
     }
 
     /// Paints one picture into a text, after the text is laid out.
@@ -380,7 +400,9 @@ impl TeleLink {
     // Effects
 
     pub fn show_effect(&mut self, message: i64, key: String, art: Sticker, full: bool) {
-        if !self.motion || (full && !self.on("effects")) || self.live.shows.iter().any(|s| s.message == message && s.key == key && s.full == full) {
+        // What bursts out of an emoji can come again before the last one is over.
+        let burst = !full && key.is_empty();
+        if !self.motion || ((full || burst) && !self.on("effects")) || !burst && self.live.shows.iter().any(|s| s.message == message && s.key == key && s.full == full) {
             return;
         }
         // Telegram's own effect takes the place of the small one made here.
@@ -390,9 +412,9 @@ impl TeleLink {
         }
     }
 
-    fn show_view(&self, s: &Show, wide: f32) -> Option<(AnyElement, f32)> {
+    fn show_view(&self, s: &Show, wide: f32, flip: bool) -> Option<(AnyElement, f32)> {
         self.stir();
-        let Some(reel) = self.reel(&s.art, wide, true, self.p.accent) else {
+        let Some(reel) = self.reel_to(&s.art, wide, true, self.p.accent, flip) else {
             s.over.set(s.since.elapsed() > Duration::from_secs(6));
             return None;
         };
@@ -409,7 +431,19 @@ impl TeleLink {
     pub fn at_reaction(&self, message: i64, key: &str) -> Vec<AnyElement> {
         const WIDE: f32 = 150.;
         let all = self.live.shows.iter().filter(|s| !s.full && s.message == message && s.key == key);
-        all.filter_map(|s| self.show_view(s, WIDE)).map(|(v, _)| deferred(div().absolute().left(px(19. - WIDE / 2.)).top(px(13. - WIDE / 2.)).child(v)).into_any_element()).collect()
+        all.filter_map(|s| self.show_view(s, WIDE, false)).map(|(v, _)| deferred(div().absolute().left(px(19. - WIDE / 2.)).top(px(13. - WIDE / 2.)).child(v)).into_any_element()).collect()
+    }
+
+    /// What bursts out of a large emoji or a sticker, which is as wide as `box_` says and stands at the right for own messages.
+    pub fn at_message(&self, message: i64, own: bool, wide: f32, high: f32) -> Vec<AnyElement> {
+        let all = self.live.shows.iter().filter(|s| !s.full && s.message == message && s.key.is_empty());
+        all.filter_map(|s| {
+            // The sizes and places Telegram draws them for.
+            let (big, past) = if s.art.premium { (wide * 1.49, wide * 0.12) } else { (wide * 3., wide * 0.075) };
+            let (view, _) = self.show_view(s, big, !own)?;
+            let at = div().absolute().top(px((high - big) / 2.));
+            Some(deferred(if own { at.right(px(-past)) } else { at.left(px(-past)) }.child(view)).into_any_element())
+        }).collect()
     }
 
     /// Effects over the whole window. Nothing here takes a click.
@@ -417,7 +451,7 @@ impl TeleLink {
         let room = window.viewport_size();
         let wide = f32::from(room.width.min(room.height)) * 0.96;
         self.live.shows.iter().filter(|s| s.full).filter_map(|s| {
-            let (view, t) = self.show_view(s, wide)?;
+            let (view, t) = self.show_view(s, wide, false)?;
             // The emoji itself comes up in the middle and goes again.
             let middle = (!s.key.is_empty()).then(|| {
                 let grown = over((t * 5.).min(1.)) * (1. - ((t - 0.8) * 5.).clamp(0., 1.));
@@ -498,7 +532,7 @@ mod tests {
     fn pictures_take_the_colour_of_the_text() {
         let path = std::env::temp_dir().join("telelink-lively.png");
         image::RgbaImage::from_pixel(10, 5, image::Rgba([10, 20, 30, 200])).save(&path).unwrap();
-        let of = |ink| make(&Key { path: path.to_string_lossy().into_owned(), edge: 40, tone: 0, still: true, soft: false, ink }).unwrap().0[0].buffer().get_pixel(1, 1).0;
+        let of = |ink| make(&Key { path: path.to_string_lossy().into_owned(), edge: 40, tone: 0, still: true, soft: false, flip: false, ink }).unwrap().0[0].buffer().get_pixel(1, 1).0;
         assert_eq!((of(None), of(Some(0xFF8000))), ([30, 20, 10, 200], [0, 0x80, 0xFF, 200]));
         let _ = std::fs::remove_file(path);
     }

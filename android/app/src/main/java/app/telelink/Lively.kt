@@ -11,8 +11,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.text.BasicText
@@ -64,6 +66,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import uniffi.telelink_core.MessageRow
 import uniffi.telelink_core.Media
 import uniffi.telelink_core.Sticker
 import uniffi.telelink_core.film
@@ -301,6 +304,19 @@ fun Veil(picture: String?, away: Float, from: Offset?, modifier: Modifier = Modi
 fun AtReaction(store: Store, message: Long, key: String) = store.shows.filter { !it.full && it.message == message && it.key == key }.forEach { s ->
     androidx.compose.runtime.key(s.id) {
         Box(Modifier.size(0.dp), Alignment.Center) { FilmView(s.art, 150.dp, Modifier.wrapContentSize(unbounded = true), once = true, over = { store.shows.remove(s) }) }
+        Forget(store, s)
+    }
+}
+
+/** What bursts out of a large emoji or a sticker, `wide` as it is, which stands at the right for own messages. */
+@Composable
+fun BoxScope.AtMessage(store: Store, m: MessageRow, wide: Dp) = store.shows.filter { !it.full && it.message == m.id && it.key.isEmpty() }.forEach { s ->
+    androidx.compose.runtime.key(s.id) {
+        // The sizes and places Telegram draws them for.
+        val (big, past) = if (s.art.premium) wide * 1.49f to wide * .12f else wide * 3f to wide * .075f
+        Box(Modifier.matchParentSize().wrapContentSize(if (m.outgoing) Alignment.CenterEnd else Alignment.CenterStart, unbounded = true)) {
+            FilmView(s.art, big, Modifier.offset(x = if (m.outgoing) past else -past).graphicsLayer { scaleX = if (m.outgoing) 1f else -1f }, once = true, over = { store.shows.remove(s) })
+        }
         Forget(store, s)
     }
 }
