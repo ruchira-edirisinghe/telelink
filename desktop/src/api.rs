@@ -108,14 +108,14 @@ impl TeleLink {
             .child(div().flex_1().min_w_0().child(text.into()))
     }
 
-    fn entry(&self, name: &'static str, state: &Entity<InputState>) -> Div {
+    fn entry(&self, name: &'static str, state: &Entity<InputState>, cx: &mut Context<Self>) -> Div {
         div()
             .w(px(400.))
             .flex()
             .flex_col()
             .gap(px(5.))
             .child(div().pl(px(16.)).text_size(self.t(13.)).text_color(self.p.muted).child(name))
-            .child(self.field(state, None).h(px(48.)).bg(self.p.solid))
+            .child(self.field(state, None, cx).h(px(48.)).bg(self.p.solid))
     }
 
     pub fn api_guide(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -163,8 +163,8 @@ impl TeleLink {
         } else {
             page.child(img("brand/icon.png").size(px(72.)))
                 .child(self.words("Enter your API details", "Copy both values from your app's page on my.telegram.org."))
-                .child(self.entry("App api_id", &self.api_id))
-                .child(self.entry("App api_hash", &self.api_hash))
+                .child(self.entry("App api_id", &self.api_id, cx))
+                .child(self.entry("App api_hash", &self.api_hash, cx))
                 .children(self.api_wrong.clone().map(|t| div().id("api-wrong").max_w(px(400.)).text_center().text_color(p.danger).child(t)))
                 .child(self.pill("save-api", "Save my details").w(px(400.)).on_click(cx.listener(|this, _, window, cx| this.save_api(window, cx))))
                 .child(self.quiet_to("where", "Where do I find them?", 1, cx))

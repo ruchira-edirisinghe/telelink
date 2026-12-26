@@ -1,5 +1,6 @@
 //! Styled text, cards about people and chats, hints while writing, and what else belongs to an open chat.
 
+use crate::lively::Reel;
 use crate::sheet::{Click, Sheet};
 use crate::style::*;
 use crate::window::*;
@@ -8,6 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use std::collections::HashSet;
 use std::ops::Range;
+use std::rc::Rc;
 use telelink_core::*;
 
 /// What only lives as long as the window.
@@ -30,6 +32,14 @@ pub struct Extras {
     pub passed: Option<i64>,
     /// Whether words are selected in the text field.
     pub marking: bool,
+    /// Custom emoji put into the text field. There they look like the emoji they stand for.
+    pub custom: Vec<CustomEmoji>,
+    /// What plays when the next message arrives.
+    pub effect: i64,
+    /// The open set of custom emoji.
+    pub set: usize,
+    /// A sticker that waits for its time, while the sheet for that is open.
+    pub later: Option<Outgoing>,
 }
 
 /// What a part of a text does when it is clicked.
@@ -58,6 +68,33 @@ fn spots(text: &str, spans: &[Span]) -> Vec<(Range<usize>, Mark)> {
     let all = places(text);
     let at = |i: u32| all.get(i as usize).copied().unwrap_or(text.len());
     spans.iter().map(|s| (at(s.start)..at(s.end), s.mark.clone())).filter(|(r, _)| r.start < r.end).collect()
+}
+
+/// How large an emoji is next to the letters, and the space of that width it stands in.
+const EMOJI: f32 = 1.25;
+const ROOM: &str = "\u{2003}\u{2005}";
+
+/// Puts space where pictures will stand. Also returns where every one of them was and is now.
+fn with_room<T>(text: &str, pictures: &mut [(Range<usize>, T)]) -> (String, Vec<(Range<usize>, Range<usize>)>) {
+    pictures.sort_by_key(|p| p.0.start);
+    let (mut out, mut spots, mut at) = (String::with_capacity(text.len() + 32), Vec::with_capacity(pictures.len()), 0);
+    for (r, _) in pictures.iter() {
+        out += &text[at..r.start];
+        spots.push((r.clone(), out.len()..out.len() + ROOM.len()));
+        out += ROOM;
+        at = r.end;
+    }
+    out += &text[at..];
+    (out, spots)
+}
+
+/// Where a place in the old text is in the new one.
+fn shifted(spots: &[(Range<usize>, Range<usize>)], at: usize) -> usize {
+    match spots.iter().rev().find(|(old, _)| old.start < at) {
+        Some((old, new)) if at < old.end => new.end,
+        Some((old, new)) => new.end + at - old.end,
+        None => at,
+    }
 }
 
 /// Cuts overlapping styles into pieces next to each other. Later ones win.
@@ -109,15 +146,16 @@ impl TeleLink {
     // Text
 
     /// The words of a message with their styles. Links, names, tags and commands can be clicked.
-    pub fn said(&self, m: &MessageRow, room: &str, cx: &mut Context<Self>) -> AnyElement {
+    pub fn said(&self, m: &MessageRow, room: &str, size: f32, cx: &mut Context<Self>) -> AnyElement {
         let (p, text) = (self.p, m.text.as_str());
         let mine = m.outgoing && !self.style.plain;
         let ink = if mine { p.on_mine } else { p.text };
         let lively = if mine { p.on_mine } else { p.accent };
-        let hidden = !self.x.bared.contains(&(m.chat_id, m.id));
+        let (bared, from) = self.uncovered(m.chat_id, m.id);
         let under = UnderlineStyle { thickness: px(1.), color: None, wavy: false };
         let mut looks: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
-        let mut covers = Vec::new();
+        let mut covers: Vec<Range<usize>> = Vec::new();
+        let mut pictures: Vec<(Range<usize>, Option<Rc<Reel>>)> = Vec::new();
         let mut acts: Vec<(Range<usize>, Act)> = Vec::new();
         for (r, mark) in spots(text, &m.spans) {
             let shown = text[r.clone()].to_owned();
@@ -135,13 +173,18 @@ impl TeleLink {
                     (s.font_style, s.background_color) = (Some(FontStyle::Italic), Some(alpha(ink, 0.08).into()));
                     None
                 }
-                Mark::Spoiler if hidden => {
-                    // The letters have the colour of their cover. See-through ones would be mixed with the colour of the text.
-                    let cover: Hsla = mix(if mine { p.mine } else { p.theirs }, ink, 0.45).into();
-                    covers.push((r.clone(), HighlightStyle { color: Some(cover), background_color: Some(cover), underline: None, ..Default::default() }));
+                Mark::Spoiler if bared < 1. => {
+                    covers.push(r.clone());
                     Some(Act::Bare)
                 }
-                Mark::Spoiler => { s.background_color = Some(alpha(ink, 0.1).into()); None }
+                Mark::Spoiler => None,
+                Mark::Emoji { id } => {
+                    let reel = self.art_of(&id.to_string()).and_then(|a| self.reel(&a, size * EMOJI, self.style.play, ink));
+                    if reel.is_some() {
+                        pictures.push((r.clone(), reel));
+                    }
+                    None
+                }
                 Mark::Link { url } => {
                     (s.color, s.underline) = (Some(lively.into()), Some(under));
                     Some(Act::Link(url, shown))
@@ -167,21 +210,69 @@ impl TeleLink {
                 acts.push((r, act));
             }
         }
-        let whole = SharedString::from(format!("{text}{room}"));
-        if looks.is_empty() && covers.is_empty() {
-            return whole.into_any_element();
+        let touches = |a: &Range<usize>, b: &Range<usize>| a.start < b.end && b.start < a.end;
+        if self.style.art || !covers.is_empty() {
+            let all = places(text);
+            for spot in emoji_in(text.to_owned()) {
+                let r = all[spot.start as usize]..all[spot.end as usize];
+                // An emoji keeps its colours when its letters are made invisible, so a hidden one always gives way.
+                let hidden = covers.iter().any(|c| touches(c, &r));
+                let reel = self.art_of(&spot.text).and_then(|a| self.reel(&a, size * EMOJI, false, ink));
+                if (hidden || reel.is_some()) && !pictures.iter().any(|(o, _)| touches(o, &r)) {
+                    pictures.push((r, reel));
+                }
+            }
         }
-        // The cover lies over every other style, and takes the click.
-        looks.extend(covers.iter().cloned());
-        acts.retain(|(r, a)| *a == Act::Bare || !covers.iter().any(|(c, _)| c.start < r.end && r.start < c.end));
-        let (ranges, acts): (Vec<_>, Vec<_>) = acts.into_iter().unzip();
+        if looks.is_empty() && covers.is_empty() && pictures.is_empty() {
+            return SharedString::from(format!("{text}{room}")).into_any_element();
+        }
+        // Hidden words show none of their styles, but keep their width.
+        for (r, s) in looks.iter_mut().filter(|(r, _)| covers.iter().any(|c| touches(c, r))) {
+            let _ = r;
+            *s = HighlightStyle { font_weight: s.font_weight, font_style: s.font_style, ..Default::default() };
+        }
+        looks.extend(covers.iter().map(|c| (c.clone(), HighlightStyle { fade_out: Some(1. - bared), ..Default::default() })));
+        acts.retain(|(r, a)| *a == Act::Bare || !covers.iter().any(|c| touches(c, r)));
+        let (whole, spots) = with_room(text, &mut pictures);
+        let moved = |r: &Range<usize>| shifted(&spots, r.start)..shifted(&spots, r.end);
+        let looks = looks.into_iter().map(|(r, s)| (moved(&r), s)).collect();
+        let covers: Vec<Range<usize>> = covers.iter().map(moved).collect();
+        let (ranges, acts): (Vec<_>, Vec<_>) = acts.into_iter().map(|(r, a)| (moved(&r), a)).unzip();
         let (chat_id, id) = (m.chat_id, m.id);
-        let styled = StyledText::new(whole).with_highlights(pieces(looks));
-        InteractiveText::new(("text", m.id as u64), styled)
-            .on_click(ranges, {
-                let here = cx.entity().downgrade();
-                move |i, window, cx| drop(here.update(cx, |this, cx| this.act(chat_id, id, acts[i].clone(), window, cx)))
+        let whole = SharedString::from(whole + room);
+        let styled = StyledText::new(whole.clone()).with_highlights(pieces(looks));
+        let layout = styled.layout().clone();
+        let words = InteractiveText::new(("text", m.id as u64), styled).on_click(ranges, {
+            let here = cx.entity().downgrade();
+            move |i, window, cx| drop(here.update(cx, |this, cx| this.act(chat_id, id, acts[i].clone(), window, cx)))
+        });
+        let art: Vec<_> = pictures
+            .iter()
+            .zip(&spots)
+            // Under the dust there is nothing yet.
+            .filter(|(_, (_, to))| bared > 0.5 || !covers.iter().any(|c| touches(c, to)))
+            .filter_map(|((_, reel), (_, to))| Some((to.start, self.inline(reel.as_ref()?))))
+            .collect();
+        let wide = self.t(size * EMOJI);
+        let on_words = layout.clone();
+        div()
+            .relative()
+            .child(words)
+            .when(!art.is_empty(), |d| {
+                d.child(
+                    canvas(|_, _, _| (), move |_, _, window, _| {
+                        for (at, paint) in &art {
+                            if let Some(place) = on_words.position_for_index(*at) {
+                                let top = place.y + (on_words.line_height() - wide) / 2.;
+                                paint(Bounds::new(point(place.x, top), gpui_kit::size(wide, wide)), window);
+                            }
+                        }
+                    })
+                    .absolute()
+                    .inset_0(),
+                )
             })
+            .when(!covers.is_empty(), |d| d.child(self.dust_over(layout, whole, covers, ink, from.map(|f| (f, bared)))))
             .into_any_element()
     }
 
@@ -193,7 +284,7 @@ impl TeleLink {
     fn act(&mut self, chat: i64, message: i64, act: Act, window: &mut Window, cx: &mut Context<Self>) {
         let Some(e) = self.engine.clone() else { return };
         match act {
-            Act::Bare => drop(self.x.bared.insert((chat, message))),
+            Act::Bare => self.uncover(chat, message, window),
             Act::Link(url, shown) => e.open_link(url, shown),
             Act::Name(name) => e.open_name(name),
             Act::Person(id) => self.card(format!("person/{id}"), cx),
@@ -272,7 +363,7 @@ impl TeleLink {
                     .items_center()
                     .pb(px(10.))
                     .child(face(&p, who, &one.name, one.avatar.as_deref(), 92., one.online))
-                    .child(div().pt(px(8.)).text_center().text_size(self.t(21.)).line_height(self.t(27.)).font_weight(FontWeight::BOLD).child(one.name.clone()))
+                    .child(div().pt(px(8.)).text_center().text_size(self.t(21.)).line_height(self.t(27.)).font_weight(FontWeight::BOLD).flex().items_center().justify_center().gap(px(7.)).child(div().min_w_0().child(one.name.clone())).children(self.badges(one.verified, one.premium, one.status, 20.)))
                     .when(one.online, |d| d.child(div().text_size(self.t(14.)).text_color(p.accent).child("online")))
                     .into_any_element(),
             );
@@ -289,6 +380,12 @@ impl TeleLink {
     pub fn lead(&mut self, to: String, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(url) = to.strip_prefix("open:") {
             files::open_link(url, cx);
+        } else if to.starts_with("status:") {
+            if let Some(e) = &self.engine {
+                e.load_statuses();
+                e.load_emoji_shelf();
+            }
+            self.open_sheet(Sheet::Status, window, cx);
         } else if let Some(chat) = to.strip_prefix("photo:").and_then(|c| c.parse().ok()) {
             self.choose_photo(window, cx, move |this, f, _, _| {
                 if let Some(e) = &this.engine {

@@ -149,7 +149,7 @@ impl TeleLink {
         let mut rows: Vec<AnyElement> = f.chats.iter().map(|c| self.chat_row(c, true, cx)).collect();
         if !f.people.is_empty() {
             rows.push(self.section("People"));
-            rows.extend(f.people.iter().map(|c| self.person_row(c.user_id, &c.name, c.avatar.as_deref(), c.online, cx)));
+            rows.extend(f.people.iter().map(|c| self.person_row(c, cx)));
         }
         if !f.messages.is_empty() {
             rows.push(self.section("Messages"));
@@ -167,7 +167,9 @@ impl TeleLink {
                                     .flex()
                                     .gap(px(8.))
                                     .items_center()
-                                    .child(div().flex_1().min_w_0().truncate().text_size(self.t(15.)).font_weight(FontWeight::SEMIBOLD).child(m.chat.clone()))
+                                    .child(div().min_w_0().truncate().text_size(self.t(15.)).font_weight(FontWeight::SEMIBOLD).child(m.chat.clone()))
+                                    .children(self.badges_of(chat, 15.))
+                                    .child(div().flex_1())
                                     .child(div().flex_none().text_size(self.t(12.)).text_color(p.muted).child(short_time(m.time))),
                             )
                             .child(div().text_size(self.t(14.)).text_color(p.muted).line_clamp(2).child(self.marked(&format!("{who}{}", m.text), query))),
