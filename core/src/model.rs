@@ -85,6 +85,21 @@ pub struct ChatRow {
     pub unsaved: bool,
     /// Looks like spam. Never true for contacts.
     pub spam: bool,
+    /// False for public groups and channels the user only looks at.
+    pub joined: bool,
+    /// The user may change the group or channel, or look after its members.
+    pub manages: bool,
+    /// Messages that mention the user, and reactions to theirs, not seen yet.
+    pub mentions: u32,
+    pub hearts: u32,
+    /// The group is split into topics.
+    pub topics: bool,
+    /// People waiting to be let in.
+    pub waiting: u32,
+    /// There are messages to be sent later.
+    pub scheduled: bool,
+    /// Opens only with this device's fingerprint, face or PIN.
+    pub locked: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -139,6 +154,35 @@ pub struct Media {
     pub latitude: f64,
     pub longitude: f64,
     pub user_id: i64,
+}
+
+/// How a part of a text looks, or what it leads to.
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum Mark {
+    Bold,
+    Italic,
+    Underline,
+    Strike,
+    Code,
+    Block { language: String },
+    Quote,
+    /// Hidden until it is tapped.
+    Spoiler,
+    Link { url: String },
+    /// Somebody's public name, without the @.
+    Name { name: String },
+    /// A person without a public name.
+    Person { user_id: i64 },
+    Hashtag,
+    Command,
+}
+
+/// `start` and `end` count UTF-16 units, as Telegram does.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Span {
+    pub start: u32,
+    pub end: u32,
+    pub mark: Mark,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -224,6 +268,66 @@ pub struct SendOptions {
     pub silent: bool,
     /// When to send it, in seconds since 1970, or 0 for now.
     pub at: i64,
+    /// Photos and videos are blurred until they are tapped.
+    #[uniffi(default = false)]
+    pub spoiler: bool,
+    /// The caption goes above the picture.
+    #[uniffi(default = false)]
+    pub above: bool,
+    /// Seconds a photo or video can be seen after it was opened, -1 for once, 0 for ever. Only between two people.
+    #[uniffi(default = 0)]
+    pub vanish: i32,
+    /// Do not show a card for the first link.
+    #[uniffi(default = false)]
+    pub bare: bool,
+}
+
+/// What a forwarded message says about where it is from.
+#[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
+pub struct ForwardOptions {
+    /// Leaves out who wrote it, as if the user had.
+    pub hide_sender: bool,
+    pub hide_caption: bool,
+    pub silent: bool,
+}
+
+/// A group or channel behind an invite link.
+#[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
+pub struct Invite {
+    pub url: String,
+    pub title: String,
+    pub about: String,
+    pub members: u32,
+    pub channel: bool,
+    /// An admin has to let people in.
+    pub asks: bool,
+}
+
+/// Somebody or something that fits what is being typed.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Hint {
+    pub user_id: i64,
+    pub title: String,
+    pub detail: String,
+    /// What takes the place of the typed word.
+    pub text: String,
+}
+
+/// A message the user marked to find it again. Kept on this device only.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Star {
+    pub chat: i64,
+    pub message: i64,
+    pub who: String,
+    pub text: String,
+}
+
+/// The part of a chat on the screen: a topic of a group, or the comments under a post.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Thread {
+    pub id: i64,
+    pub title: String,
+    pub comments: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -372,8 +476,27 @@ pub struct MessageRow {
     pub media: Option<Media>,
     pub reply: Option<Reply>,
     pub reactions: Vec<Reaction>,
+    /// Bold words, links, mentions and so on, in the text above.
+    pub spans: Vec<Span>,
     /// Who wrote it first, when it was forwarded.
     pub forwarded: Option<String>,
+    /// That person or chat, and the message there. 0 if they do not want to be found.
+    pub origin: i64,
+    pub origin_message: i64,
+    /// The picture is hidden until it is tapped.
+    pub spoiler: bool,
+    /// The caption goes above the picture.
+    pub above: bool,
+    /// Pictures sent together share this number.
+    pub album: i64,
+    pub pinned: bool,
+    /// How often a post was seen, and how many answers or comments it has.
+    pub views: u32,
+    pub answers: u32,
+    /// The post can be commented on.
+    pub thread: bool,
+    /// The name of the admin who wrote a post.
+    pub signature: String,
     pub edited: bool,
     pub link: Option<LinkCard>,
     pub poll: Option<Poll>,
@@ -510,10 +633,28 @@ pub enum Change {
     Pictures,
     /// A chat the user asked for is ready to open.
     Opened { chat_id: i64 },
+    /// A link leads to this message.
+    OpenedAt { chat_id: i64, message_id: i64 },
+    /// Show who this is; it is a settings page.
+    Card { page: String },
+    /// Open this settings page on top of the one shown.
+    Go { page: String },
+    /// A link asks the user to join.
+    Invited { invite: Invite },
+    /// The pinned messages of a chat arrived.
+    Pins { chat_id: i64 },
+    /// People, tags or other things that fit what is being typed.
+    Hints { chat_id: i64 },
+    /// Something short to put on the clipboard.
+    Copy { text: String, said: String },
+    /// Something went well.
+    Said { text: String },
     /// The call going on now changed or ended.
     Call,
     /// The commands of a chat's bots arrived or changed.
     Commands { chat_id: i64 },
+    /// Open this page in the browser.
+    Browse { url: String },
     /// A bot's button wants this page opened.
     Web { url: String },
     /// Connection data for the call engine.
@@ -545,6 +686,10 @@ pub(crate) struct ChatRec {
     pub protected: bool,
     pub timer: i32,
     pub activity: Option<String>,
+    pub mentions: u32,
+    pub hearts: u32,
+    pub waiting: u32,
+    pub scheduled: bool,
     /// Members online now, while the chat is open.
     pub here: u32,
     /// Set while Telegram offers to report or block the other person.
@@ -570,6 +715,7 @@ pub(crate) struct UserRec {
     pub online: bool,
     pub seen: i64,
     pub contact: bool,
+    pub close: bool,
     pub username: String,
     pub photo_file: i64,
     /// Verified by Telegram, or Telegram's own support.
@@ -633,6 +779,15 @@ pub(crate) struct State {
     pub posting: HashMap<i64, bool>,
     /// By supergroup, or by chat for small groups.
     pub members: HashMap<i64, u32>,
+    /// Everything Telegram says about a group or channel, under the same numbers.
+    pub groups: HashMap<i64, serde_json::Value>,
+    /// The topic or comments a chat shows now.
+    pub threads: HashMap<i64, Thread>,
+    pub pins: HashMap<i64, Vec<MessageRow>>,
+    pub hints: (i64, Vec<Hint>),
+    /// Chats behind this device's lock.
+    pub locked: Vec<i64>,
+    pub stars: Vec<Star>,
     pub secrets: HashMap<i32, Secret>,
     pub tags: Vec<Tag>,
     pub tagged: BTreeMap<i64, Vec<i32>>,
@@ -704,13 +859,40 @@ impl State {
         self.unsaved(c) && !answered && c.stranger.as_ref().is_some_and(|s| crate::spam::likely(s, c.pitch, &self.home, crate::demo::now()))
     }
 
+    /// What Telegram says about the group or channel behind a chat.
+    pub fn group(&self, id: i64) -> Option<&serde_json::Value> {
+        let c = self.chats.get(&id)?;
+        self.groups.get(&if c.supergroup != 0 { c.supergroup } else { id })
+    }
+
+    /// Whether the user may do something in a group, by the name of the right.
+    pub fn may(&self, id: i64, right: &str) -> bool {
+        let status = self.group(id).map(|g| &g["status"]);
+        match status.map(crate::parse::kind) {
+            Some("chatMemberStatusCreator") => true,
+            Some("chatMemberStatusAdministrator") => status.is_some_and(|s| s["rights"][right] == true),
+            _ => false,
+        }
+    }
+
+    pub fn joined(&self, id: i64) -> bool {
+        self.group(id).is_none_or(|g| match crate::parse::kind(&g["status"]) {
+            "chatMemberStatusLeft" | "chatMemberStatusBanned" => false,
+            "chatMemberStatusCreator" | "chatMemberStatusRestricted" => g["status"]["is_member"] == true,
+            _ => true,
+        })
+    }
+
     pub fn row(&self, id: i64) -> Option<ChatRow> {
         let c = self.chats.get(&id)?;
         let kind = self.kind(c);
+        let joined = self.joined(id);
+        let running = self.group(id).is_some_and(|g| matches!(crate::parse::kind(&g["status"]), "chatMemberStatusCreator" | "chatMemberStatusAdministrator"));
         Some(ChatRow {
             id,
             title: self.title(c),
             preview: match &c.draft {
+                _ if self.locked.contains(&id) => "Locked chat".into(),
                 Some(d) => format!("Draft: {d}"),
                 None => c.preview.clone(),
             },
@@ -728,7 +910,9 @@ impl State {
             archived: c.archive_order != 0,
             can_send: match self.secret(c) {
                 Some(s) => s == Secret::Ready,
-                None => kind != ChatKind::Channel || self.posting.get(&c.supergroup).copied().unwrap_or(false),
+                None if kind == ChatKind::Channel => self.posting.get(&c.supergroup).copied().unwrap_or(false),
+                // Some public groups let everybody write, others only their members.
+                None => joined || self.group(id).is_some_and(|g| g["join_to_send_messages"] != true && crate::parse::kind(&g["status"]) == "chatMemberStatusLeft" && g["has_linked_chat"] == true),
             },
             activity: c.activity.clone(),
             secret: self.secret(c),
@@ -737,6 +921,14 @@ impl State {
             tags: self.tagged.get(&id).map_or(vec![], |on| self.tags.iter().filter(|t| on.contains(&t.id)).cloned().collect()),
             unsaved: self.unsaved(c),
             spam: self.spam(id, c),
+            joined,
+            manages: running,
+            mentions: c.mentions,
+            hearts: c.hearts,
+            topics: self.group(id).is_some_and(|g| g["is_forum"] == true),
+            waiting: if running { c.waiting } else { 0 },
+            scheduled: c.scheduled,
+            locked: self.locked.contains(&id),
         })
     }
 

@@ -355,10 +355,8 @@ impl Inner {
     }
 
     fn window(&self, chat_id: i64, from: i64, offset: i64) {
-        self.send(json!({
-            "@type": "getChatHistory", "chat_id": chat_id, "from_message_id": from, "offset": offset,
-            "limit": 50, "only_local": false, "@extra": {"about": "history", "chat": chat_id, "window": true, "newer": offset == -49, "from": from}
-        }));
+        let extra = json!({"about": "history", "chat": chat_id, "window": true, "newer": offset == -49, "from": from});
+        self.read(chat_id, from, offset, false, extra);
     }
 }
 

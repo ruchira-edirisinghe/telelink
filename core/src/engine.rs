@@ -1,5 +1,6 @@
 mod bots;
 mod media;
+mod more;
 mod search;
 mod setup;
 
@@ -427,6 +428,7 @@ impl Engine {
         }
         self.inner.load_commands(chat_id);
         self.inner.load_admins(chat_id);
+        self.inner.load_pins(chat_id);
         // What is already on the device comes first, then whatever the server has.
         for only_local in [true, false] {
             self.inner.history(chat_id, 0, only_local);
@@ -455,6 +457,10 @@ impl Engine {
             if s.open == Some(chat_id) {
                 s.open = None;
             }
+            // Next time the whole chat is shown again.
+            if s.threads.remove(&chat_id).is_some() {
+                s.messages.remove(&chat_id);
+            }
         }
         self.inner.send(json!({"@type": "closeChat", "chat_id": chat_id}));
     }
@@ -482,13 +488,21 @@ impl Engine {
             Inner::demo_send(&self.inner, chat_id, &what, &how);
             return;
         }
-        self.inner.ask("send", outgoing::request(chat_id, &what, &how));
+        let thread = self.inner.topic(chat_id);
+        self.inner.ask("send", outgoing::request(chat_id, &thread, &what, &how));
     }
 
+    /// Changes a message's text or the caption of a picture or file.
     pub fn edit_text(&self, chat_id: i64, message_id: i64, text: String) {
         if self.inner.config.demo {
-            self.inner.demo_edit(chat_id, message_id, |m| (m.text, m.edited) = (text, true));
+            self.inner.demo_edit(chat_id, message_id, |m| (m.text, m.edited, m.spans) = (text, true, vec![]));
             return;
+        }
+        let of = lock(&self.inner.state).messages.get(&chat_id).and_then(|l| l.get(&message_id)).map(|m| (m.body, m.above));
+        if let Some((_, above)) = of.filter(|m| m.0 != Body::Text) {
+            return self.inner.ask("send", json!({
+                "@type": "editMessageCaption", "chat_id": chat_id, "message_id": message_id, "caption": formatted(&text), "show_caption_above_media": above
+            }));
         }
         self.inner.ask("send", json!({
             "@type": "editMessageText", "chat_id": chat_id, "message_id": message_id,
@@ -508,10 +522,17 @@ impl Engine {
         }));
     }
 
-    pub fn forward(&self, from_chat: i64, message_ids: Vec<i64>, to_chat: i64) {
+    pub fn forward(&self, from_chat: i64, mut message_ids: Vec<i64>, to_chat: i64, how: ForwardOptions) {
+        // Telegram wants them in the order they were written.
+        message_ids.sort_unstable();
+        if self.inner.config.demo {
+            return self.inner.demo_forward(from_chat, &message_ids, to_chat, &how);
+        }
+        // A caption can only be left out of a copy, and a copy never names the sender.
         self.inner.ask("send", json!({
             "@type": "forwardMessages", "chat_id": to_chat, "from_chat_id": from_chat, "message_ids": message_ids,
-            "send_copy": false, "remove_caption": false
+            "options": {"@type": "messageSendOptions", "disable_notification": how.silent},
+            "send_copy": how.hide_sender || how.hide_caption, "remove_caption": how.hide_caption
         }));
     }
 
@@ -535,6 +556,9 @@ impl Engine {
     }
 
     pub fn pin_message(&self, chat_id: i64, message_id: i64) {
+        if self.inner.config.demo {
+            return self.inner.demo_edit(chat_id, message_id, |m| m.pinned = true);
+        }
         self.inner.ask("send", json!({
             "@type": "pinChatMessage", "chat_id": chat_id, "message_id": message_id,
             "disable_notification": true, "only_for_self": false
@@ -916,7 +940,7 @@ impl Engine {
 
     /// `page` is the page the row is on, so its values can be read again afterwards.
     pub fn set_setting(&self, page: String, row: String, values: Vec<String>) {
-        let what = settings::change(&row, &values, &lock(&self.inner.cache));
+        let what = settings::change(&row, &values, &lock(&self.inner.state), &lock(&self.inner.cache), &lock(&self.inner.prefs));
         match what {
             Do::Pref(name, value) if name == "theme" => self.set_theme(value),
             Do::Pref(name, value) => self.set_pref(name, value),
@@ -933,6 +957,8 @@ impl Engine {
                     });
                 }
             }
+            Do::Go(page) => self.inner.emit(Change::Go { page }),
+            Do::Say(text) => self.inner.emit(Change::Problem { text }),
             Do::Nothing => {}
         }
     }
@@ -1075,6 +1101,8 @@ impl Engine {
         if let Some(spam) = saved("spam").and_then(|v| serde_json::from_str(&v).ok()) {
             state.spam = spam;
         }
+        state.locked = saved("locked").map(|v| settings::chat_ids(&v)).unwrap_or_default();
+        state.stars = saved("stars").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
         let mut sample = demo::Server::default();
         if config.demo && !config.data_dir.is_empty() {
             // Without them the letters of the names stand there.
@@ -1190,10 +1218,13 @@ impl Inner {
 
     fn fetch_page(&self, page: &str) {
         for (name, mut request) in settings::needs(page) {
-            if request["user_id"] == 0 {
-                request["user_id"] = json!(lock(&self.state).me);
+            for key in ["user_id", "creator_user_id"] {
+                if request[key] == 0 {
+                    request[key] = json!(lock(&self.state).me);
+                }
             }
             self.call(request, move |me, v| {
+                me.fetch_faces(v);
                 // A page that failed to load shows its defaults instead of loading for ever.
                 lock(&me.cache).insert(name, v.clone());
                 me.emit(Change::Settings);
@@ -1492,8 +1523,8 @@ impl Inner {
                     message_id: int(&m["id"]),
                     title: chat.title,
                     sender: if chat.kind == ChatKind::Group { sender(&s, m) } else { String::new() },
-                    text: if n["type"]["show_preview"] == true {
-                        parse::summary(&parse::content(&m["content"]))
+                    text: if n["type"]["show_preview"] == true && !chat.locked {
+                        covered(&parse::content(&m["content"]))
                     } else {
                         "New message".into()
                     },
@@ -1555,10 +1586,29 @@ impl Inner {
     }
 
     fn history(&self, chat_id: i64, from: i64, only_local: bool) {
-        self.send(json!({
-            "@type": "getChatHistory", "chat_id": chat_id, "from_message_id": from, "offset": 0,
-            "limit": 50, "only_local": only_local, "@extra": {"about": "history", "chat": chat_id, "from": from}
-        }));
+        let extra = json!({"about": "history", "chat": chat_id, "from": from});
+        self.read(chat_id, from, 0, only_local, extra);
+    }
+
+    /// Asks for a part of what the chat shows: all of it, one topic or the comments under a post.
+    fn read(&self, chat_id: i64, from: i64, offset: i64, only_local: bool, mut extra: Value) {
+        let thread = lock(&self.state).threads.get(&chat_id).cloned();
+        let mut r = json!({"@type": "getChatHistory", "chat_id": chat_id, "from_message_id": from, "offset": offset, "limit": 50});
+        match thread {
+            None => r["only_local"] = json!(only_local),
+            // These have no local part of their own, and one answer is enough.
+            Some(_) if only_local => return,
+            Some(t) => {
+                extra["thread"] = json!(t.id);
+                if t.comments {
+                    (r["@type"], r["message_id"]) = (json!("getMessageThreadHistory"), json!(t.id));
+                } else {
+                    (r["@type"], r["forum_topic_id"]) = (json!("getForumTopicHistory"), json!(t.id));
+                }
+            }
+        }
+        r["@extra"] = extra;
+        self.send(r);
     }
 
     fn load_chats(&self) {
@@ -1837,6 +1887,10 @@ impl Inner {
             c.unread = int(&v["unread_count"]).max(0) as u32;
             c.read_outbox = int(&v["last_read_outbox_message_id"]);
             c.muted = int(&v["notification_settings"]["mute_for"]) > 0;
+            c.mentions = int(&v["unread_mention_count"]).max(0) as u32;
+            c.hearts = int(&v["unread_reaction_count"]).max(0) as u32;
+            c.waiting = int(&v["pending_join_requests"]["total_count"]).max(0) as u32;
+            c.scheduled = v["has_scheduled_messages"] == true;
             c.stranger = spam::stranger(&v["action_bar"]);
             c.marked = v["is_marked_as_spam"] == true;
             c.pitch = c.pitch.max(pitch(&v["last_message"]));
@@ -1907,6 +1961,10 @@ impl Inner {
         let (window, from) = (v["@extra"]["window"] == true, int(&v["@extra"]["from"]));
         {
             let mut s = lock(&self.state);
+            // The answer may be for a topic that was left meanwhile.
+            if int(&v["@extra"]["thread"]) != s.threads.get(&chat_id).map_or(0, |t| t.id) {
+                return None;
+            }
             // The newest messages must not land behind a part that stands by itself, nor the other way round.
             if s.apart.contains(&chat_id) != window && (window || from == 0) {
                 return None;
@@ -1978,6 +2036,24 @@ impl Inner {
                 let u = s.users.get_mut(&int(&v["user_id"]))?;
                 (u.online, u.seen) = (online, seen);
             }
+            "updateChatUnreadMentionCount" => s.chats.get_mut(&chat_id)?.mentions = int(&v["unread_mention_count"]).max(0) as u32,
+            "updateMessageMentionRead" => s.chats.get_mut(&chat_id)?.mentions = int(&v["unread_mention_count"]).max(0) as u32,
+            "updateChatUnreadReactionCount" | "updateMessageUnreadReactions" => s.chats.get_mut(&chat_id)?.hearts = int(&v["unread_reaction_count"]).max(0) as u32,
+            "updateChatPendingJoinRequests" => s.chats.get_mut(&chat_id)?.waiting = int(&v["pending_join_requests"]["total_count"]).max(0) as u32,
+            "updateChatHasScheduledMessages" => s.chats.get_mut(&chat_id)?.scheduled = v["has_scheduled_messages"] == true,
+            "updateReactionNotificationSettings" => {
+                drop(s);
+                lock(&self.cache).insert("hearts".into(), v["notification_settings"].clone());
+                return Some(Change::Settings);
+            }
+            "updateMessageIsPinned" => {
+                if let Some(m) = s.messages.get_mut(&chat_id).and_then(|l| l.get_mut(&int(&v["message_id"]))) {
+                    m.pinned = v["is_pinned"] == true;
+                }
+                drop(s);
+                self.load_pins(chat_id);
+                return Some(Change::Messages { chat_id });
+            }
             "updateChatTitle" => s.chats.get_mut(&chat_id)?.title = text(&v["title"]),
             "updateChatPhoto" => {
                 drop(s);
@@ -2035,6 +2111,10 @@ impl Inner {
                 if s.apart.contains(&chat_id) {
                     return None;
                 }
+                // Only what belongs to the topic or post on the screen.
+                if s.threads.get(&chat_id).is_some_and(|t| t.id != more::thread_of(&v["message"])) {
+                    return None;
+                }
                 s.messages.entry(chat_id).or_default().insert(row.id, row);
                 return Some(Change::Messages { chat_id });
             }
@@ -2051,6 +2131,7 @@ impl Inner {
                 let m = s.messages.get_mut(&chat_id)?.get_mut(&int(&v["message_id"]))?;
                 (m.text, m.body, m.seconds) = (c.text, c.body.unwrap_or(Body::Other), c.seconds);
                 (m.media, m.link, m.poll) = (c.media, c.link, c.poll);
+                (m.spans, m.spoiler, m.above) = (c.spans, c.spoiler, c.above);
                 let m = m.clone();
                 drop(s);
                 lock(&self.index).add(&m);
@@ -2064,11 +2145,14 @@ impl Inner {
             }
             "updateMessageInteractionInfo" => {
                 let m = s.messages.get_mut(&chat_id)?.get_mut(&int(&v["message_id"]))?;
-                let now = parse::reactions(&v["interaction_info"]);
-                if m.reactions == now {
+                let info = &v["interaction_info"];
+                let now = parse::reactions(info);
+                let counts = more::counts(info);
+                if m.reactions == now && (m.views, m.answers) == counts {
                     return None;
                 }
                 m.reactions = now;
+                (m.views, m.answers) = counts;
                 return Some(Change::Messages { chat_id });
             }
             "updateChatFolders" => {
@@ -2083,10 +2167,12 @@ impl Inner {
             "updateBasicGroup" => {
                 let g = &v["basic_group"];
                 s.members.insert(-int(&g["id"]), int(&g["member_count"]).max(0) as u32);
+                s.groups.insert(-int(&g["id"]), g.clone());
             }
             "updateSupergroup" => {
                 let g = &v["supergroup"];
                 s.members.insert(int(&g["id"]), int(&g["member_count"]).max(0) as u32);
+                s.groups.insert(int(&g["id"]), g.clone());
                 let may = match kind(&g["status"]) {
                     "chatMemberStatusCreator" => true,
                     "chatMemberStatusAdministrator" => g["status"]["rights"]["can_post_messages"] == true,
@@ -2117,7 +2203,7 @@ impl Inner {
 
     fn demo_send(this: &Arc<Self>, chat_id: i64, what: &Outgoing, how: &SendOptions) {
         let id = this.next_id.fetch_add(1, Ordering::Relaxed);
-        demo::add(&mut lock(&this.state), chat_id, id, what, how.reply_to, true);
+        demo::add(&mut lock(&this.state), chat_id, id, what, how, true);
         this.emit(Change::Messages { chat_id });
         this.emit(Change::Chats);
         let me = this.clone();
@@ -2139,7 +2225,7 @@ impl Inner {
                     c.read_outbox = id;
                 }
                 let text = "This is a sample chat, so I always say this.".into();
-                demo::add(&mut s, chat_id, id, &Outgoing::Text { text }, 0, false);
+                demo::add(&mut s, chat_id, id, &Outgoing::Text { text }, &SendOptions::default(), false);
             }
             me.emit(Change::Messages { chat_id });
             me.emit(Change::Chats);
@@ -2205,11 +2291,26 @@ fn sender(s: &State, m: &Value) -> String {
     .unwrap_or_default()
 }
 
+/// The plain words of a message, without what a spoiler hides.
+fn covered(c: &parse::Content) -> String {
+    let line = parse::summary(c);
+    if line != c.text || !c.spans.iter().any(|s| s.mark == Mark::Spoiler) {
+        return line;
+    }
+    let mut words: Vec<u16> = c.text.encode_utf16().collect();
+    for s in c.spans.iter().filter(|s| s.mark == Mark::Spoiler) {
+        if let Some(part) = words.get_mut(s.start as usize..s.end as usize) {
+            part.fill('▒' as u16);
+        }
+    }
+    String::from_utf16_lossy(&words)
+}
+
 fn last(s: &State, m: &Value) -> (String, i64) {
     if m.is_null() {
         return Default::default();
     }
-    let body = parse::summary(&parse::content(&m["content"]));
+    let body = covered(&parse::content(&m["content"]));
     let group = s.chats.get(&int(&m["chat_id"])).is_some_and(|c| c.kind == Some(ChatKind::Group));
     let who = sender(s, m);
     let first = who.split(' ').next().unwrap_or_default();
@@ -2264,6 +2365,17 @@ fn message(s: &State, m: &Value) -> MessageRow {
         face: None,
         role: String::new(),
         text: c.text,
+        spans: c.spans,
+        spoiler: c.spoiler,
+        above: c.above,
+        origin: more::origin(m).0,
+        origin_message: more::origin(m).1,
+        album: int(&m["media_album_id"]),
+        pinned: m["is_pinned"] == true,
+        views: more::counts(&m["interaction_info"]).0,
+        answers: more::counts(&m["interaction_info"]).1,
+        thread: m["interaction_info"]["reply_info"].is_object() && m["is_channel_post"] == true,
+        signature: text(&m["author_signature"]),
         time: int(&m["date"]),
         outgoing: m["is_outgoing"] == true,
         delivery: parse::delivery(m),

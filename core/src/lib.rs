@@ -7,6 +7,7 @@ mod demo;
 mod emoji;
 mod engine;
 mod look;
+mod manage;
 mod model;
 mod outgoing;
 mod parse;
