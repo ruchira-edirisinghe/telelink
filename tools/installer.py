@@ -31,8 +31,8 @@ for name in ("telelink.exe", "tdjson.dll"):
     at = int.from_bytes(head[0x3C:0x40], "little")
     if int.from_bytes(head[at + 4:at + 6], "little") != MACHINE:
         sys.exit(f"{BUILD / name} is not for {ARCH}")
-# Error messages name source files, and those would tell everybody who built the app.
-if str(Path.home()).encode() in (BUILD / "telelink.exe").read_bytes():
+# Error messages name source files, and those would tell everybody who built the app. GitHub's computers belong to nobody.
+if "GITHUB_ACTIONS" not in os.environ and str(Path.home()).encode() in (BUILD / "telelink.exe").read_bytes():
     sys.exit(f"The program names your own folder. Build it again with RUSTFLAGS=--remap-path-prefix={Path.home()}=home and CFLAGS=/d1trimfile:{Path.home()}")
 version = re.search(r'^version = "(.+)"', (ROOT / "Cargo.toml").read_text(encoding="utf-8"), re.M)[1]
 
