@@ -25,7 +25,12 @@ fetch vcpkg https://github.com/microsoft/vcpkg.git $vcpkg
 ./vcpkg/vcpkg.exe install gperf:x64-windows-static "openssl:$arch-windows-static" "zlib:$arch-windows-static" --clean-after-build
 here="$(cygpath -m "$PWD")"
 common=(-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded "-DGPERF_EXECUTABLE=$here/vcpkg/installed/x64-windows-static/tools/gperf/gperf.exe")
-libraries() { echo "-DCMAKE_PREFIX_PATH=$here/vcpkg/installed/$1-windows-static" "-DOPENSSL_ROOT_DIR=$here/vcpkg/installed/$1-windows-static" -DOPENSSL_USE_STATIC_LIBS=TRUE; }
+# zlib's static library is called libzs.lib, a name CMake doesn't look for.
+libraries() {
+    local at="$here/vcpkg/installed/$1-windows-static"
+    test -f "$at/lib/libzs.lib"
+    echo "-DCMAKE_PREFIX_PATH=$at" "-DOPENSSL_ROOT_DIR=$at" -DOPENSSL_USE_STATIC_LIBS=TRUE "-DZLIB_INCLUDE_DIR=$at/include" "-DZLIB_LIBRARY=$at/lib/libzs.lib"
+}
 if [ "$arch" = arm64 ]; then
     # Part of the source is written by small programs, and those have to run on this PC.
     ./vcpkg/vcpkg.exe install openssl:x64-windows-static zlib:x64-windows-static --clean-after-build
