@@ -34,8 +34,8 @@ telelink-mcp = { path = "../mcp" }
 tokio = { version = "1", features = ["rt", "sync", "macros"] }
 
 # The call engine only comes as a release candidate, so its exact version is fixed. Nobody builds it for Macs
-# with an Intel processor.
-[target.'cfg(not(all(target_os = "macos", target_arch = "x86_64")))'.dependencies]
+# with an Intel processor, or for Windows on anything but one with 64 bits.
+[target.'cfg(not(any(all(target_os = "macos", target_arch = "x86_64"), all(windows, not(target_arch = "x86_64")))))'.dependencies]
 ntgcalls = "=4.0.0-rc04"
 
 [target.'cfg(target_os = "macos")'.dependencies]

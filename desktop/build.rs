@@ -2,6 +2,12 @@
 
 fn main() {
     let is = |name: &str, value: &str| std::env::var(name).as_deref() == Ok(value);
+    // The same list as in Cargo.toml: NTgCalls does not exist for these.
+    let intel = is("CARGO_CFG_TARGET_ARCH", "x86_64");
+    println!("cargo:rustc-check-cfg=cfg(calls)");
+    if !(is("CARGO_CFG_TARGET_OS", "macos") && intel || is("CARGO_CFG_TARGET_OS", "windows") && !intel) {
+        println!("cargo:rustc-cfg=calls");
+    }
     if is("CARGO_CFG_TARGET_OS", "macos") && is("CARGO_CFG_TARGET_ARCH", "aarch64") {
         // WebRTC adds methods to Apple's own classes. The linker drops them without this, and calls crash.
         println!("cargo:rustc-link-arg=-ObjC");

@@ -1656,9 +1656,8 @@ impl TeleLink {
             return out;
         }
         let plain = self.filter == Filter::All;
-        match self.filter {
-            Filter::CatchUp => out.push(Line::Choose),
-            _ => {}
+        if self.filter == Filter::CatchUp {
+            out.push(Line::Choose);
         }
         if plain && self.seen.caught.messages > 0 && self.seen.caught.first_chat.is_some() && self.on("catch-up") {
             out.push(Line::Caught);

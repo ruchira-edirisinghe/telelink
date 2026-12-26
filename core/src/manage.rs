@@ -788,7 +788,7 @@ pub fn page(id: &str, s: &State, cache: &Cache) -> Option<(String, Vec<Section>)
             let name = text(&v["device_model"]);
             let mut rows = vec![
                 row("", &format!("{} {}", text(&v["application_name"]), text(&v["application_version"])), "App", "device-mobile", RowKind::Info),
-                row("", &format!("{} {}", text(&v["platform"]), text(&v["system_version"])).trim(), "System", "devices", RowKind::Info),
+                row("", format!("{} {}", text(&v["platform"]), text(&v["system_version"])).trim(), "System", "devices", RowKind::Info),
                 row("", &text(&v["location"]), "Place, from its address", "globe", RowKind::Info),
                 row("", &ago(int(&v["last_active_date"])), "Last used", "clock-bold", RowKind::Info),
             ];
