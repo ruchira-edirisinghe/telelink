@@ -774,3 +774,31 @@ fn every_page_about_a_group_opens() {
     let polls = e.settings_page("perms/2".into()).sections[0].rows.iter().find(|r| r.id.ends_with("polls")).unwrap().kind.clone();
     assert_eq!(polls, RowKind::Toggle { on: false });
 }
+
+#[test]
+fn eight_chats_can_be_pinned() {
+    let r = Rig::new();
+    for id in 101..=110 {
+        r.push(json!({"@type": "updateNewChat", "chat": {"id": id, "title": format!("Chat {id}"), "type": {"@type": "chatTypePrivate", "user_id": id}, "positions": [
+            {"list": {"@type": "chatListMain"}, "order": if id <= 105 { (1i64 << 60) + id } else { id }.to_string(), "is_pinned": id <= 105}]}}));
+    }
+    r.wait("the chats", |r| r.engine.chat(110));
+    let pin = |id: i64| {
+        r.sent.lock().unwrap().clear();
+        r.engine.pin_chat(id, true);
+        let asked = r.wait("the request", |r| r.sent.lock().unwrap().iter().find(|v| v["@type"] == "toggleChatIsPinned").cloned());
+        r.answer(&asked, json!({"@type": "error", "code": 400, "message": "The maximum number of pinned chats exceeded"}));
+    };
+    for id in [106, 107, 108] {
+        pin(id);
+        r.wait("the pin", |r| r.engine.chat(id).filter(|c| c.pinned));
+    }
+    pin(109);
+    let text = r.change("the limit", |c| if let Change::Problem { text } = c { Some(text.clone()) } else { None });
+    assert!(text.contains("up to 8"), "{text}");
+    let top: Vec<i64> = r.engine.chats(Filter::All).iter().filter(|c| (101..=110).contains(&c.id)).map(|c| c.id).collect();
+    assert_eq!(top, [105, 104, 103, 102, 101, 106, 107, 108, 110, 109]);
+    r.sent.lock().unwrap().clear();
+    r.engine.pin_chat(107, false);
+    assert!(!r.engine.chat(107).unwrap().pinned && r.sent.lock().unwrap().iter().all(|v| v["@type"] != "toggleChatIsPinned"));
+}

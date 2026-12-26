@@ -787,6 +787,8 @@ pub(crate) struct State {
     pub hints: (i64, Vec<Hint>),
     /// Chats behind this device's lock.
     pub locked: Vec<i64>,
+    /// Pinned on this device only, below the ones Telegram knows about.
+    pub pinned: Vec<i64>,
     pub stars: Vec<Star>,
     pub secrets: HashMap<i32, Secret>,
     pub tags: Vec<Tag>,
@@ -899,7 +901,7 @@ impl State {
             time: c.time,
             unread: c.unread,
             kind,
-            pinned: c.pinned,
+            pinned: c.pinned || self.pinned.contains(&id),
             muted: c.muted,
             online: self.users.get(&c.user_id).is_some_and(|u| u.online && !u.bot) && c.user_id != self.me,
             seen: self.users.get(&c.user_id).filter(|u| !u.bot && c.user_id != self.me).map_or(0, |u| u.seen),
@@ -967,7 +969,11 @@ impl State {
             _ => c.order,
         };
         let mut ids: Vec<_> = self.chats.iter().filter(|(_, c)| place(c) != 0).collect();
-        ids.sort_by_key(|(id, c)| std::cmp::Reverse((place(c), **id)));
+        let whole = !matches!(filter, Filter::Archived | Filter::Folder { .. });
+        ids.sort_by_cached_key(|(id, c)| {
+            let here = self.pinned.iter().position(|p| p == *id).map_or(0, |i| self.pinned.len() - i);
+            std::cmp::Reverse((if whole { (c.pinned, here) } else { (false, 0) }, place(c), **id))
+        });
         ids.into_iter()
             .filter(|(i, c)| match filter {
                 Filter::All | Filter::Archived | Filter::Folder { .. } => true,
