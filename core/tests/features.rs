@@ -1,6 +1,7 @@
 //! Media, stickers, notifications, calls and settings, through a stand-in for TDLib.
 
 use serde_json::{Value, json};
+use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -755,12 +756,15 @@ fn locked_chats_tell_nothing() {
 fn every_page_about_a_group_opens() {
     let e = Engine::with(config(true), Arc::<Log>::default(), None);
     let mut todo = vec!["root".to_owned(), "chat/2".into(), "chat/7".into(), "person/6/2".into(), "member/2/6".into(), "message/2/3".into(), "scheduled/2".into(), "speaker/2".into(), "requests/2".into(), "set/1".into(), "session/2".into()];
-    let mut i = 0;
+    let (mut i, mut missing) = (0, std::collections::BTreeSet::new());
     while i < todo.len() {
         e.open_settings(todo[i].clone());
         let page = e.settings_page(todo[i].clone());
         assert!(i == 0 || page.title != "Settings", "{}", todo[i]);
         for r in page.sections.into_iter().flat_map(|s| s.rows) {
+            if !r.icon.is_empty() && !r.icon.starts_with("face:") && !Path::new("../assets/icons").join(format!("{}.svg", r.icon)).exists() {
+                missing.insert(r.icon.clone());
+            }
             if let RowKind::Link { page: to } = r.kind
                 && !to.contains(':')
                 && !todo.contains(&to)
@@ -771,6 +775,7 @@ fn every_page_about_a_group_opens() {
         i += 1;
     }
     assert!(todo.len() > 60, "{}", todo.len());
+    assert!(missing.is_empty(), "icons to fetch: {missing:?}");
     e.set_setting("perms/2".into(), "perms/2/can_send_polls".into(), vec!["0".into()]);
     let polls = e.settings_page("perms/2".into()).sections[0].rows.iter().find(|r| r.id.ends_with("polls")).unwrap().kind.clone();
     assert_eq!(polls, RowKind::Toggle { on: false });

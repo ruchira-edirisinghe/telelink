@@ -173,6 +173,10 @@ pub fn needs(page: &str) -> Vec<(String, Value)> {
             all
         }
         ["common", u] => vec![one(page, json!({"@type": "getGroupsInCommon", "user_id": number(u), "offset_chat_id": 0, "limit": 100}))],
+        ["from", c, u] => vec![one(page, json!({
+            "@type": "searchChatMessages", "chat_id": number(c), "topic_id": null, "query": "", "sender_id": sender(number(u)),
+            "from_message_id": 0, "offset": 0, "limit": 100, "filter": null
+        }))],
         ["message", c, m] => {
             let of = |what: &str| json!({"@type": what, "chat_id": number(c), "message_id": number(m)});
             let mut hearts = of("getMessageAddedReactions");
@@ -583,6 +587,10 @@ pub fn page(id: &str, s: &State, cache: &Cache) -> Option<(String, Vec<Section>)
             let rows = chats(s, get(id), |c| format!("chat:{c}"));
             ("Groups in common".into(), vec![section("", if rows.is_empty() { "You share no groups." } else { "" }, rows)])
         }
+        ["from", c, u] => {
+            let rows: Vec<Row> = array(&get(id)["messages"]).iter().map(|m| link(&format!("at:{c}/{}", int(&m["id"])), &message_line(m), format!("at:{}", int(&m["date"])), "chat-circle")).collect();
+            (format!("Messages of {}", who(s, number(u))), vec![section("", if rows.is_empty() { "Nothing found." } else { "" }, rows)])
+        }
         ["scheduled", c] => {
             let rows: Vec<Row> = array(&get(id)["messages"]).iter().map(|m| {
                 let at = int(&m["scheduling_state"]["send_date"]);
@@ -680,7 +688,7 @@ pub fn page(id: &str, s: &State, cache: &Cache) -> Option<(String, Vec<Section>)
                 if (s.may(number(c), "can_restrict_members") || s.may(number(c), "can_promote_members")) && user != s.me {
                     rows.push(link(&format!("member/{c}/{u}"), "Rights and restrictions", "", "sliders-horizontal"));
                 }
-                rows.push(link(&format!("from:{c}/{u}"), "Their messages here", "", "magnifying-glass"));
+                rows.push(link(&format!("from/{c}/{u}"), "Their messages here", "", "magnifying-glass"));
                 out.push(section("In this group", "", rows));
             }
             if user != s.me && !bot {

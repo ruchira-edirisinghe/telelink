@@ -8,13 +8,13 @@ ROOT = Path(__file__).resolve().parent.parent
 SRC = "https://cdn.jsdelivr.net/npm/@phosphor-icons/core@2.1.1/assets"
 REGULAR = """arrow-bend-up-left arrow-down-left arrow-up-right bell caret-left caret-right chat-circle closed-captioning
 code copy drop-half gear-six hard-drives key link lock magnifying-glass moon paperclip phone phone-x plus push-pin screencast
-sign-out smiley sparkle address-book archive backspace arrow-bend-up-right arrow-counter-clockwise article at bell-slash
+sign-out smiley sparkle address-book archive arrow-up arrow-square-out backspace arrow-bend-up-right arrow-counter-clockwise article at bell-slash
 calendar-blank camera chart-bar-horizontal check-circle clock-clockwise device-mobile devices dots-three-vertical eye fingerprint gif
-download-simple envelope-simple-open file flag folder gift globe heart hourglass image info lightning lock-open map-pin microphone
-music-note note-pencil palette pause paper-plane-tilt play prohibit push-pin-slash qr-code question robot shield-check sliders-horizontal squares-four
-sort-ascending tag sticker text-aa timer user user-circle users-three translate trash user-focus users video-camera wifi-high wifi-slash x""".split()
+download-simple export eye-slash envelope-simple-open file flag folder gift globe heart hourglass image info lightning lock-open map-pin microphone
+music-note music-notes note-pencil palette pause paper-plane-tilt play prohibit push-pin-slash qr-code question robot shield-check sliders-horizontal squares-four
+sort-ascending star selection-all tag text-b text-italic text-strikethrough text-underline sticker text-aa timer user user-circle users-three translate trash user-focus users video-camera wifi-high wifi-slash x""".split()
 BOLD = "check checks clock pencil-simple warning-circle".split()
-FILL = """address-book bell bell-slash check-circle device-mobile file folder globe hard-drives key lightning lock map-pin
+FILL = """address-book archive bell bell-slash bookmark-simple star check-circle device-mobile file folder globe hard-drives key lightning lock map-pin
 music-note palette pause push-pin question shield-check sign-out sticker user-circle balloon camera-rotate chat-circle closed-captioning confetti fire gear-six heart image microphone microphone-slash
 paper-plane-tilt phone phone-disconnect play screencast sparkle speaker-high tag thumbs-up user-focus users video-camera
 video-camera-slash""".split()
