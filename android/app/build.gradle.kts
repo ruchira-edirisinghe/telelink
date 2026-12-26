@@ -20,7 +20,20 @@ android {
         targetSdk = 36
         versionCode = 6
         versionName = "0.6.0"
-        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    }
+    // The same app twice: `high` with everything on, and `low` for small and older phones, 32-bit ones too.
+    flavorDimensions += "power"
+    productFlavors {
+        create("high") {
+            dimension = "power"
+            buildConfigField("boolean", "CALM", "false")
+            ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        }
+        create("low") {
+            dimension = "power"
+            buildConfigField("boolean", "CALM", "true")
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        }
     }
     signingConfigs {
         if (key.isNotEmpty()) create("release") {
