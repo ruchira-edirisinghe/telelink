@@ -433,7 +433,7 @@ impl TeleLink {
                         .min_w_0()
                         .py(px(4.))
                         .child(div().text_size(self.t(13.)).line_height(self.t(18.)).font_weight(FontWeight::SEMIBOLD).text_color(p.accent).truncate().child(title))
-                        .when(!text.is_empty(), |d| d.child(div().text_size(self.t(14.)).line_height(self.t(19.)).truncate().child(text))),
+                        .when(!text.is_empty(), |d| d.child(div().text_size(self.t(14.)).line_height(self.t(19.)).truncate().child(self.hushed(&text, p.text)))),
                 )
         };
         let mut out = Vec::new();

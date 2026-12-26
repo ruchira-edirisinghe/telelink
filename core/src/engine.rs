@@ -2428,9 +2428,16 @@ fn covered(c: &parse::Content) -> String {
     if line != c.text || !c.spans.iter().any(|s| s.mark == Mark::Spoiler) {
         return line;
     }
-    let mut words: Vec<u16> = c.text.encode_utf16().collect();
-    for s in c.spans.iter().filter(|s| s.mark == Mark::Spoiler) {
-        if let Some(part) = words.get_mut(s.start as usize..s.end as usize) {
+    veiled(&c.text, &c.spans)
+}
+
+/// The text with "▒" for every letter a spoiler hides.
+#[uniffi::export]
+pub fn veiled(text: &str, spans: &[Span]) -> String {
+    let mut words: Vec<u16> = text.encode_utf16().collect();
+    let end = words.len();
+    for s in spans.iter().filter(|s| s.mark == Mark::Spoiler) {
+        if let Some(part) = words.get_mut(s.start as usize..(s.end as usize).min(end)) {
             part.fill('▒' as u16);
         }
     }
@@ -2496,15 +2503,15 @@ fn message(s: &State, m: &Value) -> MessageRow {
     let r = &m["reply_to"];
     let reply = (kind(r) == "messageReplyToMessage").then(|| {
         let id = int(&r["message_id"]);
-        let quote = text(&r["quote"]["text"]["text"]);
+        let quote = veiled(&text(&r["quote"]["text"]["text"]), &parse::spans(&r["quote"]["text"]));
         let known = s.messages.get(&chat_id).and_then(|l| l.get(&id));
         Reply {
             message_id: id,
             sender: known.map(|k| k.sender.clone()).unwrap_or_default(),
             text: match (quote.is_empty(), r["content"].is_null()) {
                 (false, _) => quote,
-                (_, false) => parse::summary(&parse::content(&r["content"])),
-                _ => known.map(|k| k.text.clone()).unwrap_or_default(),
+                (_, false) => covered(&parse::content(&r["content"])),
+                _ => known.map(|k| veiled(&k.text, &k.spans)).unwrap_or_default(),
             },
         }
     });
