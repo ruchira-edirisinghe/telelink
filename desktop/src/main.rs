@@ -28,6 +28,7 @@ mod find;
 mod guard;
 mod line;
 mod lock;
+mod more;
 mod picker;
 mod settings;
 mod sheet;

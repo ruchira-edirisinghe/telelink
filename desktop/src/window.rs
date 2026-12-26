@@ -196,6 +196,7 @@ pub struct TeleLink {
     pub lock: Lock,
     pub assist: Assist,
 
+    pub x: crate::more::Extras,
     pub problem: Option<SharedString>,
     problem_count: usize,
     pub launch: Option<Instant>,
@@ -299,6 +300,9 @@ impl TeleLink {
         .detach();
         cx.subscribe_in(&draft, window, |this, _, e: &InputEvent, window, cx| match e {
             InputEvent::PressEnter { secondary, shift } => {
+                if !shift && this.hint_key("enter", window, cx) {
+                    return;
+                }
                 if !shift && this.command_key("enter", window, cx) {
                     return;
                 }
@@ -308,6 +312,7 @@ impl TeleLink {
             }
             InputEvent::Change => {
                 this.command_at = 0;
+                this.hint_typed(cx);
                 let empty = this.draft.read(cx).value().is_empty();
                 if !empty && this.typed.is_none_or(|t| t.elapsed() > Duration::from_secs(4)) {
                     this.typed = Some(Instant::now());
@@ -316,6 +321,15 @@ impl TeleLink {
                 cx.notify();
             }
             _ => {}
+        })
+        .detach();
+        // Selecting words brings up their styles. Everything else the field does is no reason to draw the window again.
+        cx.observe(&draft, |this, d, cx| {
+            let on = !d.read(cx).selected_range().is_empty();
+            if this.x.marking != on {
+                this.x.marking = on;
+                cx.notify();
+            }
         })
         .detach();
         cx.subscribe_in(&answer, window, |this, _, e: &InputEvent, window, cx| {
@@ -353,7 +367,22 @@ impl TeleLink {
             if this.locked() {
                 return;
             }
+            let writing = this.draft.focus_handle(cx).is_focused(window);
+            let keys = e.keystroke.modifiers;
             match e.keystroke.key.as_str() {
+                key if writing && (if cfg!(target_os = "macos") { keys.platform } else { keys.control }) && this.on("markdown") => {
+                    let sign = match (key, keys.shift) {
+                        ("b", false) => "**",
+                        ("i", false) => "__",
+                        ("x", true) => "~~",
+                        ("p", true) => "||",
+                        ("m", true) => "`",
+                        ("k", false) => "[",
+                        _ => return,
+                    };
+                    this.wrap(sign, window, cx);
+                }
+                "escape" | "up" | "down" | "tab" if writing && this.hint_key(&e.keystroke.key, window, cx) => {}
                 "escape" if this.draft.focus_handle(cx).is_focused(window) && this.command_key("escape", window, cx) => {}
                 "escape" => this.back(window, cx),
                 key @ ("up" | "down" | "tab") if this.draft.focus_handle(cx).is_focused(window) => drop(this.command_key(key, window, cx)),
@@ -451,6 +480,7 @@ impl TeleLink {
             heard,
             lock: Lock::default(),
             assist: Assist::new(window, cx),
+            x: Default::default(),
             problem: None,
             problem_count: 0,
             launch: Some(Instant::now()),
@@ -652,6 +682,7 @@ impl TeleLink {
             Change::Chats | Change::Folders => self.fresh(),
             Change::Settings => {
                 self.lock_chosen();
+                self.guard(window);
                 self.fresh();
                 self.paint(window, cx);
             }
@@ -661,6 +692,30 @@ impl TeleLink {
                 self.paint(window, cx);
             }
             Change::Opened { chat_id } => self.open_chat(chat_id, window, cx),
+            Change::OpenedAt { chat_id, message_id } => {
+                self.close_sheet(cx);
+                if self.open != Some(chat_id) {
+                    self.open_chat(chat_id, window, cx);
+                }
+                // A locked chat opens later, or not at all.
+                if self.open == Some(chat_id) && message_id != 0 {
+                    self.jump(message_id, cx);
+                }
+            }
+            Change::Card { page } => self.card(page, cx),
+            Change::Go { page } if matches!(self.sheet, Some(Sheet::Page | Sheet::Setting(..))) => {
+                self.sheet = Some(Sheet::Page);
+                self.card(page, cx);
+            }
+            Change::Go { page } if self.tab == Tab::Settings => self.go(page),
+            Change::Go { page } => self.card(page, cx),
+            Change::Invited { invite } => (self.sheet, self.at) = (Some(Sheet::Invited(Box::new(invite))), None),
+            Change::Copy { text, said } => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                self.tell(said, cx);
+            }
+            Change::Said { text } => self.tell(text, cx),
+            Change::Browse { url } => crate::files::open_link(&url, cx),
             Change::Commands { chat_id } if self.open == Some(chat_id) => self.commands = e.commands(chat_id),
             Change::Web { url } => (self.sheet, self.at) = (Some(Sheet::Leaving(url)), None),
             Change::Call => self.call_changed(window, cx),
@@ -708,7 +763,8 @@ impl TeleLink {
         let title = account.filter(|a| !a.is_empty()).map_or(title.clone(), |a| format!("{title} (to {a})"));
         // Behind the lock not even the name is shown.
         let (title, text) = if self.locked() { ("TeleLink".into(), "New message".into()) } else { (title, text) };
-        crate::alert::show(title, text, silent);
+        let quiet = e.is_quiet(chrono::Timelike::hour(&Local::now()));
+        crate::alert::show(title, text, silent || quiet);
     }
 
     /// Reads the lists again.
@@ -730,6 +786,7 @@ impl TeleLink {
     pub fn look_again(&mut self) {
         let Some(e) = self.engine.clone() else { return self.seen = Seen::default() };
         let me = e.my_id();
+        ME.store(me, Ordering::Relaxed);
         self.seen = Seen {
             chat: self.open.and_then(|id| e.chat(id)),
             folders: e.folders(),
@@ -786,7 +843,6 @@ impl TeleLink {
         theme.caret = p.accent.into();
         cx.notify();
     }
-        ME.store(me, Ordering::Relaxed);
 
     /// Without an account yet, what the core would answer for a new one.
     pub fn pref(&self, name: &str) -> String {
@@ -863,7 +919,8 @@ impl TeleLink {
 
     /// Escape closes what is on top.
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sheet.is_some() {
+        if self.card_back(cx) {
+        } else if self.sheet.is_some() {
             self.close_sheet(cx);
         } else if self.viewing.is_some() || self.large.is_some() {
             (self.viewing, self.large) = (None, None);
@@ -872,6 +929,8 @@ impl TeleLink {
             self.clear_search(window, cx);
         } else if self.shelf.is_some() {
             self.shelf = None;
+        } else if !self.x.chosen.is_empty() {
+            self.x.chosen.clear();
         } else if self.finding.is_some() {
             self.stop_finding();
         } else if self.edit.is_some() || self.reply.is_some() {
@@ -930,12 +989,16 @@ impl TeleLink {
 
     pub fn open_chat(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(e) = self.engine.clone() else { return };
+        let behind = e.chat(id).is_some_and(|c| c.locked);
+        if behind && self.open != Some(id) && self.x.passed.take() != Some(id) {
+            return self.pass(id, window, cx);
+        }
         if self.open != Some(id) {
             self.leave_chat(cx);
             e.open_chat(id);
             self.open = Some(id);
             // What was begun here earlier is still there.
-            let begun = self.drafts.remove(&id).unwrap_or_default();
+            let begun = self.drafts.remove(&id).unwrap_or_else(|| e.draft(id));
             self.draft.update(cx, |d, cx| d.set_value(begun, window, cx));
         }
         self.target = None;
@@ -979,6 +1042,14 @@ impl TeleLink {
     pub fn leave_chat(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.open {
             let begun = self.draft.read(cx).value().to_string();
+            if self.edit.is_none()
+                && let Some(e) = &self.engine
+                && e.draft(id).trim() != begun.trim()
+                && e.chat(id).is_some_and(|c| c.can_send)
+            {
+                // The other devices get it too.
+                e.keep_draft(id, begun.clone());
+            }
             if self.edit.is_none() && !begun.trim().is_empty() {
                 self.drafts.insert(id, begun);
             } else {
@@ -996,12 +1067,13 @@ impl TeleLink {
         (self.target, self.lit, self.apart) = (None, None, false);
         (self.reply, self.edit, self.finding, self.viewing, self.recorder) = (None, None, None, None, None);
         self.shelf = None;
+        self.x = crate::more::Extras { cards: std::mem::take(&mut self.x.cards), passed: self.x.passed, ..Default::default() };
     }
 
     /// Secret chats, and chats that may not be copied, cannot be photographed by other programs either.
     pub fn guard(&self, window: &Window) {
         let once = self.viewing.as_ref().is_some_and(|m| m.once);
-        let on = !self.choices.demo && (once || self.chat().is_some_and(|c| c.protected || c.secret.is_some()));
+        let on = !self.choices.demo && (self.on("no-capture") || once || self.chat().is_some_and(|c| c.protected || c.secret.is_some()));
         crate::alert::hide_from_capture(window, on);
     }
 
@@ -1009,6 +1081,13 @@ impl TeleLink {
         let text = self.draft.read(cx).value().trim().to_owned();
         if text.is_empty() {
             return;
+        }
+        // Test builds have no hands for the system's file window.
+        #[cfg(feature = "driver")]
+        if let Some(files) = text.strip_prefix("//files ") {
+            let all = files.split(' ').map(Into::into).collect();
+            self.draft.update(cx, |d, cx| d.set_value("", window, cx));
+            return self.open_sheet(Sheet::Files(all), window, cx);
         }
         if let Some(words) = crate::assist::wish_in(&text).filter(|_| self.edit.is_none()) {
             return self.ask_assistant(words, window, cx);
@@ -1025,6 +1104,24 @@ impl TeleLink {
     pub fn give(&mut self, what: Outgoing, mut how: SendOptions) {
         how.reply_to = self.reply.take().map_or(0, |m| m.id);
         self.with_chat(|e, id| e.send(id, what, how));
+        self.history.scroll_to_end();
+    }
+
+    /// Files that go together: as albums, or one by one.
+    pub fn give_all(&mut self, all: Vec<Outgoing>, mut how: SendOptions, together: bool) {
+        how.reply_to = self.reply.take().map_or(0, |m| m.id);
+        let picture = |o: &Outgoing| matches!(o, Outgoing::Photo { .. } | Outgoing::Video { .. });
+        // Pictures and files can't stand in one album.
+        let one_kind = all.iter().all(picture) || all.iter().all(|o| matches!(o, Outgoing::File { .. })) || all.iter().all(|o| matches!(o, Outgoing::Audio { .. }));
+        self.with_chat(|e, id| {
+            if together && one_kind && all.len() > 1 {
+                return e.send_album(id, all, how);
+            }
+            for o in all {
+                e.send(id, o, how.clone());
+                how.reply_to = 0;
+            }
+        });
         self.history.scroll_to_end();
     }
 
@@ -1244,6 +1341,7 @@ impl TeleLink {
             _ => self.found.as_ref().map(|f| self.results(f, &self.query(cx), cx)).unwrap_or_default(),
         };
         let catching = self.tab == Tab::Chats && self.filter == Filter::CatchUp;
+        let stored = self.tab == Tab::Chats && self.filter == Filter::Archived;
         let title: SharedString = match (&page, self.tab) {
             (Some(p), _) if sub.is_some() => p.title.clone().into(),
             (_, Tab::Chats) => if catching { "New messages" } else if stored { "Archive" } else { "Chats" }.into(),
@@ -1342,7 +1440,6 @@ impl TeleLink {
                             cx.notify();
                         })))
                     })
-        let stored = self.tab == Tab::Chats && self.filter == Filter::Archived;
                     .child(
                         div()
                             .flex_1()
@@ -1363,6 +1460,41 @@ impl TeleLink {
             )
             .child(self.tab_bar(cx))
             .into_any_element()
+    }
+
+    /// Only there when something is in the archive.
+    fn archive_button(&self, cx: &mut Context<Self>) -> Tap {
+        let (p, (all, new)) = (self.p, self.seen.archived);
+        let name = SharedString::from(if all == 1 { "Archive, 1 chat".into() } else { format!("Archive, {all} chats") });
+        self.tap("archive", name.clone())
+            .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+            .relative()
+            .size(px(38.))
+            .flex_none()
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(alpha(p.accent, 0.15))
+            .hover(|s| s.bg(alpha(p.accent, 0.3)))
+            .child(icon(if new > 0 { "archive-fill" } else { "archive" }, p.accent, 20.))
+            .when(new > 0, |d| d.child(div().absolute().top(px(-5.)).right(px(-5.)).child(self.count(new, false))))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.search.update(cx, |s, cx| s.set_value("", window, cx));
+                this.found = None;
+                this.show_filter(Filter::Archived);
+                cx.notify();
+            }))
+    }
+
+    /// Puts a chat away, or gets it back, and says where it went.
+    pub fn archive(&mut self, id: i64, on: bool, cx: &mut Context<Self>) {
+        if let Some(e) = &self.engine {
+            e.archive_chat(id, on);
+        }
+        self.tell(if on { "Archived. The box next to your lists opens the archive" } else { "Back with your chats" }, cx);
+        self.fresh();
+        cx.notify();
     }
 
     fn filter_number(&self) -> usize {
@@ -1420,6 +1552,7 @@ impl TeleLink {
                         }))
                 })),
             )
+            .when(self.seen.archived.0 > 0, |d| d.child(arrive(self.motion, "archive-in", 0., self.archive_button(cx))))
     }
 
     fn tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1463,41 +1596,6 @@ impl TeleLink {
                         this.choosing = false;
                         this.search.update(cx, |s, cx| s.set_value("", window, cx));
                         this.found = None;
-    /// Only there when something is in the archive.
-    fn archive_button(&self, cx: &mut Context<Self>) -> Tap {
-        let (p, (all, new)) = (self.p, self.seen.archived);
-        let name = SharedString::from(if all == 1 { "Archive, 1 chat".into() } else { format!("Archive, {all} chats") });
-        self.tap("archive", name.clone())
-            .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
-            .relative()
-            .size(px(38.))
-            .flex_none()
-            .rounded_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(alpha(p.accent, 0.15))
-            .hover(|s| s.bg(alpha(p.accent, 0.3)))
-            .child(icon(if new > 0 { "archive-fill" } else { "archive" }, p.accent, 20.))
-            .when(new > 0, |d| d.child(div().absolute().top(px(-5.)).right(px(-5.)).child(self.count(new, false))))
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.search.update(cx, |s, cx| s.set_value("", window, cx));
-                this.found = None;
-                this.show_filter(Filter::Archived);
-                cx.notify();
-            }))
-    }
-
-    /// Puts a chat away, or gets it back, and says where it went.
-    pub fn archive(&mut self, id: i64, on: bool, cx: &mut Context<Self>) {
-        if let Some(e) = &self.engine {
-            e.archive_chat(id, on);
-        }
-        self.tell(if on { "Archived. The box next to your lists opens the archive" } else { "Back with your chats" }, cx);
-        self.fresh();
-        cx.notify();
-    }
-
                         if matches!(this.filter, Filter::CatchUp | Filter::Archived) {
                             this.show_filter(Filter::All);
                         }
@@ -1553,7 +1651,6 @@ impl TeleLink {
             let before = out.len();
             out.extend(self.people.iter().enumerate().filter(|(_, c)| query.is_empty() || c.name.to_lowercase().contains(&query)).map(|(i, c)| Line::Person(c.user_id, i)));
             if out.len() == before {
-            .when(self.seen.archived.0 > 0, |d| d.child(arrive(self.motion, "archive-in", 0., self.archive_button(cx))))
                 out.push(Line::Empty);
             }
             return out;
@@ -1662,6 +1759,7 @@ impl TeleLink {
             _ => match self.filter {
                 Filter::CatchUp => self.nothing("art_fast", "All caught up", "New messages from the chats you chose show up here."),
                 Filter::Tag { .. } => self.nothing("art_empty", "Nothing with this tag", "Right-click a chat and choose Add tags."),
+                Filter::Archived => self.nothing("art_empty", "The archive is empty", "Right-click a chat and choose Archive to put it away."),
                 Filter::Unread => self.nothing("art_fast", "All read", "Chats with new messages show up here."),
                 _ => self.nothing("art_empty", "No chats here yet", "They appear as soon as they arrive."),
             },
@@ -1719,7 +1817,7 @@ impl TeleLink {
         let p = self.p;
         let id = c.id;
         let now = c.activity.as_deref();
-        let begun = self.drafts.get(&id).filter(|_| now.is_none() && self.open != Some(id));
+        let begun = self.drafts.get(&id).filter(|_| now.is_none() && !c.locked && self.open != Some(id));
         let words = div()
             .flex_1()
             .min_w_0()
@@ -1743,7 +1841,7 @@ impl TeleLink {
                             .gap(px(5.))
                             .items_center()
                             .when(c.spam, |d| d.child(spam_mark()))
-                            .when(c.secret.is_some(), |d| d.child(icon("lock-fill", p.accent, 13.)))
+                            .when(c.secret.is_some() || c.locked, |d| d.child(icon("lock-fill", p.accent, 13.)))
                             .child(div().min_w_0().truncate().text_size(self.t(15.)).font_weight(FontWeight::SEMIBOLD).child(c.title.clone()))
                             .children(self.tag_marks(&c.tags))
                             .when(c.pinned, |d| d.child(icon("push-pin", p.muted, 13.)))
@@ -1751,7 +1849,10 @@ impl TeleLink {
                             .child(div().flex_1())
                             .child(div().flex_none().text_size(self.t(12.)).text_color(p.muted).child(short_time(c.time))),
                     )
-                    .child(div().flex().gap(px(8.)).items_center().text_size(self.t(14.)).child(words).when(c.unread > 0, |d| d.child(self.count(c.unread, c.muted)))),
+                    .child(div().flex().gap(px(8.)).items_center().text_size(self.t(14.)).child(words)
+                        .when(c.mentions > 0, |d| d.child(icon("at", p.accent, 15.)))
+                        .when(c.hearts > 0, |d| d.child(icon("heart-fill", p.accent, 14.)))
+                        .when(c.unread > 0, |d| d.child(self.count(c.unread, c.muted)))),
             )
             .on_click(cx.listener(move |this, _, window, cx| this.open_chat(id, window, cx)))
             .when(mine, |d| {
@@ -1760,7 +1861,6 @@ impl TeleLink {
                     cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                         (this.sheet, this.at) = (Some(Sheet::Chat(id)), Some(e.position));
                         cx.notify();
-                Filter::Archived => self.nothing("art_empty", "The archive is empty", "Right-click a chat and choose Archive to put it away."),
                     }),
                 )
             })

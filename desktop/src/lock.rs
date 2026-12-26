@@ -148,6 +148,53 @@ impl TeleLink {
         .detach();
     }
 
+    /// Puts one chat behind the system's lock, or takes it out again. Both ask who is there.
+    pub fn lock_one(&mut self, id: i64, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.who_is_there(window, cx, move |this, cx| {
+            if let Some(e) = &this.engine {
+                e.lock_chat(id, on);
+            }
+            this.tell(if on { "Locked. TeleLink asks who you are before it opens this chat" } else { "This chat opens like the others again" }, cx);
+        });
+    }
+
+    /// Opens a locked chat once the system knows the user.
+    pub fn pass(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.who_is_there(window, cx, move |this, cx| {
+            this.x.passed = Some(id);
+            if let Some(e) = &this.engine {
+                e.follow(format!("chat:{id}"));
+            }
+            cx.notify();
+        });
+    }
+
+    fn who_is_there(&mut self, window: &mut Window, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static) {
+        if self.lock.asking {
+            return;
+        }
+        // The samples hold nothing worth a lock.
+        if self.choices.demo {
+            return then(self, cx);
+        }
+        self.lock.asking = true;
+        let handle = crate::alert::number(window);
+        let seen = cx.background_executor().spawn(async move { hello::ask(handle) });
+        cx.spawn(async move |this, cx| {
+            let seen = seen.await;
+            let _ = this.update(cx, |this, cx| {
+                this.lock.asking = false;
+                match seen {
+                    Seen::User => then(this, cx),
+                    Seen::Missing => this.tell("TeleLink can't check who you are: this computer has no fingerprint, face or PIN set up.", cx),
+                    Seen::Nobody => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub fn lock_chosen(&mut self) {
         self.lock.rule = self.lock_rule();
     }
