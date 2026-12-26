@@ -23,7 +23,7 @@ mod vault;
 
 pub use art::{ArtPart, art_parts};
 pub use apikey::{ApiCheck, ApiKey, ApiStep, ApiValue, api_steps, check_api, forget_api, keep_api, kept_api};
-pub use engine::{Answer, Config, Engine, Found, Listener, Pixels, Setup, UpdateTap};
+pub use engine::{Answer, Config, Engine, Found, Listener, Pixels, Setup, UpdateTap, veiled};
 pub use emoji::{Emoji, EmojiGroup, EmojiSpot, emoji_groups, emoji_in, find_emoji};
 pub use film::{Film, film};
 pub use look::{Colors, Theme, contrast, plain_theme};

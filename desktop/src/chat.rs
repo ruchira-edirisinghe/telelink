@@ -26,7 +26,7 @@ struct Place {
 /// What a message looks like in one line.
 pub fn in_short(m: &MessageRow) -> String {
     if !m.text.trim().is_empty() {
-        return m.text.replace('\n', " ");
+        return telelink_core::veiled(&m.text, &m.spans).replace('\n', " ");
     }
     match m.body {
         Body::Photo => "Photo",
@@ -519,7 +519,7 @@ impl TeleLink {
                                 .rounded(px(12.))
                                 .bg(alpha(faint, 0.18))
                                 .child(div().text_size(self.t(13.)).font_weight(FontWeight::SEMIBOLD).truncate().child(if r.sender.trim().is_empty() { "Reply".into() } else { r.sender }))
-                                .child(div().text_size(self.t(14.)).text_color(faint).truncate().child(r.text.replace('\n', " ")))
+                                .child(div().text_size(self.t(14.)).text_color(faint).truncate().child(self.hushed(&r.text.replace('\n', " "), faint)))
                                 .on_click(cx.listener(move |this, _, _, cx| this.jump(to, cx))),
                         )
                     }),
@@ -1341,7 +1341,7 @@ impl TeleLink {
                                     .flex_1()
                                     .min_w_0()
                                     .child(div().text_size(self.t(13.)).font_weight(FontWeight::SEMIBOLD).text_color(p.accent).child(title))
-                                    .child(div().text_size(self.t(14.)).truncate().child(text)),
+                                    .child(div().text_size(self.t(14.)).truncate().child(self.hushed(&text, p.text))),
                             )
                             .child(self.round("about-close", "x", "Cancel", 34.).on_click(cx.listener(|this, _, window, cx| {
                                 if this.edit.is_some() {

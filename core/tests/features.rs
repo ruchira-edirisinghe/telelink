@@ -1031,3 +1031,12 @@ fn emoji_without_a_moving_one_come_from_the_other_pack() {
     r.answer(&q, json!({"@type": "error", "code": 404, "message": "Not Found"}));
     assert_eq!(r.wait("the plane", |r| r.engine.art("✈".into())).file, 62);
 }
+
+#[test]
+fn hidden_words_stay_hidden() {
+    use telelink_core::{Mark, Span, veiled};
+    let hide = |start, end| Span { start, end, mark: Mark::Spoiler };
+    // Telegram counts an emoji as two letters, and a place past the end must not hurt.
+    assert_eq!(veiled("😀 it is Galle", &[hide(9, 99)]), "😀 it is ▒▒▒▒▒");
+    assert_eq!(veiled("plain", &[Span { start: 0, end: 5, mark: Mark::Bold }]), "plain");
+}

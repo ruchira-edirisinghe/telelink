@@ -128,7 +128,7 @@ pub fn add(s: &mut State, chat_id: i64, id: i64, what: &Outgoing, how: &SendOpti
 }
 
 fn line(m: &MessageRow) -> String {
-    parse::summary(&parse::Content { text: m.text.clone(), body: Some(m.body), media: m.media.clone(), ..Default::default() })
+    parse::summary(&parse::Content { text: crate::engine::veiled(&m.text, &m.spans), body: Some(m.body), media: m.media.clone(), ..Default::default() })
 }
 
 /// Answers the settings pages from memory, so every switch works without an account.
