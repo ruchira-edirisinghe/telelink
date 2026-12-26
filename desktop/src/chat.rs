@@ -265,7 +265,7 @@ impl TeleLink {
                                     .gap(px(5.))
                                     .when(chat.spam, |d| d.child(spam_mark()))
                                     .when(chat.secret.is_some(), |d| d.child(icon("lock-fill", p.accent, 14.)))
-                                    .child(div().truncate().text_size(self.t(16.)).font_weight(FontWeight::SEMIBOLD).child(chat.title.clone())),
+                                    .child(div().truncate().text_size(self.t(16.)).line_height(self.t(20.)).font_weight(FontWeight::SEMIBOLD).child(chat.title.clone())),
                             )
                             .when_some(status, |d, s| {
                                 d.child(
@@ -275,6 +275,7 @@ impl TeleLink {
                                         .gap(px(6.))
                                         .text_size(self.t(13.))
                                         .text_color(if chat.activity.is_some() || chat.online { p.accent } else { p.muted })
+                                        .line_height(self.t(16.))
                                         .child(s)
                                         .when(typing, |d| d.child(dots(self.motion, "head-typing", p.accent))),
                                 )
