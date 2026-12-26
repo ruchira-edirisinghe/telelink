@@ -120,6 +120,8 @@ struct Inner {
 }
 
 /// While TDLib is busy, for example right after a start, the apps hear about it this often.
+/// How many chats can stay on top. Telegram itself has room for five, or ten with Premium.
+const PINNED_MOST: usize = 8;
 const CALM: Duration = Duration::from_millis(100);
 
 /// These only say that something should be read again, so ten of them mean no more than one.
@@ -737,10 +739,37 @@ impl Engine {
         self.inner.send(json!({"@type": "loadChats", "chat_list": list, "limit": 100}));
     }
 
+    /// Keeps a chat on top. Telegram remembers the first five; the next ones, up to eight in all, are kept on this device.
     pub fn pin_chat(&self, chat_id: i64, on: bool) {
-        self.inner.ask("send", json!({
+        let here = {
+            let mut s = lock(&self.inner.state);
+            if !on && s.pinned.contains(&chat_id) {
+                s.pinned.retain(|c| *c != chat_id);
+                true
+            } else {
+                false
+            }
+        };
+        if here {
+            return self.inner.keep_pinned();
+        }
+        if self.inner.config.demo {
+            if !on {
+                if let Some(c) = lock(&self.inner.state).chats.get_mut(&chat_id) {
+                    c.pinned = false;
+                }
+                return self.inner.keep_pinned();
+            }
+            return self.inner.pin_here(chat_id, "");
+        }
+        self.inner.call(json!({
             "@type": "toggleChatIsPinned", "chat_list": {"@type": "chatListMain"}, "chat_id": chat_id, "is_pinned": on
-        }));
+        }), move |me, v| {
+            if kind(v) == "error" {
+                let why = v["message"].as_str().unwrap_or_default();
+                if on { me.pin_here(chat_id, why) } else { me.emit(Change::Problem { text: explain(why) }) }
+            }
+        });
     }
 
     pub fn mute_chat(&self, chat_id: i64, seconds: i32) {
@@ -1101,6 +1130,7 @@ impl Engine {
         if let Some(spam) = saved("spam").and_then(|v| serde_json::from_str(&v).ok()) {
             state.spam = spam;
         }
+        state.pinned = saved("pinned").map(|v| settings::chat_ids(&v)).unwrap_or_default();
         state.locked = saved("locked").map(|v| settings::chat_ids(&v)).unwrap_or_default();
         state.stars = saved("stars").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
         let mut sample = demo::Server::default();
@@ -1196,6 +1226,37 @@ impl Inner {
     }
 
     /// Sends a request whose error should reach the user.
+    /// Pins a chat on this device, after Telegram had no place for it.
+    fn pin_here(&self, chat_id: i64, why: &str) {
+        let full = why.is_empty() || why.to_lowercase().contains("maximum number of pinned") || why == "PINNED_DIALOGS_TOO_MUCH";
+        let text = {
+            let mut s = lock(&self.state);
+            let Some(c) = s.chats.get(&chat_id) else { return };
+            let archived = c.order == 0 && c.archive_order != 0;
+            let count = s.pinned.len() + s.chats.values().filter(|c| c.pinned && c.order != 0).count();
+            if !full {
+                Some(explain(why))
+            } else if archived {
+                Some("Take this chat out of the archive first.".into())
+            } else if count >= PINNED_MOST {
+                Some(format!("You can pin up to {PINNED_MOST} chats. Unpin one first."))
+            } else {
+                s.pinned.push(chat_id);
+                None
+            }
+        };
+        match text {
+            Some(text) => self.emit(Change::Problem { text }),
+            None => self.keep_pinned(),
+        }
+    }
+
+    fn keep_pinned(&self) {
+        let all = lock(&self.state).pinned.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+        self.keep_pref(tag_slot(&self.config, "pinned"), all);
+        self.emit(Change::Chats);
+    }
+
     fn ask(&self, about: &str, mut request: Value) {
         request["@extra"] = json!({"about": about});
         self.send(request);
