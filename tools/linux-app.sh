@@ -43,7 +43,7 @@ Section: net
 Priority: optional
 Installed-Size: $(du -sk "$work/deb/usr" | cut -f 1)
 Depends: libc6 (>= 2.35), libasound2 | libasound2t64, libdbus-1-3, libfontconfig1, libxkbcommon-x11-0, libwayland-client0, libvulkan1, mesa-vulkan-drivers | vulkan-icd
-Recommends: gnome-keyring | kwalletmanager
+Recommends: gnome-keyring | kwalletmanager, curl
 Homepage: https://github.com/ruchira-edirisinghe/telelink
 Description: Independent app for your Telegram chats
  Chats, calls, groups and channels in a quick and simple window.

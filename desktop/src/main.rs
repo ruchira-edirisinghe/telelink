@@ -37,6 +37,7 @@ mod sheet;
 mod sound;
 mod store;
 mod style;
+mod update;
 mod wall;
 mod welcome;
 mod window;

@@ -52,6 +52,7 @@ struct Seen {
 #[derive(Clone, Copy, PartialEq)]
 enum Line {
     Choose,
+    Update,
     Caught,
     Title(i32),
     Chat(i64, usize),
@@ -270,6 +271,7 @@ impl TeleLink {
         })
         .detach();
 
+        Self::watch_updates(cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         let finder = cx.new(|cx| InputState::new(window, cx).placeholder("Search in this chat"));
         let draft = cx.new(|cx| TextareaState::new(window, cx).placeholder("Message").auto_grow(1, 7).submit_on_enter(true));
@@ -723,6 +725,8 @@ impl TeleLink {
             }
             Change::Said { text } => self.tell(text, cx),
             Change::Browse { url } => crate::files::open_link(&url, cx),
+            Change::LookForUpdate => self.ask_for_update(cx),
+            Change::Update { version } => crate::alert::show(format!("TeleLink {version} is here"), "Open TeleLink to download it. Your chats stay as they are.".into(), false),
             Change::Commands { chat_id } if self.open == Some(chat_id) => self.commands = e.commands(chat_id),
             Change::Web { url } => (self.sheet, self.at) = (Some(Sheet::Leaving(url)), None),
             Change::Call => self.call_changed(window, cx),
@@ -1702,6 +1706,9 @@ impl TeleLink {
             return out;
         }
         let plain = self.filter == Filter::All;
+        if plain && self.engine.as_ref().is_some_and(|e| e.update_card().is_some()) {
+            out.push(Line::Update);
+        }
         if self.filter == Filter::CatchUp {
             out.push(Line::Choose);
         }
@@ -1769,6 +1776,7 @@ impl TeleLink {
                     cx.notify();
                 }))
                 .into_any_element(),
+            Line::Update => self.update_card(cx),
             Line::Caught => match self.seen.caught.first_chat {
                 Some(first) => self.catch_up(&self.seen.caught, first, cx),
                 None => div().into_any_element(),

@@ -16,6 +16,7 @@ use crate::spam;
 use crate::settings::{self, Cache, Do, Page, Prefs};
 use crate::supervisor::{Action, Network, Reconnect, Supervisor};
 use crate::tdjson::{TdJson, Transport};
+use crate::updates::{self, Update};
 use crate::vault;
 use crate::wallpaper::{self, Wallpaper};
 use serde_json::{Value, json};
@@ -996,6 +997,7 @@ impl Engine {
             Do::Pref(name, value) => self.set_pref(name, value),
             Do::LogOut => self.log_out(),
             Do::TryCall => self.inner.try_call(),
+            Do::Look => self.look_for_update(),
             Do::Ask(requests) => {
                 for request in requests {
                     let page = page.clone();
@@ -1010,6 +1012,51 @@ impl Engine {
             Do::Go(page) => self.inner.emit(Change::Go { page }),
             Do::Say(text) => self.inner.emit(Change::Problem { text }),
             Do::Nothing => {}
+        }
+    }
+
+    /// Whether it is time to look for a newer version. The app asks this now and then.
+    pub fn update_due(&self) -> bool {
+        !self.inner.config.demo && lock(&self.inner.state).looking != Looking::Now && updates::due(&lock(&self.inner.prefs), demo::now())
+    }
+
+    pub fn look_for_update(&self) {
+        lock(&self.inner.state).looking = Looking::Now;
+        self.inner.emit(Change::Settings);
+        self.inner.emit(Change::LookForUpdate);
+    }
+
+    /// What GitHub said, or nothing if it could not be asked. The file for this device ends with `ending`.
+    pub fn update_answer(&self, answer: String, ending: String) {
+        let me = &self.inner;
+        // Also after a failure it is only tried again tomorrow, or when the user wants it.
+        me.keep_pref("update-looked".into(), demo::now().to_string());
+        let found = updates::read(&answer, &ending);
+        lock(&me.state).looking = if found.is_some() { Looking::No } else { Looking::Failed };
+        if let Some((version, file)) = found {
+            me.keep_pref("update-version".into(), version.clone());
+            me.keep_pref("update-file".into(), file);
+            if updates::known(&lock(&me.prefs)).is_some() && self.pref("update-told".into()) != version {
+                me.keep_pref("update-told".into(), version.clone());
+                me.emit(Change::Update { version });
+            }
+        }
+        me.emit(Change::Settings);
+    }
+
+    /// The newer version, once one was found.
+    pub fn update(&self) -> Option<Update> {
+        updates::known(&lock(&self.inner.prefs))
+    }
+
+    /// The same, until the user put the card about it away.
+    pub fn update_card(&self) -> Option<Update> {
+        self.update().filter(|u| self.pref("update-hidden".into()) != u.version)
+    }
+
+    pub fn hide_update_card(&self) {
+        if let Some(u) = self.update() {
+            self.set_pref("update-hidden".into(), u.version);
         }
     }
 

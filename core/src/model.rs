@@ -249,6 +249,14 @@ pub struct MessageEffect {
     pub premium: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum Looking {
+    #[default]
+    No,
+    Now,
+    Failed,
+}
+
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct LinkCard {
     pub url: String,
@@ -750,6 +758,10 @@ pub enum Change {
     Commands { chat_id: i64 },
     /// Open this page in the browser.
     Browse { url: String },
+    /// Fetch `update_source` and give the answer to `Engine::update_answer`.
+    LookForUpdate,
+    /// There is a newer version, which nobody was told about before.
+    Update { version: String },
     /// A bot's button wants this page opened.
     Web { url: String },
     /// Connection data for the call engine.
@@ -858,6 +870,8 @@ impl CatchRules {
 
 #[derive(Default)]
 pub(crate) struct State {
+    /// Where the look for a newer version is.
+    pub looking: Looking,
     pub login: Option<Login>,
     pub link: Option<Link>,
     pub me: i64,

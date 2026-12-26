@@ -450,6 +450,8 @@ class Store(private val app: Application) {
             is Change.Hints -> if (change.chatId == open?.id) hints = e.hints(change.chatId)
             is Change.Copy -> copy(change.text, change.said)
             is Change.Browse -> browse(change.url)
+            is Change.LookForUpdate -> askForUpdate(e)
+            is Change.Update -> { alerts.newVersion(change.version); changed() }
             is Change.Effect -> if (change.chatId == open?.id && !locked && front) play(change)
             is Change.Choices -> chosen++
             is Change.Folders -> { folders = e.folders(); changed() }
@@ -836,6 +838,33 @@ class Store(private val app: Application) {
             }
         }
     }
+    // Newer versions. The core decides when to ask, and what the answer means.
+    /** Google Play brings its own updates. */
+    private val fromPlay = runCatching {
+        if (Build.VERSION.SDK_INT >= 30) app.packageManager.getInstallSourceInfo(app.packageName).installingPackageName
+        else @Suppress("DEPRECATION") app.packageManager.getInstallerPackageName(app.packageName)
+    }.getOrNull() == "com.android.vending"
+    private fun lookForUpdate() { engine?.let { if (!fromPlay && it.updateDue()) it.lookForUpdate() } }
+    private fun askForUpdate(e: Engine) = kotlin.concurrent.thread {
+        val said = runCatching {
+            val c = java.net.URL(uniffi.telelink_core.updateSource()).openConnection() as javax.net.ssl.HttpsURLConnection
+            c.connectTimeout = 15_000
+            c.readTimeout = 15_000
+            c.setRequestProperty("User-Agent", "TeleLink")
+            try { c.inputStream.use { String(it.readNBytesUpTo(1_000_000)) } } finally { c.disconnect() }
+        }.getOrDefault("")
+        e.updateAnswer(said, if (BuildConfig.CALM) "-low.apk" else "-high.apk")
+    }
+    private fun java.io.InputStream.readNBytesUpTo(most: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val some = ByteArray(16_384)
+        while (out.size() < most) { val n = read(some); if (n < 0) break; out.write(some, 0, n) }
+        return out.toByteArray()
+    }
+    val update: uniffi.telelink_core.Update? get() = known("update") { it.updateCard() }
+    fun getUpdate(u: uniffi.telelink_core.Update) = browse(u.file)
+    fun hideUpdate() { engine?.hideUpdateCard(); changed() }
+
     fun everyChat() = engine?.chats(Filter.All).orEmpty()
     fun reconnects() = engine?.reconnects().orEmpty()
 
@@ -845,6 +874,7 @@ class Store(private val app: Application) {
         front = on
         engine?.setForeground(on)
         if (on) read()
+        if (on) lookForUpdate()
     }
 
     // Last, because the first account already fills everything above.
