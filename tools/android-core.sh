@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Builds the Rust core for Android and writes its Kotlin bindings.
+# Processors can be named, for a quicker build: tools/android-core.sh x86_64
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "$(uname -s)" in
@@ -9,6 +10,7 @@ case "$(uname -s)" in
 esac
 bin="$sdk/ndk/27.3.13750724/toolchains/llvm/prebuilt/$host/bin"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android26-clang$end"
+export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER="$bin/armv7a-linux-androideabi26-clang$end"
 export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$bin/x86_64-linux-android26-clang$end"
 # Android 15 and later may use 16 KB memory pages.
 export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
@@ -16,11 +18,15 @@ export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
 home="$HOME"
 if command -v cygpath > /dev/null; then home="$(cygpath -w "$home")"; fi
 export RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$home=home"
-cargo build -p telelink-core --release --target aarch64-linux-android --target x86_64-linux-android
-unset RUSTFLAGS
+abis=("$@")
+[ $# -gt 0 ] || abis=(arm64-v8a armeabi-v7a x86_64)
 libs=android/app/src/main/jniLibs
-mkdir -p $libs/arm64-v8a $libs/x86_64
-cp "${CARGO_TARGET_DIR:-target}/aarch64-linux-android/release/libtelelink_core.so" $libs/arm64-v8a/
-cp "${CARGO_TARGET_DIR:-target}/x86_64-linux-android/release/libtelelink_core.so" $libs/x86_64/
+for abi in "${abis[@]}"; do
+    case $abi in arm64-v8a) target=aarch64-linux-android ;; armeabi-v7a) target=armv7-linux-androideabi ;; *) target=x86_64-linux-android ;; esac
+    cargo build -p telelink-core --release --target $target
+    mkdir -p $libs/$abi
+    cp "${CARGO_TARGET_DIR:-target}/$target/release/libtelelink_core.so" $libs/$abi/
+done
+unset RUSTFLAGS
 cargo build -p telelink-core
 cargo run -p bindgen -- generate --library "${CARGO_TARGET_DIR:-target}/debug/$lib" --language kotlin --no-format --out-dir android/app/src/main/java
