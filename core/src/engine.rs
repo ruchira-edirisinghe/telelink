@@ -2282,7 +2282,7 @@ impl Inner {
         Some(Change::Chats)
     }
 
-    fn demo_send(this: &Arc<Self>, chat_id: i64, what: &Outgoing, how: &SendOptions) {
+    fn demo_send(this: &Arc<Self>, chat_id: i64, what: &Outgoing, how: &SendOptions) -> i64 {
         let id = this.next_id.fetch_add(1, Ordering::Relaxed);
         demo::add(&mut lock(&this.state), chat_id, id, what, how, true);
         this.emit(Change::Messages { chat_id });
@@ -2311,6 +2311,7 @@ impl Inner {
             me.emit(Change::Messages { chat_id });
             me.emit(Change::Chats);
         });
+        id
     }
 
     fn demo_edit(&self, chat_id: i64, message_id: i64, edit: impl FnOnce(&mut MessageRow)) {
