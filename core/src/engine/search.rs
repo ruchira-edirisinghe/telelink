@@ -332,7 +332,8 @@ impl Inner {
             out.public = public.iter().filter(|id| !chats.iter().any(|c| c.2 == **id)).filter_map(|id| s.row(*id)).collect();
         }
         let mut found = Vec::new();
-        for (chat, notes) in &index.notes {
+        // What is behind a lock does not turn up in a search over everything.
+        for (chat, notes) in index.notes.iter().filter(|(c, _)| h.chat.is_some() || !s.locked.contains(c)) {
             let Some(c) = s.chats.get(chat) else { continue };
             if h.chat.map_or(c.secret != 0, |only| only != *chat) {
                 continue;

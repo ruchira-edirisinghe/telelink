@@ -264,6 +264,7 @@ impl Server {
             "getGroupsInCommon" => json!({"chat_ids": [2, 13]}),
             "getMessageAddedReactions" => json!({"reactions": [{"type": {"emoji": "🔥"}, "sender_id": {"user_id": 5}, "date": now() - 600}]}),
             "getMessageReadDate" => json!({"@type": "messageReadDateRead", "read_date": now() - 900}),
+            "searchChatMessages" => json!({"messages": [{"id": 1, "date": now() - 86_400, "content": {"@type": "messageText", "text": {"text": "I can bring the drawings on Monday"}}}]}),
             "getChatScheduledMessages" => json!({"messages": [{"id": 1, "scheduling_state": {"send_date": now() + 7200}, "content": {"@type": "messageText", "text": {"text": "Happy birthday!"}}}]}),
             "getInstalledStickerSets" | "getTrendingStickerSets" => json!({"sets": [{"id": "1", "title": "Sunny days", "name": "SunnyDays", "size": 24, "is_installed": what == "getInstalledStickerSets"}]}),
             "searchHashtags" => json!({"hashtags": ["travel", "trains"]}),
