@@ -22,11 +22,19 @@ DefaultDirName={autopf}\{#Name}
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 PrivilegesRequired=lowest
+; Every version has the same AppId and folder, so one replaces the other.
+#if Arch == "x86"
+ArchitecturesAllowed=x86compatible
+#elif Arch == "arm64"
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+#else
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+#endif
 MinVersion=10.0.17763
 OutputDir={#Out}
-OutputBaseFilename=TeleLink-Setup-{#Version}
+OutputBaseFilename=TeleLink-Setup-{#Version}-{#Arch}
 SetupIconFile=..\assets\brand\icon.ico
 WizardStyle=modern
 WizardImageFile={#Work}\side.bmp
@@ -48,7 +56,9 @@ Source: "{#Build}\telelink.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Build}\tdjson.dll"; DestDir: "{app}"; Flags: ignoreversion
 ; Microsoft's C++ runtime. Many computers do not have it.
 Source: "{#Runtime}\vcruntime140.dll"; DestDir: "{app}"; Flags: ignoreversion
+#if Arch != "x86"
 Source: "{#Runtime}\vcruntime140_1.dll"; DestDir: "{app}"; Flags: ignoreversion
+#endif
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\NOTICE"; DestDir: "{app}"; DestName: "NOTICE.txt"; Flags: ignoreversion
 Source: "..\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
