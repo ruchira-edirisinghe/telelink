@@ -65,6 +65,18 @@ pub enum Sheet {
     RemovePicture(i64),
     /// Somebody to write to, from the plus button.
     NewChat,
+    /// Somebody to call.
+    NewCall,
+    /// Everything a message can be answered with.
+    Reactions(Box<MessageRow>),
+    /// The emoji next to the user's own name.
+    Status,
+    /// Something that plays when the message arrives.
+    Effects,
+    /// What to do with a sticker of the picker.
+    Sticker(Box<Sticker>),
+    /// A whole pack of stickers, to look at before it is added.
+    Pack(i64),
     /// Something an AI assistant wants to do, by its number.
     Wish(String),
     /// An urgent alarm.
@@ -74,7 +86,6 @@ pub enum Sheet {
 /// What a click does, ready to be handed to any button.
 pub type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
-const QUICK: [&str; 8] = ["❤", "👍", "🔥", "🎉", "😁", "😢", "🙏", "👏"];
 const SECRET_TIMES: [(i32, &str); 7] = [(0, "Off"), (5, "5 seconds"), (30, "30 seconds"), (60, "1 minute"), (3600, "1 hour"), (86_400, "1 day"), (604_800, "1 week")];
 /// Telegram allows ordinary chats whole days only.
 const TIMES: [(i32, &str); 4] = [(0, "Off"), (86_400, "1 day"), (604_800, "1 week"), (2_678_400, "1 month")];
@@ -174,6 +185,7 @@ impl TeleLink {
                 }
                 _ => {}
             },
+            Sheet::NewCall => add("Search your contacts", ""),
             Sheet::NewContact => {
                 add("Phone number with country code", "");
                 add("First name", "");
@@ -286,7 +298,7 @@ impl TeleLink {
                 None => return self.tell("Type a day like 2026-05-31.", cx),
             },
             Sheet::When => match moment(&text(0), Local::now().timestamp()) {
-                Some(at) => self.send(SendOptions { at, ..Default::default() }, window, cx),
+                Some(at) => self.send_so(SendOptions { at, ..Default::default() }, window, cx),
                 None => return self.tell("Type a time to come, like 2027-01-31 18:30.", cx),
             },
             Sheet::Files(all) => {
@@ -403,9 +415,9 @@ impl TeleLink {
         div().px(px(12.)).pb(px(6.)).text_size(self.t(14.)).text_color(self.p.muted).child(text.into()).into_any_element()
     }
 
-    fn form_field(&self, i: usize) -> AnyElement {
+    fn form_field(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(f) = self.fields.get(i) else { return div().into_any_element() };
-        div().flex_none().mx(px(6.)).my(px(3.)).h(px(44.)).px(px(12.)).rounded(px(16.)).bg(alpha(self.p.muted, 0.14)).flex().items_center().child(Input::new(f).appearance(false)).into_any_element()
+        div().flex_none().mx(px(6.)).my(px(3.)).h(px(44.)).px(px(12.)).rounded(px(16.)).bg(alpha(self.p.muted, 0.14)).flex().items_center().gap(px(6.)).child(div().flex_1().min_w_0().child(Input::new(f).appearance(false))).children(self.eraser(f, cx)).into_any_element()
     }
 
     fn go_button(&self, text: impl Into<SharedString>, cx: &mut Context<Self>) -> AnyElement {
@@ -436,7 +448,9 @@ impl TeleLink {
             .rounded(px(18.))
             .hover(|s| s.bg(alpha(self.p.accent, 0.13)))
             .child(face(&self.p, id, name, avatar, 38., false))
-            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(name.to_owned()))
+            .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(name.to_owned()))
+            .children(self.badges_of(id, 15.))
+            .child(div().flex_1())
             .when(on, |d| d.child(icon("check-circle-fill", self.p.accent, 22.)))
     }
 
@@ -552,11 +566,11 @@ impl TeleLink {
                     self.title("Remind me"),
                     self.small("Telegram sends it to your Saved messages at that time, on every device."),
                     self.moments(cx, move |this, at, _, _| if let Some(e) = &this.engine { e.remind(chat, id, at) }),
-                    self.form_field(0),
+                    self.form_field(0, cx),
                     self.go_button("Remind me", cx),
                 ]
             }
-            Sheet::Day(_) => vec![self.title("Go to a day"), self.form_field(0), self.go_button("Show this day", cx)],
+            Sheet::Day(_) => vec![self.title("Go to a day"), self.form_field(0, cx), self.go_button("Show this day", cx)],
             Sheet::Quick => {
                 let all = e.quick_replies();
                 let mut rows = vec![self.title("Quick replies")];
@@ -601,8 +615,8 @@ impl TeleLink {
             }
             Sheet::Forward(from, ids) => {
                 let find = self.typed(0, cx).trim().to_lowercase();
-                let captions = self.messages.iter().any(|m| m.chat_id == *from && ids.contains(&m.id) && !m.text.is_empty() && m.body != Body::Text);
-                let mut rows = vec![self.title(if ids.len() == 1 { "Forward to".into() } else { format!("Forward {} messages to", ids.len()) }), self.form_field(0)];
+                let captions = self.messages.iter().any(|m| m.chat_id == *from && ids.contains(&m.id) && !m.text.is_empty() && !matches!(m.body, Body::Text | Body::Emoji));
+                let mut rows = vec![self.title(if ids.len() == 1 { "Forward to".into() } else { format!("Forward {} messages to", ids.len()) }), self.form_field(0, cx)];
                 rows.extend(e.chats(Filter::All).iter().filter(|c| c.can_send && c.title.to_lowercase().contains(&find)).take(50).map(|c| {
                     self.face_row("forward", c.id, &c.title, c.avatar.as_deref(), self.picked.contains(&c.id)).on_click(self.picking(c.id, cx)).into_any_element()
                 }));
@@ -643,7 +657,7 @@ impl TeleLink {
                     self.cancel(cx),
                 ]
             }
-            Sheet::Save(_) => vec![self.title("Save to contacts"), self.form_field(0), self.form_field(1), self.go_button("Save", cx)],
+            Sheet::Save(_) => vec![self.title("Save to contacts"), self.form_field(0, cx), self.form_field(1, cx), self.go_button("Save", cx)],
             Sheet::Block(user, name) => {
                 let user = *user;
                 vec![
@@ -682,7 +696,7 @@ impl TeleLink {
                         }));
                         rows
                     }
-                    _ => vec![self.title("Tell the moderators more"), self.form_field(0), self.go_button("Send report", cx)],
+                    _ => vec![self.title("Tell the moderators more"), self.form_field(0, cx), self.go_button("Send report", cx)],
                 }
             }
             Sheet::Call(user, name) => {
@@ -767,14 +781,14 @@ impl TeleLink {
             Sheet::Poll => {
                 let many = self.flag;
                 let mut rows = vec![self.title("New poll")];
-                rows.extend((0..self.fields.len()).map(|i| self.form_field(i)));
+                rows.extend((0..self.fields.len()).map(|i| self.form_field(i, cx)));
                 rows.push(self.flag_row("poll-many", "Allow several answers", many, cx));
                 rows.push(self.go_button("Send poll", cx));
                 rows
             }
             Sheet::Contact => {
                 let find = self.typed(0, cx).trim().to_lowercase();
-                let mut rows = vec![self.title("Send a contact"), self.form_field(0)];
+                let mut rows = vec![self.title("Send a contact"), self.form_field(0, cx)];
                 rows.extend(self.people.iter().filter(|c| c.name.to_lowercase().contains(&find)).take(60).map(|c| {
                     let (user, name) = (c.user_id, c.name.clone());
                     self.face_row("contact", user, &name, c.avatar.as_deref(), false)
@@ -793,16 +807,35 @@ impl TeleLink {
             }
             Sheet::Place => vec![
                 self.title("Send a location"),
-                self.form_field(0),
+                self.form_field(0, cx),
                 self.small("In Google Maps, right-click a place to copy its numbers, or paste the page's address."),
                 self.go_button("Send", cx),
             ],
+            Sheet::Sticker(s) => self.sticker_menu(s, cx),
+            Sheet::Pack(id) => self.pack_rows(*id, cx),
             Sheet::When => vec![
-                self.deed("silent", "bell-slash", "Send without a sound", false, cx, |this, window, cx| this.send(SendOptions { silent: true, ..Default::default() }, window, cx)),
-                self.deed("bare", "link", "Send without a card for the link", false, cx, |this, window, cx| this.send(SendOptions { bare: true, ..Default::default() }, window, cx)),
+                self.deed("silent", "bell-slash", "Send without a sound", false, cx, |this, window, cx| this.send_so(SendOptions { silent: true, ..Default::default() }, window, cx)),
+                if self.x.later.is_none() && self.draft.read(cx).value().contains('.') {
+                    self.deed("bare", "link", "Send without a card for the link", false, cx, |this, window, cx| this.send(SendOptions { bare: true, ..Default::default() }, window, cx))
+                } else {
+                    div().into_any_element()
+                },
+                if self.x.later.is_none() && self.chat().is_some_and(|c| c.kind == ChatKind::Person && c.secret.is_none()) {
+                    self.line("with-effect", "sparkle", "Send with an effect", false)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.x.effect = 0;
+                            if let Some(e) = &this.engine {
+                                e.load_message_effects();
+                            }
+                            this.open_sheet(Sheet::Effects, window, cx);
+                        }))
+                        .into_any_element()
+                } else {
+                    div().into_any_element()
+                },
                 div().px(px(12.)).pt(px(6.)).text_size(self.t(14.)).text_color(p.muted).child("Or at a certain time").into_any_element(),
-                self.moments(cx, |this, at, window, cx| this.send(SendOptions { at, ..Default::default() }, window, cx)),
-                self.form_field(0),
+                self.moments(cx, |this, at, window, cx| this.send_so(SendOptions { at, ..Default::default() }, window, cx)),
+                self.form_field(0, cx),
                 self.go_button("Send later", cx),
             ],
             Sheet::Files(all) => {
@@ -874,7 +907,7 @@ impl TeleLink {
                     rows.push(self.flag_line(2, "squares-four", "Keep them together", cx));
                 }
                 rows.push(self.flag_line(3, "bell-slash", "Send without a sound", cx));
-                rows.push(self.form_field(0));
+                rows.push(self.form_field(0, cx));
                 rows.push(self.go_button("Send", cx));
                 rows
             }
@@ -894,7 +927,7 @@ impl TeleLink {
                         }))
                         .into_any_element()
                 }));
-                rows.push(self.form_field(0));
+                rows.push(self.form_field(0, cx));
                 if self.typed(0, cx).trim().is_empty() {
                     rows.push(self.ideas(Some(id), cx));
                 }
@@ -904,7 +937,7 @@ impl TeleLink {
             }
             Sheet::TagEdit(id) => {
                 let tag = *id;
-                let mut rows = vec![self.title(if tag == 0 { "New tag" } else { "Change tag" }), self.form_field(0)];
+                let mut rows = vec![self.title(if tag == 0 { "New tag" } else { "Change tag" }), self.form_field(0, cx)];
                 rows.push(
                     div()
                         .flex()
@@ -937,7 +970,7 @@ impl TeleLink {
                     }));
                 }
                 rows.push(self.section("Chats with this tag"));
-                rows.push(self.form_field(1));
+                rows.push(self.form_field(1, cx));
                 rows.extend(self.pick_chats(&self.typed(1, cx), cx));
                 rows
             }
@@ -962,7 +995,7 @@ impl TeleLink {
                             if fields.len() > 1 || !f.value.is_empty() {
                                 rows.push(div().px(px(12.)).pt(px(6.)).text_size(self.t(13.)).text_color(p.muted).child(f.label.clone()).into_any_element());
                             }
-                            rows.push(self.form_field(i));
+                            rows.push(self.form_field(i, cx));
                         }
                         rows.push(self.go_button(submit.clone(), cx));
                         rows
@@ -971,7 +1004,7 @@ impl TeleLink {
                         vec![self.title(confirm.clone()), self.line("yes", "check-bold", "Yes", *danger).on_click(set(vec![], cx)).into_any_element(), self.cancel(cx)]
                     }
                     RowKind::Chats { .. } => {
-                        let mut rows = vec![self.title(row.title.clone()), self.form_field(0), self.go_button("Save", cx)];
+                        let mut rows = vec![self.title(row.title.clone()), self.form_field(0, cx), self.go_button("Save", cx)];
                         rows.extend(self.pick_chats(&self.typed(0, cx), cx));
                         rows
                     }
@@ -981,7 +1014,7 @@ impl TeleLink {
             Sheet::Accounts => self.account_rows(cx),
             Sheet::NewSecret => {
                 let find = self.typed(0, cx).trim().to_lowercase();
-                let mut rows = vec![self.title("New secret chat"), self.small("With whom?"), self.form_field(0)];
+                let mut rows = vec![self.title("New secret chat"), self.small("With whom?"), self.form_field(0, cx)];
                 rows.extend(self.people.iter().filter(|c| c.name.to_lowercase().contains(&find)).map(|c| {
                     self.face_row("secret-with", c.user_id, &c.name, c.avatar.as_deref(), false).on_click(to(Sheet::StartSecret(c.user_id, c.name.clone()), cx)).into_any_element()
                 }));
@@ -1073,9 +1106,9 @@ impl TeleLink {
             }
             Sheet::Wish(id) => self.wish_rows(id, cx),
             Sheet::Alarm(id) => self.alarm_rows(id, cx),
-            Sheet::NewContact => vec![self.title("New contact"), self.form_field(0), self.form_field(1), self.form_field(2), self.go_button("Save", cx)],
+            Sheet::NewContact => vec![self.title("New contact"), self.form_field(0, cx), self.form_field(1, cx), self.form_field(2, cx), self.go_button("Save", cx)],
             Sheet::NewGroup => {
-                let mut rows = vec![self.title("New group"), self.form_field(0), self.go_button(if self.picked.is_empty() { "Create".into() } else { format!("Create with {}", self.picked.len()) }, cx), self.section("Who is in it")];
+                let mut rows = vec![self.title("New group"), self.form_field(0, cx), self.go_button(if self.picked.is_empty() { "Create".into() } else { format!("Create with {}", self.picked.len()) }, cx), self.section("Who is in it")];
                 rows.extend(
                     self.people.iter().map(|c| self.face_row("member", c.user_id, &c.name, c.avatar.as_deref(), self.picked.contains(&c.user_id)).on_click(self.picking(c.user_id, cx)).into_any_element()),
                 );
@@ -1113,7 +1146,7 @@ impl TeleLink {
                         .child(div().size(px(46.)).rounded_full().bg(alpha(p.accent, 0.16)).flex().items_center().justify_center().child(icon(picture, p.accent, 21.)))
                         .child(name)
                 };
-                let mut rows = vec![self.title("New chat"), self.form_field(0)];
+                let mut rows = vec![self.title("New chat"), self.form_field(0, cx)];
                 if find.trim().is_empty() {
                     rows.push(
                         div()
@@ -1155,7 +1188,37 @@ impl TeleLink {
                 }
                 rows
             }
-            Sheet::NewChannel => vec![self.title("New channel"), self.form_field(0), self.form_field(1), self.go_button("Create", cx)],
+            Sheet::NewCall => {
+                let find = self.typed(0, cx).trim().to_lowercase();
+                let fits: Vec<Person> = self.people.iter().filter(|c| c.name.to_lowercase().contains(&find)).cloned().collect();
+                let mut rows = vec![self.title("New call"), self.form_field(0, cx)];
+                if fits.is_empty() {
+                    rows.push(self.small(if find.is_empty() { "Your Telegram contacts show up here." } else { "Nobody with that name." }));
+                }
+                rows.extend(fits.iter().map(|c| {
+                    let (user, name) = (c.user_id, c.name.clone());
+                    let ring = |id: &'static str, picture: &str, label: String, video: bool, cx: &mut Context<Self>| {
+                        let name = name.clone();
+                        self.soft((id, user as u64), picture, label).on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.close_sheet(cx);
+                            this.start_call(user, name.clone(), video, window, cx);
+                        }))
+                    };
+                    let (voice, video) = (ring("ring", "phone-fill", format!("Call {}", c.name), false, cx), ring("ring-video", "video-camera-fill", format!("Video call {}", c.name), true, cx));
+                    self.face_row("to-call", user, &c.name, c.avatar.as_deref(), false)
+                        .when(c.online, |d| d.child(div().text_size(self.t(13.)).text_color(p.accent).child("online")))
+                        .child(voice)
+                        .child(video)
+                        .on_click(to(Sheet::Call(user, c.name.clone()), cx))
+                        .into_any_element()
+                }));
+                rows
+            }
+            Sheet::Reactions(m) => self.reaction_rows(m, cx),
+            Sheet::Status => self.status_rows(cx),
+            Sheet::Effects => self.effect_rows(cx),
+            Sheet::NewChannel => vec![self.title("New channel"), self.form_field(0, cx), self.form_field(1, cx), self.go_button("Create", cx)],
         }
     }
 
@@ -1201,42 +1264,11 @@ impl TeleLink {
     }
 
     fn message_menu(&self, m: &MessageRow, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = self.p;
         let Some(chat) = self.engine.as_ref().and_then(|e| e.chat(m.chat_id)) else { return vec![] };
         let secret = chat.secret.is_some();
         let mut rows = Vec::new();
         if !secret {
-            rows.push(
-                div()
-                    .flex()
-                    .justify_between()
-                    .pb(px(5.))
-                    .children(QUICK.iter().enumerate().map(|(i, emoji)| {
-                        let on = m.reactions.iter().any(|r| r.mine && r.emoji == *emoji);
-                        let row = m.clone();
-                        arrive(
-                            self.motion,
-                            ("quick", i),
-                            i as f32 * 0.025,
-                            self.tap(("react", i), *emoji)
-                                .relative()
-                                .size(px(33.))
-                                .rounded_full()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(px(20.))
-                                .when(on, |d| d.bg(alpha(p.accent, 0.3)))
-                                .hover(|s| s.bg(alpha(p.accent, 0.18)))
-                                .child(*emoji)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.close_sheet(cx);
-                                    this.react(&row, emoji, cx);
-                                })),
-                        )
-                    }))
-                    .into_any_element(),
-            );
+            rows.push(self.quick_reactions(m, cx));
         }
         let row = m.clone();
         if chat.can_send {
@@ -1259,8 +1291,8 @@ impl TeleLink {
             let (chat, id) = (m.chat_id, m.id);
             rows.push(self.deed("again", "arrow-counter-clockwise", "Try again", false, cx, move |this, _, _| if let Some(e) = &this.engine { e.send_again(chat, id) }));
         }
-        if m.outgoing && !m.once && (m.body == Body::Text || matches!(m.body, Body::Photo | Body::Video | Body::Gif | Body::File | Body::Audio | Body::Voice)) {
-            rows.push(self.deed("edit", "pencil-simple-bold", if m.body == Body::Text { "Edit" } else { "Change the caption" }, false, cx, {
+        if m.outgoing && !m.once && matches!(m.body, Body::Text | Body::Emoji | Body::Photo | Body::Video | Body::Gif | Body::File | Body::Audio | Body::Voice) {
+            rows.push(self.deed("edit", "pencil-simple-bold", if matches!(m.body, Body::Text | Body::Emoji) { "Edit" } else { "Change the caption" }, false, cx, {
                 let row = row.clone();
                 move |this, window, cx| {
                     (this.edit, this.reply) = (Some(row.clone()), None);
@@ -1285,6 +1317,9 @@ impl TeleLink {
                 }
                 this.tell("Kept with your GIFs", cx);
             }));
+        }
+        if let (Body::Sticker, Some(media)) = (m.body, &m.media) {
+            rows.extend(self.sticker_deeds(media, cx));
         }
         if !secret && text && m.body != Body::Call {
             rows.push(self.deed("translate", "translate", "Translate", false, cx, move |this, window, cx| {

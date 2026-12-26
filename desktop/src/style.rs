@@ -182,9 +182,11 @@ pub fn tag_ink(p: &Palette, color: u8) -> Rgba {
     rgb(if p.dark { dark } else { light })
 }
 
-/// Everybody in a group writes their name in their own colour, always the same one.
-pub fn name_ink(p: &Palette, id: i64) -> Rgba {
-    tag_ink(p, [2, 5, 3, 0, 1, 4, 6][id.rem_euclid(7) as usize])
+/// Everybody in a group writes their name in the colour they have on Telegram. Channels have none, so theirs comes from their number.
+pub fn name_ink(p: &Palette, id: i64, accent: i32) -> Rgba {
+    let at = if id > 0 { i64::from(accent) } else { id };
+    // Red, orange, violet, green, teal, blue and pink there.
+    tag_ink(p, [5, 6, 3, 2, 4, 0, 1][at.rem_euclid(7) as usize])
 }
 
 /// The coloured tiles behind the icons of the settings. White stands out on each of them, and none is amber.

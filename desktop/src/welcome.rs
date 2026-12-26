@@ -387,7 +387,7 @@ impl TeleLink {
                 .flex()
                 .flex_col()
                 .gap(px(10.))
-                .child(self.field(&self.answer, None).h(px(50.)).bg(self.p.solid))
+                .child(self.field(&self.answer, None, cx).h(px(50.)).bg(self.p.solid))
                 .when(!hint.is_empty(), |d| d.child(div().text_center().text_size(self.t(13.)).text_color(self.p.muted).child(match hint {
                     "Code" | "Telegram password" => "Press enter when you are done.".to_owned(),
                     "Email" => "For example name@mail.com".into(),

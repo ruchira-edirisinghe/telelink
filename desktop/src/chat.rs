@@ -35,6 +35,7 @@ pub fn in_short(m: &MessageRow) -> String {
         Body::Voice => "Voice message",
         Body::VideoNote => "Video message",
         Body::Sticker => "Sticker",
+        Body::Emoji => "Emoji",
         Body::Audio => "Music",
         Body::Location => "Location",
         Body::Contact => "Contact",
@@ -266,7 +267,8 @@ impl TeleLink {
                                     .gap(px(5.))
                                     .when(chat.spam, |d| d.child(spam_mark()))
                                     .when(chat.secret.is_some(), |d| d.child(icon("lock-fill", p.accent, 14.)))
-                                    .child(div().truncate().text_size(self.t(16.)).line_height(self.t(20.)).font_weight(FontWeight::SEMIBOLD).child(chat.title.clone())),
+                                    .child(div().min_w_0().truncate().text_size(self.t(16.)).line_height(self.t(20.)).font_weight(FontWeight::SEMIBOLD).child(chat.title.clone()))
+                                    .children(self.badges(chat.verified, chat.premium, chat.status, 17.)),
                             )
                             .when_some(status, |d, s| {
                                 d.child(
@@ -452,7 +454,9 @@ impl TeleLink {
         let tight = px(self.corners.min(6.));
         let big = px(self.corners);
         let (top_edge, below) = (if place.first { big } else { tight }, if place.last { px(0.) } else { tight });
-        let bare = matches!(m.body, Body::Sticker | Body::VideoNote);
+        // One emoji by itself is large and moves.
+        let lone = m.body == Body::Emoji && self.style.big;
+        let bare = lone || matches!(m.body, Body::Sticker | Body::VideoNote);
         let picture = matches!(m.body, Body::Photo | Body::Video | Body::Gif);
         let mark = match m.delivery {
             Delivery::Sending => Some(("clock-bold", quiet)),
@@ -462,7 +466,7 @@ impl TeleLink {
             Delivery::Received => None,
         };
         let faint = if bare { p.muted } else { quiet };
-        let worded = !m.text.trim().is_empty() && !matches!(m.body, Body::Poll | Body::Call);
+        let worded = !m.text.trim().is_empty() && !lone && !matches!(m.body, Body::Poll | Body::Call);
         let card = m.link.as_ref().is_some_and(|l| !l.title.is_empty() || !l.text.is_empty());
         // The time stands beside the last line of a text, or on the picture.
         let above = picture && m.above && worded;
@@ -484,7 +488,8 @@ impl TeleLink {
                                 .flex()
                                 .items_center()
                                 .gap(px(7.))
-                                .child(div().min_w_0().truncate().text_size(self.t(14.)).font_weight(FontWeight::SEMIBOLD).text_color(name_ink(&p, m.sender_id)).child(if m.sender.is_empty() && m.outgoing { "You".into() } else { m.sender.clone() }))
+                                .child(div().min_w_0().truncate().text_size(self.t(14.)).font_weight(FontWeight::SEMIBOLD).text_color(name_ink(&p, m.sender_id, m.accent)).child(if m.sender.is_empty() && m.outgoing { "You".into() } else { m.sender.clone() }))
+                                .children(self.badges(m.verified, m.premium, m.status, 14.))
                                 .when(!m.role.is_empty(), |d| {
                                     d.child(div().flex_none().px(px(7.)).rounded_full().bg(alpha(green, if p.dark { 0.17 } else { 0.13 })).text_color(green).text_size(self.t(12.)).font_weight(FontWeight::MEDIUM).child(m.role.clone()))
                                 }),
@@ -521,10 +526,11 @@ impl TeleLink {
             );
         }
         if above {
-            inside = inside.child(div().px(px(12.)).pt(px(6.)).pb(px(3.)).child(self.said(m, "", cx)));
+            inside = inside.child(div().px(px(12.)).pt(px(6.)).pb(px(3.)).child(self.said(m, "", 15., cx)));
         }
         inside = match m.body {
             Body::Photo | Body::Video | Body::Gif => inside.child(self.preview(m, cx)),
+            Body::Emoji if lone => inside.child(self.lone(m, cx)),
             Body::Sticker | Body::VideoNote => inside.child(self.sticker(m, cx)),
             Body::Voice => inside.child(div().px(px(14.)).pt(px(9.)).child(self.voice(m, ink, quiet, cx))),
             Body::Audio | Body::File => inside.child(div().px(px(14.)).pt(px(10.)).child(self.file(m, ink, quiet, cx))),
@@ -563,7 +569,7 @@ impl TeleLink {
             // Room for the time at the end of the last line. If it does not fit there, it gets a line of its own.
             let room = if beside && !large { self.gap_for(m) } else { String::new() };
             let top = px(if named || m.forwarded.is_some() || m.reply.is_some() { 2. } else { 6. });
-            inside = inside.child(div().px(px(12.)).pt(top).when(beside, |d| d.pb(px(6.))).when(large, |d| d.text_size(self.t(38.)).line_height(self.t(48.)).pb(px(18.))).child(self.said(m, &room, cx)));
+            inside = inside.child(div().px(px(12.)).pt(top).when(beside, |d| d.pb(px(6.))).when(large, |d| d.text_size(self.t(38.)).line_height(self.t(48.)).pb(px(18.))).child(self.said(m, &room, if large { 38. } else { 15. }, cx)));
         }
         if let Some(l) = m.link.as_ref().filter(|l| !l.title.is_empty() || !l.text.is_empty()) {
             let url = l.url.clone();
@@ -600,6 +606,10 @@ impl TeleLink {
                     .text_size(self.t(12.))
                     .line_height(self.t(16.))
                     .text_color(if over { rgb(0xFFFFFF) } else { faint })
+                    .when(m.effect != 0, |d| {
+                        let id = m.id;
+                        d.child(self.tap(("effect-again", id as u64), "Play the effect again").child(icon("sparkle", if over { rgb(0xFFFFFF) } else { faint }, 13.)).on_click(cx.listener(move |this, _, _, _| this.with_chat(|e, chat| e.tapped(chat, id)))))
+                    })
                     .when(m.pinned, |d| d.child(icon("push-pin-fill", if over { rgb(0xFFFFFF) } else { faint }, 11.)))
                     .when(m.views > 0, |d| d.child(icon("eye", if over { rgb(0xFFFFFF) } else { faint }, 13.)).child(many(m.views)))
                     .when(!m.signature.is_empty(), |d| d.child(div().max_w(px(140.)).truncate().child(m.signature.clone())))
@@ -639,6 +649,8 @@ impl TeleLink {
             .max_w(px(500.))
             .when(picture, |d| d.w(px(340.)))
             .when(!bare && !plain, |d| if m.outgoing { d.bg(p.own()) } else { d.bg(p.theirs) })
+            // Without bubbles every message still lies on a card of its own, or light looks would run together.
+            .when(!bare && plain, |d| d.bg(if m.outgoing { mix(p.theirs, p.accent, if p.dark { 0.2 } else { 0.13 }) } else { p.theirs }).shadow(resting(&p)))
             .when(!bare && !plain && !p.dark, |d| d.shadow(vec![BoxShadow { color: hsla(0., 0., 0., 0.10), offset: point(px(0.), px(1.)), blur_radius: px(1.5), spread_radius: px(0.), inset: false }]))
             .map(|d| {
                 if plain {
@@ -660,7 +672,7 @@ impl TeleLink {
             )
             .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
                 if e.click_count() == 2 {
-                    this.react(&heart, "❤", cx);
+                    this.react(&heart, &this.pref("heart"), false, cx);
                 }
             }));
         // The tail points at whoever wrote it.
@@ -707,24 +719,40 @@ impl TeleLink {
             }))
             .when(!m.reactions.is_empty(), |d| {
                 d.child(div().relative().flex().flex_wrap().gap(px(5.)).pt(px(4.)).children(m.reactions.iter().enumerate().map(|(i, r)| {
-                    let (row, emoji) = (m.clone(), r.emoji.clone());
-                    let flying = self.bursts.iter().filter(|b| b.1 == m.id && b.2 == r.emoji).map(|b| burst(b.0, &r.emoji)).collect::<Vec<_>>();
+                    let (row, key) = (m.clone(), r.key.clone());
+                    let (held, paid) = ((m.clone(), r.key.clone()), r.paid);
+                    let flying = self.bursts.iter().filter(|b| b.1 == m.id && b.2 == r.key).map(|b| burst(b.0, &r.emoji)).collect::<Vec<_>>();
+                    let ink = if r.mine { p.on_accent } else { p.text };
                     self.tap(SharedString::from(format!("reaction-{}-{i}", m.id)), format!("{} {}", r.emoji, r.count))
                         .relative()
-                        .px(px(10.))
+                        .pl(px(7.))
+                        .pr(px(10.))
                         .py(px(3.))
                         .rounded_full()
                         .bg(if r.mine { p.accent } else { p.solid })
-                        .text_color(if r.mine { p.on_accent } else { p.text })
+                        .shadow(resting(&p))
+                        .text_color(ink)
                         .flex()
                         .items_center()
                         .gap(px(5.))
                         .text_size(self.t(13.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(r.emoji.clone())
+                        .child(if r.paid { icon("star-fill", if r.mine { p.on_accent } else { p.accent }, 17.).into_any_element() } else { self.emoji(&r.key, &r.emoji, 20., r.key != r.emoji, ink) })
                         .child(r.count.to_string())
                         .children(flying.into_iter().map(deferred))
-                        .on_click(cx.listener(move |this, _, _, cx| this.react(&row, &emoji, cx)))
+                        .children(self.at_reaction(m.id, &r.key))
+                        // Paid ones cost Stars, and nothing is bought here.
+                        .when(!paid, |d| {
+                            d.on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                                let (m, key) = held.clone();
+                                this.press(cx, move |this, cx| this.react(&m, &key, true, cx));
+                            }))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if !std::mem::take(&mut this.held) {
+                                    this.react(&row, &key, false, cx);
+                                }
+                            }))
+                        })
                 })))
             })
             .when(seen && place.last, |d| {
@@ -744,20 +772,6 @@ impl TeleLink {
                 )
             })
             .into_any_element()
-    }
-
-    pub fn react(&mut self, m: &MessageRow, emoji: &str, cx: &mut Context<Self>) {
-        let on = !m.reactions.iter().any(|r| r.mine && r.emoji == emoji);
-        if let Some(e) = &self.engine {
-            e.react(m.chat_id, m.id, emoji.into(), on);
-        }
-        if on && self.motion {
-            self.bursting += 1;
-            let n = self.bursting;
-            self.bursts.push((n, m.id, emoji.into()));
-            self.later(1400, cx, move |this, _| this.bursts.retain(|b| b.0 != n));
-        }
-        cx.notify();
     }
 
     /// Hard spaces as wide as the time under a message.
@@ -817,7 +831,8 @@ impl TeleLink {
         let p = self.p;
         let media = m.media.clone().unwrap_or_default();
         let row = m.clone();
-        let covered = m.spoiler && !self.x.bared.contains(&(m.chat_id, m.id));
+        let (bared, from) = if m.spoiler { self.uncovered(m.chat_id, m.id) } else { (1., None) };
+        let covered = bared == 0.;
         let small = size.width < px(200.);
         let frame = self
             .tap(("picture", m.id as u64), if m.body == Body::Photo { "Photo" } else { "Video" })
@@ -831,18 +846,15 @@ impl TeleLink {
             .justify_center()
             .on_click(cx.listener(move |this, _, window, cx| {
                 if covered {
-                    this.x.bared.insert((row.chat_id, row.id));
+                    this.uncover(row.chat_id, row.id, window);
                     return cx.notify();
                 }
                 this.view(&row, window, cx)
             }));
         if covered {
             return frame
-                .bg(linear_gradient(135., linear_color_stop(mix(p.sea, p.solid, 0.25), 0.), linear_color_stop(mix(p.sand, p.solid, 0.25), 1.)))
-                .flex_col()
-                .gap(px(9.))
-                .child(self.disc("eye-slash", if small { 44. } else { 56. }))
-                .child(div().px(px(12.)).py(px(4.)).rounded_full().bg(rgba(0x00000099)).text_color(white()).text_size(px(13.)).child(if small { "Spoiler" } else { "Spoiler. Click to show it" }));
+                .child(self.veiled(media.thumb.as_deref().or(media.path.as_deref().filter(|_| m.body == Body::Photo)), round, 0., None))
+                .child(div().px(px(12.)).py(px(4.)).rounded_full().bg(rgba(0x00000099)).text_color(white()).text_size(px(13.)).relative().child(if small { "Spoiler" } else { "Spoiler. Click to show it" }));
         }
         if m.once {
             return frame
@@ -853,6 +865,7 @@ impl TeleLink {
                 .child(div().px(px(12.)).py(px(4.)).rounded_full().bg(rgba(0x00000099)).text_color(white()).text_size(px(13.)).child(if m.outgoing { "Sent to be seen once" } else { "Click to see it once" }));
         }
         let shown = if m.body == Body::Photo { media.path.clone().or(media.thumb.clone()) } else { media.thumb.clone() };
+        let veil = (bared < 1.).then(|| self.veiled(media.thumb.as_deref().or(shown.as_deref()), round, bared, from));
         frame
             .children(shown.map(|f| img(PathBuf::from(f)).absolute().inset_0().size_full().rounded(round).object_fit(ObjectFit::Cover)))
             .map(|d| {
@@ -871,12 +884,36 @@ impl TeleLink {
             .when(m.body == Body::Video, |d| {
                 d.child(div().absolute().top(px(9.)).left(px(9.)).px(px(8.)).py(px(2.)).rounded_full().bg(rgba(0x00000099)).text_color(white()).text_size(px(12.)).child(length(m.seconds)))
             })
+            .children(veil)
+    }
+
+    /// One emoji by itself. A click plays it for everybody in the chat, as far as Telegram does.
+    fn lone(&self, m: &MessageRow, cx: &mut Context<Self>) -> AnyElement {
+        const WIDE: f32 = 118.;
+        let (chat, id) = (m.chat_id, m.id);
+        // A custom one has its picture even if the others come from this computer.
+        let art = (self.style.art || !m.spans.is_empty()).then(|| m.media.as_ref().and_then(moving_part).or_else(|| self.art_of(&m.text))).flatten();
+        let rolls = m.seconds > 0;
+        let reel = art.filter(|_| !rolls || self.motion).and_then(|a| self.reel(&a, WIDE, rolls || self.style.play, self.p.text));
+        self.tap(("lone", id as u64), m.text.clone())
+            .min_w(px(WIDE))
+            .h(px(WIDE + 12.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .map(|d| match reel {
+                Some(r) => d.child(self.film_view(&r, WIDE, rolls.then(|| self.since(id)))),
+                None => d.text_size(px(84.)).line_height(px(WIDE)).child(if rolls && !self.motion { format!("{} {}", m.text, m.seconds) } else { m.text.clone() }),
+            })
+            .on_click(cx.listener(move |this, _, _, _| if let Some(e) = &this.engine { e.tapped(chat, id) }))
+            .into_any_element()
     }
 
     fn sticker(&self, m: &MessageRow, cx: &mut Context<Self>) -> AnyElement {
         let Some(media) = m.media.clone() else { return div().into_any_element() };
         let note = m.body == Body::VideoNote;
-        // Moving stickers show their still picture here.
+        let reel = (!note).then(|| moving_part(&media)).flatten().and_then(|a| self.reel(&a, 180., self.style.play, self.p.text));
+        // Until a moving one is drawn, its still picture is there.
         let still = if !note && media.path.as_ref().is_some_and(|f| f.ends_with(".webp")) { media.path.clone() } else { media.thumb.clone() };
         let row = m.clone();
         self.tap(("sticker", m.id as u64), if note { "Video message" } else { "Sticker" })
@@ -885,12 +922,19 @@ impl TeleLink {
             .flex()
             .items_center()
             .justify_center()
-            .children(still.map(|f| {
+            .children(reel.as_ref().map(|r| self.film_view(r, 180., None)))
+            .children(still.filter(|_| reel.is_none()).map(|f| {
                 let i = img(PathBuf::from(f)).size_full();
                 if note { i.rounded_full().object_fit(ObjectFit::Cover) } else { i.object_fit(ObjectFit::Contain) }
             }))
             .when(note, |d| d.child(div().absolute().inset_0().flex().items_center().justify_center().child(if media.active { self.moving(&media) } else { self.disc("play-fill", 54.) })))
-            .when(note, |d| d.on_click(cx.listener(move |this, _, window, cx| this.view(&row, window, cx))))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if note {
+                    this.view(&row, window, cx);
+                } else if let Some(e) = &this.engine {
+                    e.tapped(row.chat_id, row.id);
+                }
+            }))
             .into_any_element()
     }
 
@@ -1242,12 +1286,20 @@ impl TeleLink {
                         }
                     }
                 })))
+                .when(typed && self.edit.is_none() && wishing.is_none() && chat.secret.is_none(), |d| {
+                    d.child(self.round("send-when", "clock-bold", "Send later, or without a sound", 44.).on_click(cx.listener(|this, e: &ClickEvent, window, cx| {
+                        this.x.later = None;
+                        this.open_sheet(Sheet::When, window, cx);
+                        this.at = Some(e.position());
+                    })))
+                })
                 .child(if typed {
                     main("send", "paper-plane-tilt-fill", "Send")
                         .on_click(cx.listener(|this, _, window, cx| this.send(SendOptions::default(), window, cx)))
                         .on_mouse_down(
                             MouseButton::Right,
                             cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                                this.x.later = None;
                                 this.open_sheet(Sheet::When, window, cx);
                                 this.at = Some(e.position);
                             }),
@@ -1711,7 +1763,7 @@ impl TeleLink {
                 .gap(px(5.))
                 .children(found.into_iter().map(|m| {
                     let media = m.media.clone().unwrap_or_default();
-                    let still = media.thumb.or(media.path.filter(|_| m.body == Body::Photo));
+                    let still = media.thumb.or(media.path.filter(|_| m.body == Body::Photo)).filter(|_| !m.spoiler);
                     self.tap(("shared", m.id as u64), if m.body == Body::Photo { "Photo" } else { "Video" })
                         .relative()
                         .size(px(if wide { 98. } else { 120. }))
@@ -1780,7 +1832,7 @@ impl TeleLink {
                                     None => d.child(face(&p, id, &chat.title, chat.avatar.as_deref(), 104., chat.online)),
                                 })
                                 .when(spam, |d| d.child(div().pt(px(8.)).child(spam_mark())))
-                                .child(div().pt(px(8.)).text_size(self.t(23.)).line_height(self.t(30.)).font_weight(FontWeight::BOLD).child(chat.title.clone()))
+                                .child(div().pt(px(8.)).text_size(self.t(23.)).line_height(self.t(30.)).font_weight(FontWeight::BOLD).flex().items_center().justify_center().gap(px(7.)).child(div().min_w_0().child(chat.title.clone())).children(self.badges(chat.verified, chat.premium, chat.status, 21.)))
                                 .when(!line.is_empty(), |d| d.child(div().text_color(if chat.online { p.accent } else { p.muted }).child(line)))
                                 .when(!self.about.2.is_empty(), |d| d.child(div().text_color(p.muted).child(self.about.2.clone())))
                                 .when(!self.about.1.is_empty(), |d| d.child(div().pt(px(4.)).child(self.about.1.clone()))),
@@ -1991,6 +2043,12 @@ impl TeleLink {
         })
         .detach();
     }
+}
+
+/// A sticker or emoji that moves, once it is on this computer.
+fn moving_part(m: &Media) -> Option<Sticker> {
+    let path = m.path.clone().filter(|p| p.ends_with(".tgs") || p.ends_with(".webm"))?;
+    Some(Sticker { path: Some(path), tone: m.tone, plain: m.plain, ..Default::default() })
 }
 
 fn media_ready(m: &MessageRow) -> bool {
