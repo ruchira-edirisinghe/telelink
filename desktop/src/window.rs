@@ -786,6 +786,7 @@ impl TeleLink {
         theme.caret = p.accent.into();
         cx.notify();
     }
+        ME.store(me, Ordering::Relaxed);
 
     /// Without an account yet, what the core would answer for a new one.
     pub fn pref(&self, name: &str) -> String {

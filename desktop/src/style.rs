@@ -3,6 +3,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use std::f32::consts::PI;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 use telelink_core::{Colors, plain_theme};
 
@@ -115,8 +116,20 @@ pub fn face_color(id: i64) -> Rgba {
     rgb([0xB04E3B, 0x27707E, 0x6A5799, 0x37714C, 0x8E5B1F, 0x3A5B9C][id.rem_euclid(6) as usize])
 }
 
+/// The user's own number. Their chat with themselves has a bookmark instead of their picture.
+pub static ME: AtomicI64 = AtomicI64::new(0);
+
 pub fn face(p: &Palette, id: i64, name: &str, avatar: Option<&str>, size: f32, online: bool) -> Div {
     let picture = match avatar {
+        _ if name == "Saved messages" && id == ME.load(Ordering::Relaxed) => div()
+            .size(px(size))
+            .rounded_full()
+            .bg(linear_gradient(180., linear_color_stop(rgb(0x5AB2F2), 0.), linear_color_stop(rgb(0x2E86D3), 1.)))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon("bookmark-simple-fill", rgb(0xFFFFFF), size * 0.5))
+            .into_any_element(),
         Some(path) => img(std::path::PathBuf::from(path)).size(px(size)).rounded_full().object_fit(ObjectFit::Cover).into_any_element(),
         None => div()
             .size(px(size))
