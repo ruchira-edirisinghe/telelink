@@ -40,7 +40,8 @@ struct Seen {
     chat: Option<ChatRow>,
     folders: Vec<Folder>,
     caught: CatchUp,
-    archived: bool,
+    /// How many chats are in the archive, and how many of them have something new.
+    archived: (usize, u32),
     /// Unread messages in the accounts that are not on the screen.
     waiting: u32,
     me: (i64, String, Option<String>),
@@ -51,11 +52,9 @@ struct Seen {
 #[derive(Clone, Copy, PartialEq)]
 enum Line {
     Choose,
-    Back,
     Caught,
     Title(i32),
     Chat(i64, usize),
-    Archive,
     Empty,
     New,
     Person(i64, usize),
@@ -735,7 +734,10 @@ impl TeleLink {
             chat: self.open.and_then(|id| e.chat(id)),
             folders: e.folders(),
             caught: e.catch_up(),
-            archived: !e.chats(Filter::Archived).is_empty(),
+            archived: {
+                let all = e.chats(Filter::Archived);
+                (all.len(), all.iter().filter(|c| c.unread > 0).count() as u32)
+            },
             waiting: self.every_account().iter().filter(|a| a.0 != self.choices.now).map(|a| a.4).sum(),
             me: (me, Some(e.my_name()).filter(|n| !n.is_empty()).unwrap_or("You".into()), e.chat(me).and_then(|c| c.avatar)),
             walls: std::mem::take(&mut self.seen.walls),
@@ -885,7 +887,7 @@ impl TeleLink {
             window.blur(cx);
         } else if self.found.is_some() {
             self.clear_search(window, cx);
-        } else if self.filter == Filter::CatchUp {
+        } else if matches!(self.filter, Filter::CatchUp | Filter::Archived) {
             self.show_filter(Filter::All);
         } else {
             self.pages.pop();
@@ -1243,7 +1245,7 @@ impl TeleLink {
         let catching = self.tab == Tab::Chats && self.filter == Filter::CatchUp;
         let title: SharedString = match (&page, self.tab) {
             (Some(p), _) if sub.is_some() => p.title.clone().into(),
-            (_, Tab::Chats) => if catching { "New messages" } else { "Chats" }.into(),
+            (_, Tab::Chats) => if catching { "New messages" } else if stored { "Archive" } else { "Chats" }.into(),
             (_, Tab::Calls) => "Calls".into(),
             (_, Tab::People) => "People".into(),
             (_, Tab::Settings) => "Settings".into(),
@@ -1327,7 +1329,7 @@ impl TeleLink {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .when(catching, |d| {
+                    .when(catching || stored, |d| {
                         d.child(self.round("catch-back", "caret-left", "All chats", 38.).on_click(cx.listener(|this, _, _, cx| {
                             this.show_filter(Filter::All);
                             cx.notify();
@@ -1339,11 +1341,12 @@ impl TeleLink {
                             cx.notify();
                         })))
                     })
+        let stored = self.tab == Tab::Chats && self.filter == Filter::Archived;
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_size(px(if sub.is_some() { 22. } else if catching { 26. } else { 30. })).line_height(px(38.)).font_weight(FontWeight::BOLD).truncate().child(title))
+                            .child(div().text_size(px(if sub.is_some() { 22. } else if catching || stored { 26. } else { 30. })).line_height(px(38.)).font_weight(FontWeight::BOLD).truncate().child(title))
                             .when_some(note, |d, (name, text)| {
                                 d.child(div().flex().items_center().gap(px(6.)).text_size(px(13.)).text_color(p.muted).child(icon(name, p.muted, 15.)).child(text))
                             }),
@@ -1352,7 +1355,7 @@ impl TeleLink {
             )
             .when(self.tab != Tab::Calls && sub.is_none(), |d| d.child(self.field(&self.search, Some("magnifying-glass")).mx(px(12.)).mb(px(8.))))
             .when(self.tab == Tab::Calls, |d| d.child(self.call_buttons(cx)))
-            .when(self.tab == Tab::Chats && !catching && self.found.is_none(), |d| d.child(self.filters(cx)))
+            .when(self.tab == Tab::Chats && !catching && !stored && self.found.is_none(), |d| d.child(self.filters(cx)))
             .child(
                 // The scrolling box needs its own fixed-size parent, or the list pushes the tabs out.
                 div().flex_1().min_h_0().child(list),
@@ -1393,7 +1396,7 @@ impl TeleLink {
             .mb(px(10.))
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(px(10.))
             .child(
                 div().id("filters").flex_1().min_w_0().overflow_x_scroll().rounded_full().bg(alpha(p.muted, 0.13)).p(px(3.)).flex().children(all.into_iter().map(|(f, name, dot)| {
                     let on = self.filter == f;
@@ -1459,7 +1462,42 @@ impl TeleLink {
                         this.choosing = false;
                         this.search.update(cx, |s, cx| s.set_value("", window, cx));
                         this.found = None;
-                        if this.filter == Filter::CatchUp {
+    /// Only there when something is in the archive.
+    fn archive_button(&self, cx: &mut Context<Self>) -> Tap {
+        let (p, (all, new)) = (self.p, self.seen.archived);
+        let name = SharedString::from(if all == 1 { "Archive, 1 chat".into() } else { format!("Archive, {all} chats") });
+        self.tap("archive", name.clone())
+            .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+            .relative()
+            .size(px(38.))
+            .flex_none()
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(alpha(p.accent, 0.15))
+            .hover(|s| s.bg(alpha(p.accent, 0.3)))
+            .child(icon(if new > 0 { "archive-fill" } else { "archive" }, p.accent, 20.))
+            .when(new > 0, |d| d.child(div().absolute().top(px(-5.)).right(px(-5.)).child(self.count(new, false))))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.search.update(cx, |s, cx| s.set_value("", window, cx));
+                this.found = None;
+                this.show_filter(Filter::Archived);
+                cx.notify();
+            }))
+    }
+
+    /// Puts a chat away, or gets it back, and says where it went.
+    pub fn archive(&mut self, id: i64, on: bool, cx: &mut Context<Self>) {
+        if let Some(e) = &self.engine {
+            e.archive_chat(id, on);
+        }
+        self.tell(if on { "Archived. The box next to your lists opens the archive" } else { "Back with your chats" }, cx);
+        self.fresh();
+        cx.notify();
+    }
+
+                        if matches!(this.filter, Filter::CatchUp | Filter::Archived) {
                             this.show_filter(Filter::All);
                         }
                         cx.notify();
@@ -1514,6 +1552,7 @@ impl TeleLink {
             let before = out.len();
             out.extend(self.people.iter().enumerate().filter(|(_, c)| query.is_empty() || c.name.to_lowercase().contains(&query)).map(|(i, c)| Line::Person(c.user_id, i)));
             if out.len() == before {
+            .when(self.seen.archived.0 > 0, |d| d.child(arrive(self.motion, "archive-in", 0., self.archive_button(cx))))
                 out.push(Line::Empty);
             }
             return out;
@@ -1521,7 +1560,6 @@ impl TeleLink {
         let plain = self.filter == Filter::All;
         match self.filter {
             Filter::CatchUp => out.push(Line::Choose),
-            Filter::Archived => out.push(Line::Back),
             _ => {}
         }
         if plain && self.seen.caught.messages > 0 && self.seen.caught.first_chat.is_some() && self.on("catch-up") {
@@ -1535,9 +1573,6 @@ impl TeleLink {
             }
         } else {
             out.extend(every);
-        }
-        if plain && self.seen.archived {
-            out.push(Line::Archive);
         }
         if self.chats.is_empty() {
             out.push(Line::Empty);
@@ -1591,15 +1626,6 @@ impl TeleLink {
                     cx.notify();
                 }))
                 .into_any_element(),
-            Line::Back => self
-                .row("unarchive", "Back to your chats", false)
-                .child(icon("caret-left", p.accent, 17.))
-                .child(div().text_color(p.accent).font_weight(FontWeight::SEMIBOLD).child("Back to your chats"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.show_filter(Filter::All);
-                    cx.notify();
-                }))
-                .into_any_element(),
             Line::Caught => match self.seen.caught.first_chat {
                 Some(first) => self.catch_up(&self.seen.caught, first, cx),
                 None => div().into_any_element(),
@@ -1619,16 +1645,6 @@ impl TeleLink {
                     .child(tag.map_or("Everything else".into(), |t| t.name.clone()))
                     .into_any_element()
             }
-            Line::Archive => self
-                .row("archived", "Archived chats", false)
-                .p(px(13.))
-                .child(icon("archive", p.muted, 20.))
-                .child("Archived chats")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.show_filter(Filter::Archived);
-                    cx.notify();
-                }))
-                .into_any_element(),
             Line::New => div()
                 .rounded(px(20.))
                 .bg(self.p.card)
@@ -1743,6 +1759,7 @@ impl TeleLink {
                     cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                         (this.sheet, this.at) = (Some(Sheet::Chat(id)), Some(e.position));
                         cx.notify();
+                Filter::Archived => self.nothing("art_empty", "The archive is empty", "Right-click a chat and choose Archive to put it away."),
                     }),
                 )
             })
