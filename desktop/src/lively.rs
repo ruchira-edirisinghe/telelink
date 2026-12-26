@@ -402,7 +402,7 @@ impl TeleLink {
     pub fn show_effect(&mut self, message: i64, key: String, art: Sticker, full: bool) {
         // What bursts out of an emoji can come again before the last one is over.
         let burst = !full && key.is_empty();
-        if !self.motion || ((full || burst) && !self.on("effects")) || !burst && self.live.shows.iter().any(|s| s.message == message && s.key == key && s.full == full) {
+        if !self.motion || (full && !self.on("effects")) || !burst && self.live.shows.iter().any(|s| s.message == message && s.key == key && s.full == full) {
             return;
         }
         // Telegram's own effect takes the place of the small one made here.

@@ -668,7 +668,7 @@ class Store(private val app: Application) {
     private fun play(c: Change.Effect) {
         // What bursts out of an emoji can come again before the last one is over.
         val burst = !c.full && c.key.isEmpty()
-        if (!Pace.on || (c.full || burst) && pref("effects") != "1") return
+        if (!Pace.on || c.full && pref("effects") != "1") return
         if (shows.size < 5 && (burst || shows.none { it.message == c.messageId && it.key == c.key && it.full == c.full })) shows += Show(++played, c.messageId, c.key, c.sticker, c.full)
     }
     val isPremium: Boolean get() { revision; return engine?.isPremium() == true }
