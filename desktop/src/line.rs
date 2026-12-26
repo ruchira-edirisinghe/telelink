@@ -1,9 +1,9 @@
 //! Sound and picture of a one-to-one call. TDLib rings the other side and agrees on the keys;
-//! NTgCalls does the rest on its own thread. There is no NTgCalls for Macs with an Intel processor.
+//! NTgCalls does the rest on its own thread. build.rs knows which computers it exists for.
 
-#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+#[cfg(calls)]
 mod engine;
-#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+#[cfg(not(calls))]
 #[path = "line/none.rs"]
 mod engine;
 
@@ -25,7 +25,7 @@ pub struct Ready {
     pub parameters: String,
 }
 
-#[cfg_attr(all(target_os = "macos", target_arch = "x86_64"), allow(dead_code))]
+#[cfg_attr(not(calls), allow(dead_code))]
 enum Order {
     Connect(Ready),
     Signal(Vec<u8>),

@@ -10,6 +10,13 @@ publish = false
 license = "GPL-3.0-or-later"
 repository = "https://github.com/ruchira-edirisinghe/telelink"
 
+# Moving stickers would crawl in a test build.
+[profile.dev.package]
+rasterlottie = { opt-level = 3 }
+rusty_vp9 = { opt-level = 3 }
+tiny-skia = { opt-level = 3 }
+tiny-skia-path = { opt-level = 3 }
+
 [profile.release]
 strip = true
 lto = "thin"

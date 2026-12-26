@@ -5,6 +5,7 @@ mod apikey;
 mod art;
 mod demo;
 mod emoji;
+mod film;
 mod engine;
 mod look;
 mod manage;
