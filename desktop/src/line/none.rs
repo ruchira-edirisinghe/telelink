@@ -7,6 +7,9 @@ use std::sync::atomic::AtomicBool;
 use telelink_core::CallProtocol;
 use tokio::sync::mpsc;
 
+#[cfg(windows)]
+const WHY: &str = "calls need the 64-bit version of TeleLink for Intel and AMD";
+#[cfg(not(windows))]
 const WHY: &str = "calls need a Mac with an Apple chip";
 
 pub fn protocol() -> Result<CallProtocol, String> {
