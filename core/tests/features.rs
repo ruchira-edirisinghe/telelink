@@ -147,7 +147,7 @@ fn stickers_come_from_the_account() {
     r.answer(&q, json!({"@type": "stickerSet", "stickers": [{"emoji": "😺", "width": 512, "height": 512, "format": {"@type": "stickerFormatTgs"}, "sticker": file(60, "/s.tgs")}]}));
     let s = r.wait("the sticker", |r| r.engine.stickers().sets[0].stickers.first().cloned());
     assert_eq!((s.format.as_str(), s.path.as_deref()), ("tgs", Some("/s.tgs")));
-    r.engine.send(7, Outgoing::Sticker { file: 60, width: 512, height: 512, emoji: s.emoji }, SendOptions { reply_to: 4, silent: true, at: 0 });
+    r.engine.send(7, Outgoing::Sticker { file: 60, width: 512, height: 512, emoji: s.emoji }, SendOptions { reply_to: 4, silent: true, ..Default::default() });
     let q = r.request("sendMessage");
     assert_eq!(q["input_message_content"]["sticker"]["sticker"]["id"], 60);
     assert_eq!((&q["reply_to"]["message_id"], &q["options"]["disable_notification"]), (&json!(4), &json!(true)));
@@ -636,4 +636,141 @@ fn downloads_follow_the_single_chat() {
     assert_eq!((e.auto_download(2).as_str(), e.auto_download(6).as_str()), ("never", "always"));
     e.set_auto_download(2, String::new());
     assert_eq!((e.auto_download(2).as_str(), e.auto_download(6).as_str()), ("", "always"));
+}
+
+fn styled(id: i64, text: &str, entities: Value) -> Value {
+    json!({"@type": "message", "id": id, "chat_id": 7, "sender_id": {"@type": "messageSenderUser", "user_id": 7}, "date": 5,
+        "content": {"@type": "messageText", "text": {"text": text, "entities": entities}}})
+}
+
+#[test]
+fn mentions_and_styles_survive() {
+    let r = Rig::new();
+    let kind = |k: &str| json!({"@type": format!("textEntityType{k}")});
+    r.push(json!({"@type": "updateNewMessage", "message": styled(3, "😀 @ravi see this secret", json!([
+        {"offset": 3, "length": 5, "type": kind("Mention")}, {"offset": 9, "length": 3, "type": kind("Bold")}, {"offset": 18, "length": 6, "type": kind("Spoiler")},
+        {"offset": 90, "length": 6, "type": kind("Bold")}, {"offset": 13, "length": 4, "type": {"@type": "textEntityTypeTextUrl", "url": "javascript:alert(1)"}}
+    ]))}));
+    let m = r.wait("the message", |r| r.engine.messages(7).pop());
+    let marks: Vec<_> = m.spans.iter().map(|s| (s.start, s.end, s.mark.clone())).collect();
+    assert_eq!(marks, [(3, 8, Mark::Name { name: "ravi".into() }), (9, 12, Mark::Bold), (18, 24, Mark::Spoiler)], "bad places and unsafe links are left out");
+    assert_eq!(r.engine.editable(7, 3), "😀 @ravi **see** this ||secret||");
+
+    r.push(json!({"@type": "updateChatLastMessage", "chat_id": 7, "last_message": styled(3, "a secret", json!([{"offset": 2, "length": 6, "type": kind("Spoiler")}])), "positions": []}));
+    let row = r.wait("the list", |r| r.engine.chat(7).filter(|c| c.preview.starts_with("a ")));
+    assert!(!row.preview.contains("secret"), "a spoiler stays covered in the list");
+}
+
+#[test]
+fn a_mention_shows_the_person() {
+    let r = Rig::new();
+    r.engine.open_name("@Ravi".into());
+    let q = r.request("searchPublicChat");
+    assert_eq!(q["username"], "Ravi");
+    r.answer(&q, json!({"@type": "chat", "id": 12, "type": {"@type": "chatTypePrivate", "user_id": 12}}));
+    assert_eq!(r.change("the card", |c| if let Change::Card { page } = c { Some(page.clone()) } else { None }), "person/12");
+}
+
+#[test]
+fn forwards_with_or_without_a_name() {
+    let r = Rig::new();
+    let sent = |how: ForwardOptions| {
+        r.sent.lock().unwrap().clear();
+        r.engine.forward(7, vec![5, 4], 9, how);
+        let q = r.request("forwardMessages");
+        (q["send_copy"] == true, q["remove_caption"] == true, q["message_ids"].clone())
+    };
+    assert_eq!(sent(ForwardOptions::default()), (false, false, json!([4, 5])));
+    assert_eq!(sent(ForwardOptions { hide_sender: true, ..Default::default() }), (true, false, json!([4, 5])));
+    assert_eq!(sent(ForwardOptions { hide_caption: true, ..Default::default() }), (true, true, json!([4, 5])));
+}
+
+#[test]
+fn pictures_can_be_spoilers() {
+    let r = Rig::new();
+    let picture = |n: u32| Outgoing::Photo { path: format!("/{n}.jpg"), caption: String::new(), width: 5, height: 5 };
+    r.engine.send(7, picture(1), SendOptions { spoiler: true, vanish: -1, ..Default::default() });
+    let c = r.request("sendMessage")["input_message_content"].clone();
+    assert_eq!((c["has_spoiler"].clone(), c["self_destruct_type"]["@type"].clone()), (json!(true), json!("messageSelfDestructTypeImmediately")));
+    r.engine.send_album(7, (0..11).map(picture).collect(), SendOptions::default());
+    assert_eq!(r.request("sendMessageAlbum")["input_message_contents"].as_array().unwrap().len(), 10);
+    r.engine.send(7, Outgoing::Text { text: "🎲".into() }, SendOptions::default());
+    r.wait("the dice", |r| r.sent.lock().unwrap().iter().any(|v| v["input_message_content"]["@type"] == "inputMessageDice").then_some(()));
+}
+
+#[test]
+fn a_topic_shows_only_its_own_messages() {
+    let r = Rig::new();
+    r.engine.open_chat(7);
+    r.engine.open_thread(7, 4, "Design".into());
+    let q = r.request("getForumTopicHistory");
+    let of = |id: i64, topic: i64| {
+        let mut m = styled(id, "hello", json!([]));
+        m["topic_id"] = json!({"@type": "messageTopicForum", "forum_topic_id": topic});
+        m
+    };
+    let whole = r.request("getChatHistory");
+    r.answer(&whole, json!({"@type": "messages", "messages": [of(1, 1)]}));
+    r.answer(&q, json!({"@type": "messages", "messages": [of(2, 4)]}));
+    r.push(json!({"@type": "updateNewMessage", "message": of(3, 1)}));
+    r.push(json!({"@type": "updateNewMessage", "message": of(5, 4)}));
+    r.wait("the topic", |r| (r.engine.messages(7).iter().map(|m| m.id).collect::<Vec<_>>() == [2, 5]).then_some(()));
+    r.engine.send_text(7, "hi".into());
+    assert_eq!(r.request("sendMessage")["topic_id"]["forum_topic_id"], 4);
+    r.engine.close_thread(7);
+    assert!(r.engine.thread(7).is_none() && r.engine.messages(7).is_empty());
+}
+
+#[test]
+fn links_open_inside_or_ask_first() {
+    let r = Rig::new();
+    r.engine.open_link("https://example.org/a".into(), "example.org/a".into());
+    r.change("the page", |c| matches!(c, Change::Browse { url } if url == "https://example.org/a").then_some(()));
+    r.engine.open_link("https://evil.example/".into(), "https://bank.example".into());
+    r.change("the question", |c| matches!(c, Change::Web { url } if url.contains("evil")).then_some(()));
+    r.engine.open_link("https://t.me/+abc".into(), String::new());
+    let q = r.request("getInternalLinkType");
+    r.answer(&q, json!({"@type": "internalLinkTypeChatInvite", "invite_link": "https://t.me/+abc"}));
+    let q = r.request("checkChatInviteLink");
+    r.answer(&q, json!({"@type": "chatInviteLinkInfo", "chat_id": 0, "title": "Travellers", "member_count": 12, "type": {"@type": "inviteLinkChatTypeSupergroup"}}));
+    let i = r.change("the invitation", |c| if let Change::Invited { invite } = c { Some(invite.clone()) } else { None });
+    assert_eq!((i.title.as_str(), i.members, i.channel), ("Travellers", 12, false));
+    assert!(!r.sent.lock().unwrap().iter().any(|v| v["@type"] == "joinChatByInviteLink"), "nobody joins by a click alone");
+}
+
+#[test]
+fn locked_chats_tell_nothing() {
+    let r = Rig::new();
+    r.engine.lock_chat(7, true);
+    r.push(json!({"@type": "updateChatLastMessage", "chat_id": 7, "last_message": styled(3, "private", json!([])), "positions": []}));
+    r.push(json!({"@type": "updateNotificationGroup", "type": {"@type": "notificationGroupTypeMessages"}, "chat_id": 7, "total_count": 1, "notification_sound_id": "-1",
+        "added_notifications": [{"type": {"@type": "notificationTypeNewMessage", "show_preview": true, "message": styled(3, "private", json!([]))}}]}));
+    let text = r.change("the notification", |c| if let Change::Notify { text, .. } = c { Some(text.clone()) } else { None });
+    let row = r.engine.chat(7).unwrap();
+    assert!(row.locked && row.preview == "Locked chat" && text == "New message", "{row:?} {text}");
+}
+
+#[test]
+fn every_page_about_a_group_opens() {
+    let e = Engine::with(config(true), Arc::<Log>::default(), None);
+    let mut todo = vec!["root".to_owned(), "chat/2".into(), "chat/7".into(), "person/6/2".into(), "member/2/6".into(), "message/2/3".into(), "scheduled/2".into(), "speaker/2".into(), "requests/2".into(), "set/1".into(), "session/2".into()];
+    let mut i = 0;
+    while i < todo.len() {
+        e.open_settings(todo[i].clone());
+        let page = e.settings_page(todo[i].clone());
+        assert!(i == 0 || page.title != "Settings", "{}", todo[i]);
+        for r in page.sections.into_iter().flat_map(|s| s.rows) {
+            if let RowKind::Link { page: to } = r.kind
+                && !to.contains(':')
+                && !todo.contains(&to)
+            {
+                todo.push(to);
+            }
+        }
+        i += 1;
+    }
+    assert!(todo.len() > 60, "{}", todo.len());
+    e.set_setting("perms/2".into(), "perms/2/can_send_polls".into(), vec!["0".into()]);
+    let polls = e.settings_page("perms/2".into()).sections[0].rows.iter().find(|r| r.id.ends_with("polls")).unwrap().kind.clone();
+    assert_eq!(polls, RowKind::Toggle { on: false });
 }

@@ -28,6 +28,17 @@ fn blank(chat_id: i64, id: i64, sender: &str, outgoing: bool, time: i64) -> Mess
         media: None,
         reply: None,
         reactions: vec![],
+        spans: vec![],
+        spoiler: false,
+        above: false,
+        origin: 0,
+        origin_message: 0,
+        album: 0,
+        pinned: false,
+        views: 0,
+        answers: 0,
+        thread: false,
+        signature: String::new(),
         forwarded: None,
         edited: false,
         link: None,
@@ -37,7 +48,8 @@ fn blank(chat_id: i64, id: i64, sender: &str, outgoing: bool, time: i64) -> Mess
     }
 }
 
-pub fn add(s: &mut State, chat_id: i64, id: i64, what: &Outgoing, reply_to: i64, outgoing: bool) {
+pub fn add(s: &mut State, chat_id: i64, id: i64, what: &Outgoing, how: &SendOptions, outgoing: bool) {
+    let reply_to = how.reply_to;
     let time = now();
     let Some(title) = s.chats.get(&chat_id).map(|c| c.title.clone()) else { return };
     let mut m = blank(chat_id, id, if outgoing { "" } else { &title }, outgoing, time);
@@ -86,6 +98,10 @@ pub fn add(s: &mut State, chat_id: i64, id: i64, what: &Outgoing, reply_to: i64,
             let options = options.map(|text| PollOption { text, percent: 0, chosen: false }).collect();
             m.poll = Some(Poll { question, options, voters: 0, closed: false, multiple });
         }
+    }
+    if matches!(m.body, Body::Photo | Body::Video | Body::Gif) {
+        (m.spoiler, m.above) = (how.spoiler, how.above);
+        m.once = how.vanish != 0;
     }
     m.reply = s.messages.get(&chat_id).and_then(|l| l.get(&reply_to)).map(|r| Reply {
         message_id: reply_to,
@@ -155,6 +171,13 @@ impl Server {
             "setBio" => self.kept.insert("bio".into(), r["bio"].clone()),
             "setBirthdate" => self.kept.insert("birthday".into(), r["birthdate"].clone()),
             "setUsername" => self.kept.insert("username".into(), r["username"].clone()),
+            "setChatPermissions" => self.kept.insert(format!("may{}", r["chat_id"]), r["permissions"].clone()),
+            "setChatAvailableReactions" => self.kept.insert(format!("hearts{}", r["chat_id"]), r["available_reactions"].clone()),
+            "setChatNotificationSettings" => self.kept.insert(format!("notify{}", r["chat_id"]), r["notification_settings"].clone()),
+            "setChatMemberStatus" => self.kept.insert(format!("member{}", r["member_id"]["user_id"]), r["status"].clone()),
+            "setChatDescription" => self.kept.insert(format!("about{}", r["chat_id"]), r["description"].clone()),
+            "setChatSlowModeDelay" => self.kept.insert("slow".into(), r["slow_mode_delay"].clone()),
+            "setOption" => self.kept.insert(format!("option{}", r["name"]), r["value"].clone()),
             "terminateAllOtherSessions" => self.kept.insert("alone".into(), json!(true)),
             _ => None,
         };
@@ -172,7 +195,8 @@ impl Server {
                 json!({"first_name": name["first_name"], "last_name": name["last_name"], "phone_number": "94700000000",
                     "usernames": {"editable_username": or("username".into(), json!("sample"))}})
             }
-            "getUserFullInfo" if r["user_id"] == 1 => json!({"bio": {"text": "Early trains, late sunsets"}}),
+            "getUserFullInfo" if r["user_id"] == 1 => json!({"bio": {"text": "Early trains, late sunsets"}, "group_in_common_count": 2}),
+            "getOption" => or(format!("option{}", r["name"]), json!({})),
             "getUserFullInfo" => json!({"bio": {"text": or("bio".into(), json!(""))}, "birthdate": or("birthday".into(), Value::Null)}),
             "getUserProfilePhotos" if r["user_id"] == 5 => json!({"photos": self.pictures.iter().map(|(id, path)| json!({"id": id, "added_date": id / 1000, "sizes": [{
                 "width": 640, "photo": {"@type": "file", "id": -id, "size": 1, "local": {"path": path, "is_downloading_completed": true, "downloaded_size": 1}}
@@ -203,6 +227,46 @@ impl Server {
                     "type": {"@type": "backgroundTypeFill", "fill": {"@type": "backgroundFillFreeformGradient", "colors": c}}
                 })).collect::<Vec<_>>()})
             }
+            "getUser" => json!({"id": r["user_id"], "first_name": "", "last_name": ""}),
+            "getChat" => json!({"id": r["chat_id"], "permissions": or(format!("may{}", r["chat_id"]), json!({
+                "can_send_basic_messages": true, "can_send_photos": true, "can_send_videos": true, "can_send_documents": true, "can_send_audios": true, "can_send_voice_notes": true,
+                "can_send_video_notes": true, "can_send_polls": true, "can_send_other_messages": true, "can_add_link_previews": true, "can_react_to_messages": true, "can_invite_users": true
+            })), "available_reactions": or(format!("hearts{}", r["chat_id"]), json!({"@type": "chatAvailableReactionsAll"})),
+                "notification_settings": or(format!("notify{}", r["chat_id"]), json!({"use_default_mute_for": true, "use_default_sound": true, "sound_id": "-1", "use_default_show_preview": true, "use_default_disable_pinned_message_notifications": true, "use_default_disable_mention_notifications": true}))}),
+            "getSupergroupFullInfo" => json!({"@type": "supergroupFullInfo", "description": or(format!("about{}", r["supergroup_id"]), json!("Everything about the new app")), "administrator_count": 2, "can_hide_members": true, "is_all_history_available": true, "slow_mode_delay": or("slow".into(), json!(0))}),
+            "getSupergroupMembers" | "searchChatMembers" => {
+                let member = |id: i64, status: &str| json!({"member_id": {"@type": "messageSenderUser", "user_id": id}, "tag": "", "status": {"@type": status}});
+                let word = r["query"].as_str().or(r["filter"]["query"].as_str()).unwrap_or_default().to_lowercase();
+                let named = [(5, "you", "chatMemberStatusCreator"), (4, "kasun", "chatMemberStatusAdministrator"), (6, "asha", "chatMemberStatusMember"), (1, "nimal", "chatMemberStatusMember"), (3, "dilini", "chatMemberStatusMember"), (9, "ravi", "chatMemberStatusMember"), (12, "malsha", "chatMemberStatusMember")];
+                let admins = parse::kind(&r["filter"]).ends_with("Administrators");
+                let some = matches!(parse::kind(&r["filter"]), "supergroupMembersFilterBanned" | "supergroupMembersFilterRestricted");
+                json!({"members": named.iter().filter(|m| m.1.starts_with(&word) && !some && (!admins || m.2 != "chatMemberStatusMember")).map(|m| member(m.0, m.2)).collect::<Vec<_>>()})
+            }
+            "getChatMember" => {
+                let id = parse::int(&r["member_id"]["user_id"]);
+                let plain = json!({"@type": match id { 5 => "chatMemberStatusCreator", 4 => "chatMemberStatusAdministrator", _ => "chatMemberStatusMember" }, "can_be_edited": true,
+                    "rights": {"can_change_info": true, "can_delete_messages": true, "can_invite_users": true, "can_pin_messages": true}});
+                json!({"member_id": r["member_id"], "status": or(format!("member{id}"), plain)})
+            }
+            "getForumTopics" => {
+                let topic = |(id, name, new, pinned): (i64, &str, i64, bool)| {
+                    let said = ["Good morning everyone", "The colours look much better now", "the build is ready"][id as usize - 1];
+                    json!({"info": {"forum_topic_id": id, "name": name}, "unread_count": new, "is_pinned": pinned, "last_message": {"content": {"@type": "messageText", "text": {"text": said}}}})
+                };
+                let all: Vec<Value> = [(1, "General", 0, true), (2, "Design", 3, false), (3, "Releases", 0, false)].into_iter().map(topic).collect();
+                json!({"topics": all})
+            }
+            "getChatInviteLinks" if r["is_revoked"] != true => json!({"invite_links": [{"invite_link": "https://t.me/+SampleLink", "is_primary": true, "member_count": 21}]}),
+            "getChatEventLog" => json!({"events": [
+                {"date": now() - 3000, "member_id": {"user_id": 4}, "action": {"@type": "chatEventTitleChanged", "new_title": "Project team"}},
+                {"date": now() - 9000, "member_id": {"user_id": 6}, "action": {"@type": "chatEventMemberInvited", "user_id": 12}}
+            ]}),
+            "getGroupsInCommon" => json!({"chat_ids": [2, 13]}),
+            "getMessageAddedReactions" => json!({"reactions": [{"type": {"emoji": "🔥"}, "sender_id": {"user_id": 5}, "date": now() - 600}]}),
+            "getMessageReadDate" => json!({"@type": "messageReadDateRead", "read_date": now() - 900}),
+            "getChatScheduledMessages" => json!({"messages": [{"id": 1, "scheduling_state": {"send_date": now() + 7200}, "content": {"@type": "messageText", "text": {"text": "Happy birthday!"}}}]}),
+            "getInstalledStickerSets" | "getTrendingStickerSets" => json!({"sets": [{"id": "1", "title": "Sunny days", "name": "SunnyDays", "size": 24, "is_installed": what == "getInstalledStickerSets"}]}),
+            "searchHashtags" => json!({"hashtags": ["travel", "trains"]}),
             k if k.starts_with("get") => json!({}),
             _ => json!({"@type": "ok"}),
         }
@@ -255,7 +319,7 @@ pub fn state(account: u8) -> State {
         if id != 5 {
             // Two of them are strangers, and one of those looks like spam.
             let seen = match id { 6 | 9 => time, 12 => -2, 16 => 0, _ => -1 };
-            s.users.insert(id, UserRec { name: title.into(), online, seen, contact: id < 14, bot: id == 16, username: if id == 16 { "trip_helper_bot".into() } else { String::new() }, ..Default::default() });
+            s.users.insert(id, UserRec { name: title.into(), online, seen, contact: id < 14, bot: id == 16, username: match id { 16 => "trip_helper_bot".into(), 1 => "nimal_sample".into(), 4 => "kasun_sample".into(), 6 => "asha_sample".into(), _ => String::new() }, ..Default::default() });
             if let Some(c) = s.chats.get_mut(&id).filter(|_| id == 14 || id == 15) {
                 (c.stranger, c.pitch) = (Some(Default::default()), crate::spam::pitch(preview));
             }
@@ -350,6 +414,29 @@ pub fn state(account: u8) -> State {
     group(2, 8, &[(6, "Asha", "the build is ready", 24)]);
     group(8, 1, &[(17, "Amma", "Dinner is at seven", 1520), (18, "Thaththa", "I will bring the dessert", 1510)]);
     group(8, 8, &[(17, "Amma", "call me tonight", 1500)]);
+    if let Some(all) = s.messages.get_mut(&2) {
+        let style = |m: &mut MessageRow, text: &str, marks: &[(&str, Mark)]| {
+            m.text = text.into();
+            m.spans = marks.iter().filter_map(|(part, mark)| {
+                let start = text[..text.find(part)?].encode_utf16().count() as u32;
+                Some(Span { start, end: start + part.encode_utf16().count() as u32, mark: mark.clone() })
+            }).collect();
+        };
+        if let Some(m) = all.get_mut(&3) {
+            style(m, "@asha_sample please have a look before lunch. It is important #design", &[("@asha_sample", Mark::Name { name: "asha_sample".into() }), ("before lunch", Mark::Bold), ("#design", Mark::Hashtag)]);
+            m.pinned = true;
+        }
+        if let Some(m) = all.get_mut(&5) {
+            style(m, "The colours look much better now. The surprise is a new icon", &[("much better", Mark::Italic), ("a new icon", Mark::Spoiler)]);
+        }
+        if let Some(m) = all.get_mut(&8) {
+            style(m, "the build is ready", &[]);
+        }
+    }
+    if let Some(c) = s.chats.get_mut(&2) {
+        (c.supergroup, c.mentions) = (2, 1);
+    }
+    s.groups.insert(2, json!({"id": 2, "status": {"@type": "chatMemberStatusCreator", "is_member": true}, "is_forum": true, "usernames": null}));
     s.admins.insert(2, [(4, "admin".to_owned()), (6, "owner".to_owned())].into());
     s.admins.insert(8, [(17, "admin".to_owned())].into());
     let look = |accent: u32, mine: [u32; 2], colors: [u32; 4]| json!({"accent_color": accent,
