@@ -16,7 +16,7 @@ sort-ascending star selection-all tag text-b text-italic text-strikethrough text
 BOLD = "check checks clock pencil-simple warning-circle".split()
 FILL = """address-book archive bell bell-slash bookmark-simple star check-circle device-mobile file folder globe hard-drives key lightning lock map-pin
 music-note palette pause push-pin question shield-check sign-out sticker user-circle balloon camera-rotate chat-circle closed-captioning confetti fire gear-six heart image microphone microphone-slash
-paper-plane-tilt phone phone-disconnect play screencast sparkle speaker-high tag thumbs-up user-focus users video-camera
+paper-plane-tilt phone phone-disconnect play screencast sparkle speaker-high seal-check tag thumbs-up user-focus users video-camera
 video-camera-slash""".split()
 
 
