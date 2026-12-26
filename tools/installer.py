@@ -1,14 +1,13 @@
-"""Makes the Windows installer from a release build. Needs Inno Setup 6, Visual Studio's C++ tools and Pillow.
+"""Makes the Windows installer from a release build. Needs Inno Setup 6.7 and Visual Studio's C++ tools.
+Its pictures are in installer/art, made by tools/installer-art.py.
 
     cargo build --release -p telelink-desktop
     py tools/installer.py                   for 64-bit Intel and AMD, from target/release
     py tools/installer.py x86 <folder>      for 32-bit Windows, from the folder with telelink.exe and tdjson.dll
     py tools/installer.py arm64 <folder>    for ARM
 """
-import os, re, subprocess, sys, tempfile
+import os, re, subprocess, sys
 from pathlib import Path
-
-from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 ARCH = sys.argv[1] if len(sys.argv) > 1 else "x64"
@@ -36,19 +35,6 @@ if "GITHUB_ACTIONS" not in os.environ and str(Path.home()).encode() in (BUILD / 
     sys.exit(f"The program names your own folder. Build it again with RUSTFLAGS=--remap-path-prefix={Path.home()}=home and CFLAGS=/d1trimfile:{Path.home()}")
 version = re.search(r'^version = "(.+)"', (ROOT / "Cargo.toml").read_text(encoding="utf-8"), re.M)[1]
 
-with tempfile.TemporaryDirectory() as work:
-    def picture(name, size, source, share):
-        page = Image.new("RGB", size, "#0E2725")
-        art = Image.open(ROOT / source).convert("RGBA")
-        art.thumbnail((int(size[0] * share), size[1]), Image.LANCZOS)
-        page.paste(art, ((size[0] - art.width) // 2, (size[1] - art.height) // 2), art)
-        page.save(Path(work) / name)
-
-    picture("side.bmp", (492, 942), "assets/art/art_welcome.webp", 0.94)
-    icon = Image.open(ROOT / "assets/brand/icon.png").convert("RGBA").resize((174, 174), Image.LANCZOS)
-    small = Image.new("RGB", icon.size, "white")
-    small.paste(icon, (0, 0), icon)
-    small.save(Path(work) / "small.bmp")
-    set_ = {"Version": version, "Arch": ARCH, "Build": BUILD, "Runtime": runtime, "Work": work, "Out": OUT}
-    subprocess.run([compiler, "/Qp", *(f"/D{k}={v}" for k, v in set_.items()), ROOT / "installer/telelink.iss"], check=True)
+set_ = {"Version": version, "Arch": ARCH, "Build": BUILD, "Runtime": runtime, "Out": OUT}
+subprocess.run([compiler, "/Qp", *(f"/D{k}={v}" for k, v in set_.items()), ROOT / "installer/telelink.iss"], check=True)
 print(OUT / f"TeleLink-Setup-{version}-{ARCH}.exe")

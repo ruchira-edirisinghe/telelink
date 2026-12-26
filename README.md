@@ -181,7 +181,8 @@ and `keyPassword`. Git ignores that file. `./gradlew assembleRelease` makes the 
 its forms.
 
 The Windows installer needs [Inno Setup 6](https://jrsoftware.org/isinfo.php): `py tools/installer.py` puts it
-into `dist`. It installs for one user, without administrator rights. `bash tools/windows-tdlib.sh x64` builds TDLib, and
+into `dist`. It installs for one user, without administrator rights, and shows on its pages what TeleLink uses and what goes
+where. `py tools/installer-art.py` draws the pictures for it. `bash tools/windows-tdlib.sh x64` builds TDLib, and
 `x86` or `arm64` do it for the other computers. The Windows check on GitHub builds and tries all three.
 
 On a Mac, `bash tools/macos-tdlib.sh` builds TDLib and `bash tools/macos-part.sh` the app for that Mac's processor.
