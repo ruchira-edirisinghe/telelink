@@ -24,12 +24,12 @@ codesign --force --options runtime $stamp --entitlements installer/macos/entitle
 codesign --verify --deep --strict --verbose=2 "$app"
 
 ln -s /Applications "$stage/Applications"
-rm -f "dist/TeleLink-$version.dmg"
-# macOS sometimes still holds on to the new disk image and says that it is busy.
+# macOS sometimes says that the disk image is busy, while making it or while checking it. Then both start over.
+dmg="dist/TeleLink-$version.dmg"
 for try in 1 2 3; do
-    hdiutil create -ov -volname TeleLink -srcfolder "$stage" -fs HFS+ -format ULMO "dist/TeleLink-$version.dmg" && break
+    hdiutil create -ov -volname TeleLink -srcfolder "$stage" -fs HFS+ -format ULMO "$dmg" && hdiutil verify "$dmg" && break
+    echo "The disk image failed, try $try of 3" >&2
     [ $try -lt 3 ] || exit 1
     sleep 10
 done
-hdiutil verify -quiet "dist/TeleLink-$version.dmg"
-shasum -a 256 "dist/TeleLink-$version.dmg"
+shasum -a 256 "$dmg"
