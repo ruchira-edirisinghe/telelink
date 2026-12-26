@@ -325,6 +325,9 @@ pub fn state(account: u8) -> State {
             }
         }
     }
+    if let Some(c) = s.chats.get_mut(&10) {
+        (c.order, c.archive_order) = (0, c.time);
+    }
     s.members = [(2, 24), (8, 6), (13, 12), (7, 18_240), (10, 3_105)].into();
     for (id, n) in [(2, 5), (8, 2)] {
         if let Some(c) = s.chats.get_mut(&id) {

@@ -786,6 +786,13 @@ impl Engine {
     }
 
     pub fn archive_chat(&self, chat_id: i64, on: bool) {
+        if self.inner.config.demo {
+            if let Some(c) = lock(&self.inner.state).chats.get_mut(&chat_id) {
+                (c.order, c.archive_order) = if on { (0, c.time) } else { (c.time, 0) };
+                c.pinned = false;
+            }
+            return self.inner.emit(Change::Chats);
+        }
         let list = if on { "chatListArchive" } else { "chatListMain" };
         self.inner.ask("send", json!({"@type": "addChatToList", "chat_id": chat_id, "chat_list": {"@type": list}}));
     }
@@ -1679,6 +1686,14 @@ impl Inner {
         }));
     }
 
+    /// Telegram tells nothing about archived chats unless it is asked for them.
+    fn load_archive(&self) {
+        self.send(json!({
+            "@type": "loadChats", "chat_list": {"@type": "chatListArchive"}, "limit": 100,
+            "@extra": {"about": "archive"}
+        }));
+    }
+
     fn run(&self) {
         let _ = self.thread.set(std::thread::current().id());
         let mut since = None;
@@ -1799,6 +1814,10 @@ impl Inner {
                 self.load_chats();
                 None
             }
+            "ok" if v["@extra"]["about"] == "archive" => {
+                self.load_archive();
+                None
+            }
             _ => self.on_update(v),
         };
         if let Some(change) = change {
@@ -1914,6 +1933,7 @@ impl Inner {
         let about = v["@extra"]["about"].as_str().unwrap_or_default();
         if about == "chats" {
             // This is how TDLib says that there are no more.
+            self.load_archive();
             return self.setup_chats_done();
         }
         if !matches!(about, "login" | "send" | "call") {

@@ -574,6 +574,7 @@ fn the_first_loading_ends_and_happens_once() {
     r.wait("the start", |r| r.engine.setup().running.then_some(()));
     let q = r.request("loadChats");
     r.answer(&q, json!({"@type": "error", "code": 404, "message": "Not Found"}));
+    r.wait("the archive", |r| r.sent.lock().unwrap().iter().find(|v| v["@type"] == "loadChats" && v["chat_list"]["@type"] == "chatListArchive").cloned());
     let q = r.request("getChatHistory");
     let before = r.engine.setup().percent;
     r.answer(&q, json!({"@type": "messages", "messages": [photo(1)]}));
