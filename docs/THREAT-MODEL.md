@@ -48,6 +48,7 @@ Telegram's servers are trusted with ordinary chats, because that is how Telegram
 | Another program or a website talks to the assistants' door | It listens on this computer only, on a random port. Both sides prove that they know a secret made at every start, which lies in the user's own folder and never crosses the connection. | `mcp/src/link.rs` |
 | Private text ends up in logs | TDLib's log is set to fatal errors only. | `tdjson.rs` |
 | A dependency has a known hole or is swapped | Fixed versions with checksums, a check against the RustSec database for every change and every week, and pinned build steps. | `Cargo.lock`, `deny.toml`, `.github/` |
+| A forged answer to the search for updates | It travels over HTTPS. Only the version and the name of a file are read from it, and only plain ones; the address is always our own page at GitHub. It opens in the browser: TeleLink never downloads or installs anything itself. | `updates.rs` |
 | Bad code gets into the app | `main` takes changes only through pull requests that pass the checks. Pushes with secrets are blocked. | GitHub rules |
 
 ## What is left

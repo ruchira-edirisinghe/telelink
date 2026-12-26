@@ -8,7 +8,7 @@ TeleLink is an independent app for using your Telegram account on Android, Windo
 
 - The developer runs no server and receives none of your data.
 - There are no trackers, no analytics and no ads of our own. Telegram shows sponsored messages in some channels, and its terms require every app to show them.
-- The app talks to Telegram, and during a call to the person you are calling. Nobody else, unless you connect an AI assistant on your computer yourself.
+- The app talks to Telegram, and during a call to the person you are calling. Once a day it also asks GitHub for the newest version, which you can switch off. Nobody else, unless you connect an AI assistant on your computer yourself.
 - The developer never uses your messages to train AI.
 
 ## What goes to Telegram
@@ -53,6 +53,10 @@ TeleLink on a computer can let an AI assistant on your computer, one that speaks
 - Your rules, saved names, guides, away replies and who got one are kept on your computer, encrypted.
 - Files an assistant saves for you go to the TeleLink folder in your Downloads, not encrypted.
 - Away replies and urgent alarms are made on your computer, without any assistant.
+
+## New versions
+
+Once a day, and when you choose **Settings, Updates, Search for updates**, TeleLink asks GitHub which version is the newest. The question holds nothing about you, your account or your chats. As with every connection, GitHub sees your IP address, and [its privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) applies. Switch off **Tell me about new versions** and TeleLink only asks when you want it. Nothing is downloaded or installed by itself.
 
 ## Links
 
