@@ -32,6 +32,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.exifinterface.media.ExifInterface
 import com.airbnb.lottie.compose.LottieAnimation
@@ -102,19 +104,21 @@ fun StickerView(path: String?, thumb: String?, format: String, label: String, mo
                 LottieAnimation(made, modifier, isPlaying = moving, iterations = if (moving) LottieConstants.IterateForever else 1)
             }
         }
-        format == "webm" -> if (moving) Clip(path, modifier, clear = true) else Picture(thumb, label, modifier, edge, ContentScale.Fit)
+        // The phone's own player would show a black box around it.
+        format == "webm" -> androidx.compose.foundation.layout.BoxWithConstraints(modifier.semantics { contentDescription = label }, androidx.compose.ui.Alignment.Center) {
+            FilmView(uniffi.telelink_core.Sticker(0, path, 0, thumb, 0u, 0u, "", format, 0, false, false, 0u, 0), minOf(maxWidth, maxHeight), moving = moving) { Picture(thumb, null, Modifier.fillMaxSize(), edge, ContentScale.Fit) }
+        }
         else -> Picture(path, label, modifier, edge, ContentScale.Fit)
     }
 }
 
-/** A silent looping clip, for GIFs, video stickers and round video messages. */
+/** A silent looping clip, for GIFs and round video messages. */
 @Composable
-fun Clip(path: String, modifier: Modifier = Modifier, sound: Boolean = false, clear: Boolean = false, done: () -> Unit = {}) {
+fun Clip(path: String, modifier: Modifier = Modifier, sound: Boolean = false, done: () -> Unit = {}) {
     val player = remember(path) { MediaPlayer() }
     DisposableEffect(path) { onDispose { player.release() } }
     AndroidView({ context ->
         TextureView(context).apply {
-            isOpaque = !clear
             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                 override fun onSurfaceTextureAvailable(s: SurfaceTexture, w: Int, h: Int) {
                     runCatching {

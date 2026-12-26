@@ -70,13 +70,18 @@ private object Every {
     suspend fun read() { if (groups.isEmpty()) groups = withContext(Dispatchers.Default) { emojiGroups().map { g -> g.copy(all = g.all.filter { can(it.text) }) }.filter { it.all.isNotEmpty() } } }
 }
 
+/** Tabs that are not packs. Telegram's numbers for packs never come near these. */
+private const val RECENT = 0L
+private const val FAVOURITES = Long.MIN_VALUE
+private const val EVERY = Long.MIN_VALUE + 1
+
 /** Stays on the shelf that was used last. */
 private var lastShelf = 0
 private val signs = listOf("😀", "👋", "🐻", "🍔", "⚽", "🚗", "💡", "❤️", "🏁")
 
 /** Emoji, stickers and GIFs in one place under the message field. */
 @Composable
-fun Picker(store: Store, type: (String) -> Unit, erase: () -> Unit, send: (Outgoing) -> Unit) {
+fun Picker(store: Store, type: (String) -> Unit, custom: (uniffi.telelink_core.CustomEmoji) -> Unit, erase: () -> Unit, send: (Outgoing) -> Unit) {
     var shelf by remember { mutableIntStateOf(lastShelf) }
     LaunchedEffect(shelf) { lastShelf = shelf }
     Column(Modifier.fillMaxWidth().height(340.dp).lifted(RoundedCornerShape(26.dp)).clip(RoundedCornerShape(26.dp)).background(look.solid)) {
@@ -93,8 +98,12 @@ fun Picker(store: Store, type: (String) -> Unit, erase: () -> Unit, send: (Outgo
         }
         AnimatedContent(shelf, transitionSpec = { fadeIn() togetherWith fadeOut() }) { s ->
             when (s) {
-                0 -> EmojiShelf(store, type)
-                1 -> StickerShelfView(store) { send(Outgoing.Sticker(it.file, it.width, it.height, it.emoji)) }
+                0 -> EmojiShelf(store, type, custom)
+                1 -> StickerShelfView(store) {
+                    // Telegram would refuse it, so it is said here.
+                    if (it.premium && !store.isPremium) store.problem = "Telegram lets only accounts with Premium send this sticker."
+                    else send(Outgoing.Sticker(it.file, it.width, it.height, it.emoji))
+                }
                 else -> GifShelfView(store) { send(Outgoing.Gif(it.file, it.width, it.height, it.seconds)) }
             }
         }
@@ -106,8 +115,15 @@ private fun Look(words: String, hint: String, change: (String) -> Unit) =
     Field(words, hint, Modifier.padding(horizontal = 8.dp).fillMaxWidth().clip(CircleShape).background(look.muted.copy(alpha = .12f)), R.drawable.ic_magnifying_glass, change = change)
 
 @Composable
-private fun EmojiShelf(store: Store, type: (String) -> Unit) {
+private fun EmojiShelf(store: Store, type: (String) -> Unit, custom: (uniffi.telelink_core.CustomEmoji) -> Unit) {
     LaunchedEffect(Unit) { Every.read() }
+    var own by remember { mutableStateOf(false) }
+    if (store.isPremium) LaunchedEffect(Unit) { store.loadEmojiShelf() }
+    val sets = if (store.isPremium) store.emojiShelf() else emptyList()
+    if (own && sets.isNotEmpty()) return Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(6.dp, 0.dp)) { Chip("Telegram's emoji") { own = false } }
+        CustomEmoji(store, emptyList(), Modifier.weight(1f)) { id, plain -> if (plain.isNotEmpty()) custom(uniffi.telelink_core.CustomEmoji(id = id, emoji = plain)) }
+    }
     var words by remember { mutableStateOf("") }
     // Read once, so the row does not move under the finger.
     val recent = remember { store.recentEmoji().filter(Every::can) }
@@ -123,6 +139,7 @@ private fun EmojiShelf(store: Store, type: (String) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Look(words, "Search emoji") { words = it }
         if (words.isBlank()) Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp)) {
+            if (sets.isNotEmpty()) Box(Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Tab) { own = true }.semantics { contentDescription = "Custom emoji" }, Alignment.Center) { Icon(R.drawable.ic_star_fill, null, look.accent, 19.dp) }
             groups.forEachIndexed { i, g ->
                 Box(
                     Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(12.dp)).background(look.accent.copy(alpha = if (i == now) .18f else 0f))
@@ -132,7 +149,7 @@ private fun EmojiShelf(store: Store, type: (String) -> Unit) {
         }
         LazyVerticalGrid(GridCells.Adaptive(44.dp), Modifier.fillMaxSize(), grid, PaddingValues(8.dp, 2.dp, 8.dp, 10.dp)) {
             @Composable
-            fun one(e: String, name: String) = Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(12.dp)).clickable { tap(e) }.semantics { contentDescription = name }, Alignment.Center) { Txt(e, size = 28, lines = 1) }
+            fun one(e: String, name: String) = Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(12.dp)).clickable { tap(e) }.semantics { contentDescription = name }, Alignment.Center) { Emoji(store, e, e, 32.dp) }
             fun title(text: String) = item(span = { GridItemSpan(maxLineSpan) }, contentType = "title") { Txt(text, Modifier.padding(6.dp, 8.dp, 6.dp, 3.dp), 13, FontWeight.SemiBold, look.muted) }
             if (words.isNotBlank()) items(found, contentType = { "emoji" }) { one(it.text, it.name) }
             else {
@@ -151,19 +168,30 @@ private fun Nothing(text: String) = Box(Modifier.fillMaxSize().padding(24.dp), A
 private fun StickerShelfView(store: Store, send: (Sticker) -> Unit) {
     val shelf = store.stickers
     LaunchedEffect(Unit) { store.loadStickers() }
-    var set by remember { mutableStateOf(0L) }
-    val shown = when (set) {
-        0L -> shelf.recent.ifEmpty { shelf.favourites }
-        1L -> shelf.favourites
+    var set by remember { mutableStateOf(RECENT) }
+    var words by remember { mutableStateOf("") }
+    LaunchedEffect(words) { if (words.isNotBlank()) { delay(400); store.findStickers(words.trim()) } }
+    val search = if (words.isBlank()) null else store.foundStickers()?.takeIf { it.words == words.trim() }
+    LaunchedEffect(set, shelf.sets.size) { if (set == EVERY) store.loadEverySticker() }
+    val shown = when {
+        words.isNotBlank() -> search?.stickers.orEmpty()
+        set == RECENT -> shelf.recent
+        set == FAVOURITES -> shelf.favourites
+        set == EVERY -> store.everySticker
         else -> shelf.sets.find { it.id == set }?.stickers.orEmpty()
     }
     LaunchedEffect(set, shelf.sets.size) {
-        if (set == 0L && shelf.recent.isEmpty() && shelf.favourites.isEmpty()) shelf.sets.firstOrNull()?.let { set = it.id }
-        if (set > 1L && shown.isEmpty()) store.loadSet(set)
+        if (set == RECENT && shelf.recent.isEmpty() && shelf.sets.isNotEmpty()) set = EVERY
+        if (set != RECENT && set != EVERY && set != FAVOURITES) store.loadSet(set)
     }
-    LaunchedEffect(shown.map { it.file }) { store.want(shown.take(60).flatMap { listOf(it.thumbFile, it.file) }) }
+    val grid = rememberLazyGridState()
+    LaunchedEffect(set, words) { grid.scrollToItem(0) }
+    // Only what is near the screen is fetched; a library can hold thousands.
+    val near by remember { derivedStateOf { grid.firstVisibleItemIndex / 30 } }
+    LaunchedEffect(shown.size, set, near) { store.want(shown.drop(near * 30).take(90).flatMap { listOf(it.thumbFile, it.file) }) }
     Column(Modifier.fillMaxSize()) {
-        LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(8.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Look(words, "Search stickers and packs") { words = it }
+        if (words.isBlank()) LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(8.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             @Composable
             fun tab(id: Long, name: String) {
                 val on = set == id
@@ -171,19 +199,26 @@ private fun StickerShelfView(store: Store, send: (Sticker) -> Unit) {
                     Txt(name, size = 14, weight = FontWeight.SemiBold, color = if (on) look.accent else look.muted, lines = 1)
                 }
             }
-            if (shelf.recent.isNotEmpty() || shelf.sets.isEmpty()) item { tab(0, "Recent") }
-            if (shelf.favourites.isNotEmpty()) item { tab(1, "Favourites") }
+            item { tab(EVERY, "All") }
+            if (shelf.recent.isNotEmpty() || shelf.sets.isEmpty()) item { tab(RECENT, "Recent") }
+            if (shelf.favourites.isNotEmpty()) item { tab(FAVOURITES, "Favourites") }
             items(shelf.sets, { it.id }) { tab(it.id, it.title) }
         }
-        if (shown.isEmpty()) return@Column Nothing(if (store.demo) "Your own stickers show up here after you log in." else if (shelf.sets.isEmpty()) "No stickers on this account yet." else "Getting your stickers")
-        LazyVerticalGrid(GridCells.Adaptive(72.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
-            items(shown, { it.file }) { s ->
-                Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(14.dp)).clickable { send(s) }.padding(5.dp)) {
-                    // Still pictures while choosing; fifty moving ones at once would only heat the phone.
-                    if (s.thumb != null || s.format == "webp") Picture(s.thumb ?: s.path, "${s.emoji} Sticker", Modifier.fillMaxSize(), 160, ContentScale.Fit)
-                    else StickerView(s.path, s.thumb, s.format, "${s.emoji} Sticker", Modifier.fillMaxSize(), 160)
+        if (words.isNotBlank() && shown.isEmpty() && search?.sets.isNullOrEmpty()) return@Column Nothing(if (search == null || search.looking) "Looking" else "Nothing found")
+        if (words.isBlank() && shown.isEmpty()) return@Column Nothing(if (store.demo && shelf.sets.isEmpty()) "Your own stickers show up here after you log in." else if (shelf.sets.isEmpty()) "No stickers on this account yet." else "Getting your stickers")
+        LazyVerticalGrid(GridCells.Adaptive(72.dp), Modifier.fillMaxSize(), grid, PaddingValues(8.dp)) {
+            if (search != null) items(search.sets, { "set${it.id}" }, { GridItemSpan(maxLineSpan) }) { s ->
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button) { store.pack = s.id }.padding(10.dp, 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                    Icon(R.drawable.ic_sticker, null, look.accent, 22.dp)
+                    Column(Modifier.weight(1f)) {
+                        Txt(s.title, weight = FontWeight.SemiBold, lines = 1)
+                        Txt(count(s) + if (s.installed) ", with yours" else "", size = 13, color = look.muted)
+                    }
+                    Icon(R.drawable.ic_caret_right, null, look.muted, 14.dp)
                 }
             }
+            // The same sticker can be in two packs.
+            items(shown.distinctBy { it.file }, { it.file }) { s -> StickerTile(store, s) { send(s) } }
         }
     }
 }

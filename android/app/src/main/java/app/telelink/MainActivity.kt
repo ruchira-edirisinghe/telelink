@@ -101,7 +101,7 @@ class MainActivity : ComponentActivity() {
             val lock = store.hasLock
             val newer = android.os.Build.VERSION.SDK_INT >= 33
             if (newer) LaunchedEffect(lock) { setRecentsScreenshotEnabled(!lock) }
-            val hidden = (lock && !newer) || !store.demo && (store.open?.let { it.secret != null || it.protected } == true || store.viewing?.once == true)
+            val hidden = store.pref("no-capture") == "1" || (lock && !newer) || !store.demo && (store.open?.let { it.secret != null || it.protected } == true || store.viewing?.once == true)
             LaunchedEffect(hidden) { if (hidden) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
             // Nobody may draw over the fields for the login code and the password, or over the app lock.
             val alone = store.login != Login.Ready || store.locked
@@ -166,12 +166,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        Beat.awake = true
         Pace.read(this)
         store.foreground(true)
     }
 
     override fun onStop() {
         store.foreground(false)
+        Beat.awake = false
         super.onStop()
     }
 }
@@ -222,6 +224,7 @@ fun TeleLink(store: Store, answer: Boolean, answered: () -> Unit) {
             Pushed(store.open != null, { store.closeChat() }) { ChatScreen(store, call) }
             // Each page keeps its content while it slides away.
             Pages(store)
+            Overlays(store)
             if (!store.prepared && !store.demo) Prepare(store)
             AnimatedVisibility(store.setup.running, enter = fadeIn(), exit = fadeOut(tween(420))) { SettingUp(store) }
             Leaving(store)
@@ -342,7 +345,9 @@ private fun Home(store: Store, call: (Talk) -> Unit) {
 fun Filters(store: Store) {
     val all = listOf(Filter.All to "All", Filter.Unread to "Unread") + store.tags.map { Filter.Tag(it.id) to it.name } +
         listOf(Filter.Groups to "Groups", Filter.Channels to "Channels") + store.folders.map { Filter.Folder(it.id) to it.name }
-    Row(Modifier.fillMaxWidth().bleed(14.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+    val (away, news) = store.boxed
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+    Row(Modifier.weight(1f).clip(CircleShape).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
         all.forEach { (f, name) ->
             val on = store.filter == f
             val fill by animateFloatAsState(if (on) 1f else 0f)
@@ -358,6 +363,12 @@ fun Filters(store: Store) {
         Box(Modifier.size(44.dp, 38.dp).clip(CircleShape).clickable(role = Role.Button) { store.openPage("tags") }.semantics { contentDescription = "Your tags" }, Alignment.Center) {
             Icon(R.drawable.ic_tag, null, look.accent, 20.dp)
         }
+    }
+    // Only there when something is in the archive.
+    AnimatedVisibility(away > 0, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) { Box {
+        Round(R.drawable.ic_archive, "Archived chats, $away", size = 42.dp, tint = look.accent, fill = look.card) { store.show(Filter.Archived) }
+        if (news > 0) Txt("$news", Modifier.align(Alignment.TopEnd).clip(CircleShape).background(look.unread).padding(6.dp, 1.dp), 11, FontWeight.Bold, look.onUnread)
+    } }
     }
 }
 

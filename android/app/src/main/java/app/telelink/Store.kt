@@ -45,6 +45,7 @@ import uniffi.telelink_core.LiveCall
 import uniffi.telelink_core.Outgoing
 import uniffi.telelink_core.Person
 import uniffi.telelink_core.SendOptions
+import uniffi.telelink_core.Sticker
 import uniffi.telelink_core.StickerShelf
 import uniffi.telelink_core.GifShelf
 import uniffi.telelink_core.Picture as ProfilePicture
@@ -58,6 +59,14 @@ import org.json.JSONObject
 import uniffi.telelink_core.Network as Net
 import uniffi.telelink_core.keepApi
 import uniffi.telelink_core.keptApi
+
+/** An effect that plays once: around a reaction, or over the whole screen. */
+data class Show(val id: Int, val message: Long, val key: String, val art: Sticker, val full: Boolean)
+
+/** Something that waits until the phone knows its owner. */
+class Knock(val then: () -> Unit)
+
+val plainly = SendOptions(0, false, 0)
 
 class TeleLinkApp : Application() {
     val store by lazy { Store(this) }
@@ -129,9 +138,15 @@ class Store(private val app: Application) {
     var filter by mutableStateOf<Filter>(Filter.All); private set
     var problem by mutableStateOf<String?>(null)
     var contacts by mutableStateOf<List<Person>>(emptyList()); private set
+    /** How many chats are in the archive, and how many of them have something new. */
+    var boxed by mutableStateOf(0 to 0); private set
     var tags by mutableStateOf<List<uniffi.telelink_core.Tag>>(emptyList()); private set
     var folders by mutableStateOf<List<Folder>>(emptyList()); private set
     var stickers by mutableStateOf(StickerShelf(emptyList(), emptyList(), emptyList())); private set
+    /** Every sticker of every pack in the library. */
+    var everySticker by mutableStateOf<List<Sticker>>(emptyList()); private set
+    /** Goes up when something about stickers or custom emoji arrived. */
+    var stuck by mutableIntStateOf(0); private set
     var gifs by mutableStateOf(GifShelf(emptyList(), emptyList(), "", false)); private set
     /** How far the first loading after a login is. */
     var setup by mutableStateOf(Setup(false, 0u, "")); private set
@@ -150,6 +165,39 @@ class Store(private val app: Application) {
     /** The photo or video on the whole screen. */
     var viewing by mutableStateOf<MessageRow?>(null)
     var profile by mutableStateOf(false)
+    /** The pages of the card over a chat, the shown one last. */
+    val cards = mutableStateListOf<String>()
+    /** A group or channel a link leads to. */
+    var invited by mutableStateOf<uniffi.telelink_core.Invite?>(null)
+    /** The sticker pack being looked at. */
+    var pack by mutableStateOf<Long?>(null)
+    /** The sticker held down in the shelf. */
+    var held by mutableStateOf<Sticker?>(null)
+    /** The sheet for the emoji next to the user's own name is open. */
+    var dressing by mutableStateOf(false)
+    /** The group or channel that gets a new picture. */
+    var framing by mutableStateOf<Long?>(null)
+    /** Emoji, or messages, whose die was already thrown. */
+    val rolled = HashSet<Long>()
+    var pins by mutableStateOf<List<MessageRow>>(emptyList()); private set
+    var hints by mutableStateOf<List<uniffi.telelink_core.Hint>>(emptyList()); private set
+    /** The topic or comments on the screen. */
+    var thread by mutableStateOf<uniffi.telelink_core.Thread?>(null); private set
+    /** Hidden words and pictures the user looked at: when, and where they were tapped. */
+    val bared = androidx.compose.runtime.mutableStateMapOf<Pair<Long, Long>, androidx.compose.ui.geometry.Offset>()
+    /** Where the finger was put down last, for the dust to fly away from. */
+    var finger = androidx.compose.ui.geometry.Offset.Zero
+    /** A tag that was tapped, to be looked for in the open chat. */
+    var seeking by mutableStateOf<String?>(null)
+    /** Effects playing now. */
+    val shows = mutableStateListOf<Show>()
+    private var played = 0
+    /** Goes up when what a message can be answered with arrived. */
+    var chosen by mutableIntStateOf(0); private set
+    /** A locked chat waiting for the phone's own check, and the one that passed it. */
+    var knocking by mutableStateOf<Knock?>(null)
+    private var passed = 0L
+
     /** The app lock covers everything but calls. */
     var locked by mutableStateOf(false); private set
     private var left = 0L
@@ -231,7 +279,14 @@ class Store(private val app: Application) {
                     main.post { if (demo == sample) { if (slot == account) refresh(change) else other(slot, change) } }
                 }
             },
-        ).also { it.setNetwork(net) }
+        ).also {
+            it.setNetwork(net)
+            // The version for small phones begins with the heavy things off. Each can be turned on in the settings.
+            if (BuildConfig.CALM && !prefs.getBoolean("calm$slot$sample", false)) {
+                listOf("glass", "autoplay", "effects").forEach { name -> it.setPref(name, "0") }
+                prefs.edit { putBoolean("calm$slot$sample", true) }
+            }
+        }
     }
 
     /** News from an account that is not on the screen. */
@@ -272,6 +327,16 @@ class Store(private val app: Application) {
         messages = emptyList()
         shared = emptyList()
         stickers = StickerShelf(emptyList(), emptyList(), emptyList())
+        everySticker = emptyList()
+        arts.clear()
+        cards.clear()
+        shows.clear()
+        bared.clear()
+        drafts.clear()
+        pins = emptyList()
+        hints = emptyList()
+        thread = null
+        passed = 0
         catchUp = CatchUp(0u, emptyList(), null)
         engine?.setForeground(front)
         listOf(Change.Login, Change.Link, Change.Chats, Change.Calls, Change.Folders, Change.Settings, Change.Wallpapers, Change.Setup, Change.Call).forEach(::refresh)
@@ -328,6 +393,7 @@ class Store(private val app: Application) {
             val book = e.contacts()
             val marks = e.tags()
             val news = e.catchUp()
+            val away = e.chats(Filter.Archived)
             val now = here?.let { e.chat(it) }
             main.post {
                 listing = false
@@ -338,6 +404,7 @@ class Store(private val app: Application) {
                     people = settle(people, folks) { it.id }
                     contacts = settle(contacts, book) { it.userId }
                     catchUp = news
+                    boxed = away.size to away.count { it.unread > 0u }
                     if (open?.id == here && here != null) open = now
                 }
                 if (listAgain) { listAgain = false; list() }
@@ -372,12 +439,24 @@ class Store(private val app: Application) {
             is Change.Messages -> if (change.chatId == open?.id) read()
             is Change.Calls -> calls = e.calls()
             is Change.Problem -> problem = change.text
-            is Change.Stickers -> { stickers = e.stickers(); gifs = e.gifs() }
+            is Change.Said -> { problem = change.text; exported() }
+            is Change.Stickers -> artSoon()
+            is Change.OpenedAt -> { cards.clear(); pages.clear(); openChat(change.chatId, change.messageId) }
+            is Change.Card -> card(change.page)
+            is Change.Go -> if (cards.isNotEmpty() || pages.isEmpty() && open != null) card(change.page) else openPage(change.page)
+            is Change.Invited -> invited = change.invite
+            is Change.Pack -> pack = change.id
+            is Change.Pins -> if (change.chatId == open?.id) pins = e.pins(change.chatId)
+            is Change.Hints -> if (change.chatId == open?.id) hints = e.hints(change.chatId)
+            is Change.Copy -> copy(change.text, change.said)
+            is Change.Browse -> browse(change.url)
+            is Change.Effect -> if (change.chatId == open?.id && !locked && front) play(change)
+            is Change.Choices -> chosen++
             is Change.Folders -> { folders = e.folders(); changed() }
             is Change.Wallpapers -> { wallpapers = e.wallpapers(); changed() }
             is Change.Settings -> { changed(); list(); Launcher.use(app, e.pref("icon")) }
             is Change.Shared -> shared = e.shared()
-            is Change.Opened -> openChat(change.chatId)
+            is Change.Opened -> { cards.clear(); pages.clear(); openChat(change.chatId) }
             is Change.Call -> {
                 live = e.liveCall()
                 calling.changed(live)
@@ -399,12 +478,16 @@ class Store(private val app: Application) {
             val rows = e.messages(chat.id)
             val word = e.ad(chat.id)
             val far = e.isApart(chat.id)
+            val top = e.pins(chat.id)
+            val part = e.thread(chat.id)
             main.post {
                 reading = false
                 if (e === engine && open?.id == chat.id) {
                     messages = settle(messages, rows) { it.id }
                     ad = word
                     apart = far
+                    pins = settle(pins, top) { it.id }
+                    thread = part
                     if (front && !apart && !locked) messages.lastOrNull { !it.outgoing }?.let { e.markRead(chat.id, listOf(it.id)) }
                 }
                 if (readAgain) { readAgain = false; read() }
@@ -419,7 +502,17 @@ class Store(private val app: Application) {
     }
 
     fun openChat(id: Long, message: Long? = null) {
-        open = engine?.chat(id) ?: return
+        val chat = engine?.chat(id) ?: return
+        // The samples hold nothing worth a lock.
+        if (chat.locked && !demo && passed != id) {
+            knocking = Knock { passed = id; openChat(id, message) }
+            return
+        }
+        if (open != null && open?.id != id) leave()
+        open = chat
+        pins = engine?.pins(id).orEmpty()
+        thread = engine?.thread(id)
+        hints = emptyList()
         messages = engine?.messages(id).orEmpty()
         ad = null
         target = null
@@ -431,21 +524,153 @@ class Store(private val app: Application) {
     }
 
     fun closeChat() {
-        open?.let { engine?.closeChat(it.id) }
-        profile = false
+        leave()
         viewing = null
         open = null
     }
 
+    private fun leave() {
+        open?.let { engine?.closeChat(it.id) }
+        passed = 0
+        profile = false
+        cards.clear()
+        shows.clear()
+    }
+
     fun older() = open?.let { engine?.loadOlder(it.id) }
-    fun send(what: Outgoing, how: SendOptions = SendOptions(0, false, 0)) = open?.let { engine?.send(it.id, what, how) }
+    fun send(what: Outgoing, how: SendOptions = plainly) = open?.let { engine?.send(it.id, what, how) }
     fun reply(slot: Int, chat: Long, text: String) = engines[slot]?.sendText(chat, text)
     fun read(slot: Int, chat: Long, message: Long) = engines[slot]?.markRead(chat, listOf(message))
-    fun edit(message: Long, text: String) = open?.let { engine?.editText(it.id, message, text) }
-    fun delete(message: Long, everyone: Boolean) = open?.let { engine?.deleteMessages(it.id, listOf(message), everyone) }
-    fun forward(message: Long, to: Long) = open?.let { engine?.forward(it.id, listOf(message), to); openChat(to) }
-    fun react(m: MessageRow, emoji: String) = engine?.react(m.chatId, m.id, emoji, m.reactions.none { it.mine && it.emoji == emoji })
-    fun pin(m: MessageRow) = engine?.pinMessage(m.chatId, m.id)
+    fun sendAlbum(all: List<Outgoing>, how: SendOptions) = open?.let { engine?.sendAlbum(it.id, all, how) }
+    fun edit(message: Long, text: String, emoji: List<uniffi.telelink_core.CustomEmoji>) = open?.let { engine?.editText(it.id, message, text, emoji) }
+    fun editable(m: MessageRow) = engine?.editable(m.chatId, m.id).orEmpty()
+    fun draft(chat: Long): String = drafts[chat] ?: engine?.draft(chat).orEmpty()
+    /** What was not sent goes to the user's other devices, as in every Telegram app. */
+    fun keepDraft(chat: Long, text: String) {
+        val secret = engine?.chat(chat)?.secret != null
+        if (engine?.draft(chat).orEmpty().trim() != text.trim() && !secret) engine?.keepDraft(chat, text)
+        if (text.isBlank()) drafts.remove(chat) else if (secret) drafts[chat] = text
+    }
+    fun lookFor(chat: Long, word: String) { if (word.isEmpty()) hints = emptyList(); engine?.lookFor(chat, word) }
+    fun delete(messages: List<Long>, everyone: Boolean) = open?.let { engine?.deleteMessages(it.id, messages, everyone) }
+    fun forward(messages: List<Long>, to: List<Long>, how: uniffi.telelink_core.ForwardOptions) = open?.let { from ->
+        to.forEach { engine?.forward(from.id, messages, it, how) }
+        if (to.size == 1) openChat(to[0]) else problem = "Forwarded to ${to.size} chats"
+    }
+    /** One tap reacts, or takes it back. A big one plays over the whole screen. */
+    fun react(m: MessageRow, key: String, big: Boolean = false) = engine?.react(m.chatId, m.id, key, big || m.reactions.none { it.mine && it.key == key }, big)
+    fun choices(m: MessageRow): uniffi.telelink_core.Choices? { chosen; return engine?.choices(m.chatId, m.id) }
+    fun loadChoices(m: MessageRow) = engine?.loadChoices(m.chatId, m.id)
+    fun tapped(m: MessageRow) = engine?.tapped(m.chatId, m.id)
+    fun pin(m: MessageRow) = if (m.pinned) engine?.unpinMessage(m.chatId, m.id) else engine?.pinMessage(m.chatId, m.id)
+    fun sendAgain(m: MessageRow) = engine?.sendAgain(m.chatId, m.id)
+    fun stopPoll(m: MessageRow) = engine?.stopPoll(m.chatId, m.id)
+    fun copyLink(m: MessageRow) = engine?.copyLink(m.chatId, m.id)
+    fun isStarred(m: MessageRow) = engine?.isStarred(m.chatId, m.id) == true
+    fun star(m: MessageRow, on: Boolean) = engine?.star(m.chatId, m.id, on)
+    fun remind(m: MessageRow, at: Long) = engine?.remind(m.chatId, m.id, at)
+    fun quickReplies() = engine?.quickReplies().orEmpty()
+    fun isLocked(slot: Int, chat: Long) = engines[slot]?.chat(chat)?.locked == true
+    fun isQuiet(hour: Int) = engine?.isQuiet(hour.toUInt()) == true
+    fun nextUnseen(reactions: Boolean) = open?.let { engine?.nextUnseen(it.id, reactions) }
+    fun goToDay(at: Long) = open?.let { engine?.goToDay(it.id, at) }
+    fun comments(m: MessageRow) = engine?.openComments(m.chatId, m.id)
+    fun closeThread() = open?.let { engine?.closeThread(it.id); thread = null; read() }
+    fun join(chat: Long) = engine?.join(chat)
+    fun joinByLink(url: String) = engine?.joinByLink(url)
+    fun startBot(chat: Long) = engine?.startBot(chat)
+    /** The core writes a file of its own; it moves to the place the user picked once it is complete. */
+    private var exporting: Pair<java.io.File, android.net.Uri>? = null
+    fun exportTo(chat: Long, to: android.net.Uri) {
+        val file = app.cacheDir.resolve("chat.txt").apply { delete() }
+        exporting = file to to
+        problem = "Reading the chat"
+        engine?.exportChat(chat, file.path)
+    }
+    private fun exported() {
+        val (file, to) = exporting?.takeIf { it.first.exists() } ?: return
+        exporting = null
+        back.execute {
+            val ok = runCatching { app.contentResolver.openOutputStream(to, "wt")!!.use { out -> file.inputStream().use { it.copyTo(out) } } }.isSuccess
+            file.delete()
+            if (!ok) main.post { problem = "The file could not be written there." }
+        }
+    }
+    fun chatPhoto(chat: Long, path: String) = engine?.setChatPhoto(chat, path)
+
+    // Names, links and pages about people
+
+    fun person(id: Long): Person? = engine?.person(id)
+    fun openName(name: String) = engine?.openName(name)
+    fun openLink(url: String, shown: String) = engine?.openLink(url, shown)
+    /** Shows a page about somebody or something over the chat. Somebody met in a group gets the page for that group. */
+    fun card(page: String) {
+        val who = page.removePrefix("person/")
+        val full = if (who != page && '/' !in who && open?.kind == uniffi.telelink_core.ChatKind.GROUP) "$page/${open?.id}" else page
+        engine?.openSettings(full)
+        cards += full
+    }
+    /** Follows a row of a page. Returns false if it is just another page. */
+    fun follow(to: String) = engine?.follow(to) == true
+    fun copy(text: String, said: String = "Copied") {
+        val clip = android.content.ClipData.newPlainText("TeleLink", text)
+        app.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(clip)
+        problem = said
+    }
+    private fun browse(url: String) {
+        val safe = uniffi.telelink_core.safeLink(url) ?: return
+        val go = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(safe)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { app.startActivity(go) }.isFailure) problem = "No app on this phone can open that link."
+    }
+    /** The phone's own check comes first; `knocking` asks for it. */
+    fun lockChat(c: ChatRow) {
+        if (!demo && !c.locked && !app.getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure) {
+            problem = "Set a PIN, pattern or password on this phone first."
+            return
+        }
+        val go = {
+            engine?.lockChat(c.id, !c.locked)
+            problem = if (c.locked) "This chat opens like the others again" else "Locked. TeleLink asks who you are before it opens this chat"
+        }
+        if (demo) go() else knocking = Knock(go)
+    }
+
+    // Telegram's pictures of emoji
+
+    private val arts = HashMap<String, androidx.compose.runtime.MutableState<Sticker?>>()
+    private var artComing = false
+    /** Telegram's picture of an emoji, or of the custom one with this number. It is fetched by asking for it. */
+    fun art(key: String): Sticker? {
+        if (pref("art") != "1" && key.toLongOrNull() == null) return null
+        return arts.getOrPut(key) { mutableStateOf(engine?.art(key)) }.value
+    }
+    /** Many pictures arrive one after the other; they are read together. */
+    private fun artSoon() {
+        if (artComing) return
+        artComing = true
+        main.postDelayed({
+            artComing = false
+            val e = engine ?: return@postDelayed
+            stickers = e.stickers()
+            gifs = e.gifs()
+            if (everySticker.isNotEmpty()) everySticker = e.allStickers()
+            arts.forEach { (key, state) -> if (state.value == null) state.value = e.art(key) }
+            stuck++
+        }, 150)
+    }
+    private fun play(c: Change.Effect) {
+        if (!Pace.on || c.full && pref("effects") != "1") return
+        if (shows.size < 5 && shows.none { it.message == c.messageId && it.key == c.key && it.full == c.full }) shows += Show(++played, c.messageId, c.key, c.sticker, c.full)
+    }
+    val isPremium: Boolean get() { revision; return engine?.isPremium() == true }
+    fun emojiShelf(): List<uniffi.telelink_core.StickerSet> { stuck; return engine?.emojiShelf().orEmpty() }
+    fun loadEmojiShelf() = engine?.loadEmojiShelf()
+    fun statuses(): List<Long> { stuck; return engine?.statuses().orEmpty() }
+    fun loadStatuses() { engine?.loadStatuses(); engine?.loadEmojiShelf() }
+    fun setStatus(id: Long) = engine?.setStatus(id, 0)
+    fun effects(): List<uniffi.telelink_core.MessageEffect> { stuck; return engine?.messageEffects().orEmpty() }
+    fun loadEffects() = engine?.loadMessageEffects()
+    fun tryEffect(id: Long) = open?.let { engine?.tryEffect(it.id, id) }
     fun vote(m: MessageRow, options: List<Int>) = engine?.vote(m.chatId, m.id, options)
     fun typing() = open?.let { engine?.typing(it.id) }
     fun download(file: Long) = engine?.download(file)
@@ -472,6 +697,15 @@ class Store(private val app: Application) {
     fun openAd() = open?.let { engine?.openAd(it.id) }
     fun loadStickers() = engine?.loadStickers()
     fun loadSet(id: Long) = engine?.loadStickerSet(id)
+    fun loadEverySticker() { engine?.loadAllStickers(); everySticker = engine?.allStickers().orEmpty() }
+    fun foundStickers(): uniffi.telelink_core.StickerSearch? { stuck; return engine?.stickerSearch() }
+    fun findStickers(words: String) = engine?.findStickers(words)
+    fun stickerSet(id: Long): uniffi.telelink_core.StickerSet? { stuck; return engine?.stickerSet(id) }
+    fun hasSet(id: Long): Boolean { stuck; return engine?.hasStickerSet(id) == true }
+    fun addSet(id: Long, on: Boolean) = engine?.addStickerSet(id, on)
+    fun isFavourite(file: Long): Boolean { stuck; return engine?.isFavourite(file) == true }
+    fun favourite(file: Long, on: Boolean) = engine?.favouriteSticker(file, on)
+    fun forgetSticker(file: Long) = engine?.forgetSticker(file)
     fun openPerson(user: Long) = engine?.openPerson(user)
     fun newGroup(title: String, users: List<Long>) = engine?.newGroup(title, users)
     fun newChannel(title: String, about: String) = engine?.newChannel(title, about)
@@ -599,7 +833,8 @@ class Store(private val app: Application) {
     fun reconnects() = engine?.reconnects().orEmpty()
 
     fun foreground(on: Boolean) {
-        if (on) { if (shut) locked = true } else left = SystemClock.elapsedRealtime()
+        // The phone's own check for a locked chat is not a way out of the app.
+        if (on) { if (shut && knocking == null) locked = true } else left = SystemClock.elapsedRealtime()
         front = on
         engine?.setForeground(on)
         if (on) read()
