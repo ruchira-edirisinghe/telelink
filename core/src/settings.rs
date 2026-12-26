@@ -130,6 +130,10 @@ const SCOPES: [(&str, &str, &str); 3] = [
     ("groups", "Groups", "notificationSettingsScopeGroupChats"),
     ("channels", "Channels", "notificationSettingsScopeChannelChats"),
 ];
+/// Telegram's own seven, by number.
+const ACCENTS: [(&str, &str); 7] = [("0", "Red"), ("1", "Orange"), ("2", "Purple"), ("3", "Green"), ("4", "Turquoise"), ("5", "Blue"), ("6", "Pink")];
+/// What one tap on the heart next to a message gives.
+const HEARTS: [(&str, &str); 6] = [("❤", "❤️ Heart"), ("👍", "👍 Thumbs up"), ("🔥", "🔥 Fire"), ("😁", "😁 Grin"), ("🎉", "🎉 Party"), ("🙏", "🙏 Thanks")];
 const NIGHTS: [(&str, &str); 4] = [("18-6", "6 PM to 6 AM"), ("19-7", "7 PM to 7 AM"), ("21-7", "9 PM to 7 AM"), ("22-8", "10 PM to 8 AM")];
 const CREDITS: [(&str, &str, &str); 7] = [
     ("telegram-mcp", "By Iddhi Sulakshana. The rules for AI assistants come from it", "https://github.com/iddhi-sulakshana/telegram-mcp"),
@@ -160,10 +164,11 @@ pub fn default(name: &str) -> &'static str {
         "get-size" => "20",
         "get-always" | "get-never" => "",
         "translate" => "en",
+        "heart" => "❤",
         // People, groups and bots ask for attention; channels and muted chats only if the user wants that.
         "catch-up" | "catch-people" | "catch-groups" | "catch-bots" => "1",
         "catch-always" | "catch-never" => "",
-        "enter" | "motion" | "autoplay" | "glass" | "markdown" | "background" | "previews" | "stickers" | "spam-tags" => "1",
+        "enter" | "motion" | "autoplay" | "glass" | "markdown" | "background" | "previews" | "stickers" | "spam-tags" | "art" | "effects" => "1",
         _ => "0",
     }
 }
@@ -271,6 +276,7 @@ pub fn needs(page: &str) -> Vec<(String, Value)> {
         ],
         "network" => vec![one("network", json!({"@type": "getNetworkStatistics", "only_current": false}))],
         "proxy" => vec![one("proxies", ask("getProxies"))],
+        "premium" => vec![one("me", ask("getMe")), one("full", json!({"@type": "getUserFullInfo", "user_id": 0})), one("new-chats", ask("getNewChatPrivacySettings"))],
         "stickers" => vec![one("sets", json!({"@type": "getInstalledStickerSets", "sticker_type": ask("stickerTypeRegular")}))],
         p => match p.strip_prefix("folder/") {
             Some(id) => vec![one(p, json!({"@type": "getChatFolder", "chat_folder_id": id.parse::<i32>().unwrap_or(0)}))],
@@ -420,11 +426,13 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
                 choice("pref/corners", "Bubble corners", "chat-circle", &[("6", "Sharp"), ("14", "Soft"), ("20", "Round")], p("corners")),
                 choice("pref/clock", "Time", "clock-bold", &[("12", "2:30 PM"), ("24", "14:30")], p("clock")),
                 toggle("pref/big-emoji", "Large emoji", "When a message is nothing but emoji", on("big-emoji")),
+                toggle("pref/art", "Telegram's own emoji", "Off uses the emoji of this device", on("art")),
                 toggle("pref/share", "Quick share", "A forward button next to posts in channels", on("share")),
                 choice("pref/icon", "App icon", "squares-four", &[("neon", "Neon"), ("light", "Daylight"), ("sunset", "Sunset"), ("mono", "Mono")], p("icon")),
             ]),
             section("", "Turning these off helps on older devices and saves battery.", vec![
                 toggle("pref/motion", "Animations", "", on("motion")),
+                toggle("pref/effects", "Reactions over the whole screen", "When somebody holds one down", on("effects")),
                 toggle("pref/glass", "Glass bars", "Bars let the chat shine through", on("glass")),
                 toggle("pref/autoplay", "Play GIFs and stickers by themselves", "", on("autoplay")),
             ]),
@@ -440,6 +448,7 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
                 toggle("pref/enter", "Enter sends the message", "", on("enter")),
                 toggle("pref/markdown", "Style as I type", "**bold**, __italic__ and `code`", on("markdown")),
                 toggle("pref/stickers", "Suggest stickers for emoji", "", on("stickers")),
+                choice("pref/heart", "Quick reaction", "heart", &HEARTS, p("heart")),
                 link("quick", "Quick replies", "Short texts you send often", "lightning"),
             ]),
             section("", "", vec![
@@ -447,6 +456,27 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
                 choice("pref/translate", "Translate messages to", "translate", &[("en", "English"), ("si", "Sinhala"), ("ta", "Tamil"), ("hi", "Hindi"), ("es", "Spanish"), ("fr", "French"), ("de", "German"), ("ar", "Arabic"), ("ja", "Japanese")], p("translate")),
             ]),
         ]),
+        "premium" if s.premium() => {
+            let (me, full, new) = (get("me"), get("full"), get("new-chats"));
+            ("Telegram Premium", vec![
+                section("How others see you", "", vec![
+                    link("status:", "Emoji next to my name", "Pick one of Telegram's or your own", "smiley"),
+                    choice("accent", "Colour of my name", "palette", &ACCENTS, s.accents.get(&(int(&me["accent_color_id"]) as i32)).map_or(int(&me["accent_color_id"]), |a| i64::from(*a)).to_string()),
+                ]),
+                section("Quiet", "", vec![
+                    toggle("ads", "Hide sponsored messages", "In channels", full["has_sponsored_messages_enabled"] != true),
+                    toggle("new-chats", "Only people I know can write first", "Contacts, and others with Premium", new["allow_new_chats_from_unknown_users"] == false),
+                    link("visible", "Who may send voice messages", "", "microphone"),
+                ]),
+                section("Works everywhere in the app", "Telegram also gives your account longer texts and larger files. Buying or changing Premium is only possible in Telegram's own app.", vec![
+                    row("", "Custom emoji", "In the emoji panel, for texts and reactions", "smiley", RowKind::Info),
+                    row("", "Several reactions to one message", "", "heart", RowKind::Info),
+                    row("", "Voice messages as text", "In the menu of a voice message", "article", RowKind::Info),
+                    row("", "Reactions as labels", "In Saved messages", "tag", RowKind::Info),
+                ]),
+            ])
+        }
+        "premium" => ("Telegram Premium", vec![section("", "This account does not have it. You still see everything people with Premium send: custom emoji, large stickers and effects. TeleLink never sells anything; Premium is only sold in Telegram's own app.", vec![])]),
         "tags" => ("Tags", vec![]),
         "starred" => {
             let rows: Vec<_> = s.stars.iter().map(|x| {
@@ -805,10 +835,10 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
                 tinted(4, link("privacy", "Privacy", "App lock, who sees what", "lock")),
                 tinted(5, link("data", "Data and storage", "Space, automatic downloads", "hard-drives")),
             ]),
-            section("", "", vec![
+            section("", "", s.premium().then(|| tinted(7, link("premium", "Telegram Premium", "Emoji status, name colour, no ads", "star"))).into_iter().chain([
                 tinted(6, link("help", "Help and about", "", "question")),
                 tinted(8, action("log-out", "Log out", "", "sign-out", "Log out of this device? Your chats stay in Telegram's cloud. Secret chats are lost.", true)),
-            ]),
+            ]).collect()),
         ]),
     };
     let (intro, picture) = intro(id);
@@ -986,6 +1016,14 @@ pub fn change(id: &str, values: &[String], state: &State, cache: &Cache, prefs: 
             }).cloned().collect();
             rules.push(ask(base));
             one(json!({"@type": "setUserPrivacySettingRules", "setting": ask(setting), "rules": {"@type": "userPrivacySettingRules", "rules": rules}}))
+        }
+        ["accent"] => one(json!({"@type": "setAccentColor", "accent_color_id": v(0).parse::<i32>().unwrap_or(0), "background_custom_emoji_id": "0"})),
+        ["ads"] => one(json!({"@type": "toggleHasSponsoredMessagesEnabled", "has_sponsored_messages_enabled": !on})),
+        ["new-chats"] => {
+            let mut s = get("new-chats").clone();
+            s["@type"] = json!("newChatPrivacySettings");
+            s["allow_new_chats_from_unknown_users"] = json!(!on);
+            one(json!({"@type": "setNewChatPrivacySettings", "settings": s}))
         }
         ["read-date"] => one(json!({"@type": "setReadDatePrivacySettings", "settings": {"@type": "readDatePrivacySettings", "show_read_date": on}})),
         ["archive"] => {

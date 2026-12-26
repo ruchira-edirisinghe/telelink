@@ -51,6 +51,7 @@ pub enum Secret {
 pub struct ChatRow {
     pub id: i64,
     pub title: String,
+    /// Hidden words are drawn as "▒", one for each letter.
     pub preview: String,
     /// Seconds since 1970, or 0 when the chat is empty.
     pub time: i64,
@@ -100,6 +101,13 @@ pub struct ChatRow {
     pub scheduled: bool,
     /// Opens only with this device's fingerprint, face or PIN.
     pub locked: bool,
+    pub premium: bool,
+    /// The custom emoji next to the name, or 0. `Engine::art` has its picture.
+    pub status: i64,
+    /// Which of Telegram's name colours the person has.
+    pub accent: i32,
+    /// Telegram checked that this is who it says.
+    pub verified: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -114,6 +122,8 @@ pub enum Delivery {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum Body {
     Text,
+    /// One emoji by itself. It moves, and `media` is its picture. `seconds` is what a die shows.
+    Emoji,
     Photo,
     Video,
     Gif,
@@ -154,6 +164,11 @@ pub struct Media {
     pub latitude: f64,
     pub longitude: f64,
     pub user_id: i64,
+    /// A sticker's file that plays over the chat, or 0.
+    pub effect: i64,
+    pub tone: u8,
+    /// A sticker without colours of its own.
+    pub plain: bool,
 }
 
 /// How a part of a text looks, or what it leads to.
@@ -175,6 +190,8 @@ pub enum Mark {
     Person { user_id: i64 },
     Hashtag,
     Command,
+    /// A picture somebody with Premium put in place of the emoji. `Engine::art` has it, under this number.
+    Emoji { id: i64 },
 }
 
 /// `start` and `end` count UTF-16 units, as Telegram does.
@@ -194,9 +211,40 @@ pub struct Reply {
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct Reaction {
+    /// An emoji, or the number of a custom one. `Engine::art` has a picture for both.
+    pub key: String,
+    /// What to show until then.
     pub emoji: String,
     pub count: u32,
     pub mine: bool,
+    /// Paid for with Stars, so it can only be looked at here.
+    pub paid: bool,
+}
+
+/// What can be answered to a message with one tap.
+#[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
+pub struct Choices {
+    /// Emoji and numbers of custom ones, the likeliest first.
+    pub keys: Vec<String>,
+    /// Any custom emoji may be used too.
+    pub custom: bool,
+    /// They sort the user's own saved messages.
+    pub tags: bool,
+}
+
+/// A custom emoji in a text that is about to be sent.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct CustomEmoji {
+    pub emoji: String,
+    pub id: i64,
+}
+
+/// Something that plays once when a message arrives.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct MessageEffect {
+    pub id: i64,
+    pub emoji: String,
+    pub premium: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -280,6 +328,12 @@ pub struct SendOptions {
     /// Do not show a card for the first link.
     #[uniffi(default = false)]
     pub bare: bool,
+    /// Custom emoji in the text, in the order they stand there. Only for accounts with Premium.
+    #[uniffi(default = [])]
+    pub emoji: Vec<CustomEmoji>,
+    /// One of `Engine::message_effects`, or 0. Only between two people.
+    #[uniffi(default = 0)]
+    pub effect: i64,
 }
 
 /// What a forwarded message says about where it is from.
@@ -341,6 +395,14 @@ pub struct Sticker {
     pub emoji: String,
     /// "webp", "tgs" or "webm".
     pub format: String,
+    /// The number of a custom emoji, or 0.
+    pub custom: i64,
+    /// It has no colours of its own and takes those of the text.
+    pub plain: bool,
+    /// Only accounts with Premium can send it.
+    pub premium: bool,
+    /// Skin tone, 0 for none. `film` needs it.
+    pub tone: u8,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -504,6 +566,13 @@ pub struct MessageRow {
     pub once: bool,
     /// Rows of buttons a bot put under it.
     pub buttons: Vec<Vec<Button>>,
+    /// Plays once with the message, or 0.
+    pub effect: i64,
+    /// About the sender: Premium, the custom emoji next to the name, and the name's colour.
+    pub premium: bool,
+    pub status: i64,
+    pub accent: i32,
+    pub verified: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -616,6 +685,10 @@ impl Link {
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum Change {
     Login,
+    /// Play this once: around the message, or over everything if `full`.
+    Effect { chat_id: i64, message_id: i64, key: String, sticker: Sticker, full: bool },
+    /// What a message can be answered with arrived.
+    Choices { chat_id: i64, message_id: i64 },
     Link,
     Chats,
     Messages { chat_id: i64 },
@@ -689,6 +762,7 @@ pub(crate) struct ChatRec {
     pub mentions: u32,
     pub hearts: u32,
     pub waiting: u32,
+    pub status: i64,
     pub scheduled: bool,
     /// Members online now, while the chat is open.
     pub here: u32,
@@ -722,6 +796,11 @@ pub(crate) struct UserRec {
     pub trusted: bool,
     /// Telegram warns about this account.
     pub scam: bool,
+    pub verified: bool,
+    pub premium: bool,
+    /// The custom emoji next to the name, or 0.
+    pub status: i64,
+    pub accent: i32,
 }
 
 /// Which unread chats the catch-up message counts.
@@ -767,6 +846,10 @@ pub(crate) struct State {
     pub files: HashMap<i64, FileRec>,
     pub folders: Vec<Folder>,
     pub stickers: StickerShelf,
+    /// Name colours beyond the seven built in ones, with the one each comes closest to.
+    pub accents: HashMap<i32, i32>,
+    /// The custom emoji this account added.
+    pub emoji_sets: Vec<StickerSet>,
     pub gifs: GifShelf,
     /// The chat whose profile pictures these are.
     pub pictures: (i64, Vec<Picture>),
@@ -931,10 +1014,29 @@ impl State {
             waiting: if running { c.waiting } else { 0 },
             scheduled: c.scheduled,
             locked: self.locked.contains(&id),
+            premium: self.users.get(&c.user_id).is_some_and(|u| u.premium) && kind == ChatKind::Person,
+            status: self.users.get(&c.user_id).map_or(c.status, |u| u.status),
+            accent: self.users.get(&c.user_id).map_or(0, |u| self.accent(u.accent)),
+            verified: self.verified(id),
         })
     }
 
-    fn sticker(&self, mut s: Sticker) -> Sticker {
+    /// People, bots, groups and channels alike.
+    pub fn verified(&self, id: i64) -> bool {
+        let chat = self.chats.get(&id);
+        let user = chat.map_or(id, |c| c.user_id);
+        self.users.get(&user).is_some_and(|u| u.verified) || self.group(id).is_some_and(|g| g["verification_status"]["is_verified"] == true)
+    }
+
+    fn accent(&self, id: i32) -> i32 {
+        self.accents.get(&id).copied().unwrap_or(id).rem_euclid(7)
+    }
+
+    pub fn premium(&self) -> bool {
+        self.users.get(&self.me).is_some_and(|u| u.premium)
+    }
+
+    pub fn sticker(&self, mut s: Sticker) -> Sticker {
         s.path = self.files.get(&s.file).and_then(|f| f.path.clone());
         s.thumb = self.files.get(&s.thumb_file).and_then(|f| f.path.clone());
         s
@@ -944,6 +1046,10 @@ impl State {
         let path = |f: i64| self.files.get(&f).and_then(|f| f.path.clone());
         let fill = |l: &[Gif]| l.iter().cloned().map(|g| Gif { path: path(g.file), thumb: path(g.thumb_file), ..g }).collect::<Vec<_>>();
         GifShelf { saved: fill(&self.gifs.saved), found: fill(&self.gifs.found), words: self.gifs.words.clone(), looking: self.gifs.looking }
+    }
+
+    pub fn emoji_shelf(&self) -> Vec<StickerSet> {
+        self.emoji_sets.iter().map(|s| StickerSet { stickers: s.stickers.iter().cloned().map(|s| self.sticker(s)).collect(), ..s.clone() }).collect()
     }
 
     pub fn shelf(&self) -> StickerShelf {
@@ -1016,6 +1122,10 @@ impl State {
 
     /// Adds what is only known now: whether it was read and where its files are.
     fn filled(&self, mut m: MessageRow, read: i64) -> MessageRow {
+        if let Some(u) = self.users.get(&m.sender_id) {
+            (m.premium, m.status, m.accent) = (u.premium, u.status, self.accent(u.accent));
+        }
+        m.verified = self.verified(m.sender_id);
         if !m.outgoing && m.sender_id != 0 {
             let photo = self.users.get(&m.sender_id).and_then(|u| self.files.get(&u.photo_file)).and_then(|f| f.path.clone());
             m.face = photo.or_else(|| self.chats.get(&m.sender_id).and_then(|c| c.avatar.clone()));

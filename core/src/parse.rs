@@ -3,7 +3,7 @@
 use crate::model::*;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// TDLib sends 64-bit numbers as text and smaller ones as numbers.
 pub fn int(v: &Value) -> i64 {
@@ -60,6 +60,10 @@ pub fn user(v: &Value) -> UserRec {
         photo_file: int(&v["profile_photo"]["small"]["id"]),
         trusted: v["verification_status"]["is_verified"] == true || v["is_support"] == true,
         scam: v["verification_status"]["is_scam"] == true || v["verification_status"]["is_fake"] == true,
+        verified: v["verification_status"]["is_verified"] == true,
+        premium: v["is_premium"] == true,
+        status: status_emoji(&v["emoji_status"]),
+        accent: int(&v["accent_color_id"]) as i32,
     }
 }
 
@@ -123,6 +127,7 @@ pub fn spans(v: &Value) -> Vec<Span> {
             "textEntityTypeMentionName" => Mark::Person { user_id: int(&t["user_id"]) },
             "textEntityTypeHashtag" | "textEntityTypeCashtag" => Mark::Hashtag,
             "textEntityTypeBotCommand" => Mark::Command,
+            "textEntityTypeCustomEmoji" => Mark::Emoji { id: int(&t["custom_emoji_id"]) },
             _ => return None,
         };
         Some(Span { start, end, mark })
@@ -207,6 +212,22 @@ pub fn sticker(v: &Value) -> Sticker {
             _ => "webp",
         }
         .into(),
+        custom: int(&v["full_type"]["custom_emoji_id"]),
+        plain: v["full_type"]["needs_repainting"] == true,
+        premium: v["full_type"]["premium_animation"].is_object(),
+        tone: 0,
+    }
+}
+
+/// An emoji as Telegram draws it.
+pub fn animated(v: &Value) -> Option<Sticker> {
+    v["sticker"].is_object().then(|| Sticker { tone: small(&v["fitzpatrick_type"]) as u8, ..sticker(&v["sticker"]) })
+}
+
+pub fn status_emoji(v: &Value) -> i64 {
+    match kind(&v["type"]) {
+        "emojiStatusTypeUpgradedGift" => int(&v["type"]["model_custom_emoji_id"]),
+        _ => int(&v["type"]["custom_emoji_id"]),
     }
 }
 
@@ -219,6 +240,8 @@ fn sticker_media(v: &Value) -> Media {
         height: s.height,
         mime: s.format,
         name: s.emoji,
+        effect: int(&v["full_type"]["premium_animation"]["id"]),
+        plain: s.plain,
         ..Default::default()
     }
 }
@@ -294,7 +317,11 @@ pub fn content(v: &Value) -> Content {
             of(Body::VideoNote, String::new(), &f["duration"], Some(m))
         }
         "messageSticker" => of(Body::Sticker, String::new(), none, Some(sticker_media(&v["sticker"]))),
-        "messageAnimatedEmoji" => of(Body::Text, text(&v["emoji"]), none, None),
+        "messageAnimatedEmoji" => {
+            let art = &v["animated_emoji"];
+            let m = art["sticker"].is_object().then(|| Media { tone: small(&art["fitzpatrick_type"]) as u8, ..sticker_media(&art["sticker"]) });
+            of(Body::Emoji, text(&v["emoji"]), none, m)
+        }
         "messageDocument" => {
             let f = &v["document"];
             of(Body::File, caption, none, Some(media(f, &f["document"])))
@@ -344,6 +371,10 @@ pub fn content(v: &Value) -> Content {
             of(Body::Call, label.into(), &v["duration"], None)
         }
         "messageDice" => match int(&v["value"]) {
+            n if [&v["final_state"], &v["initial_state"]].iter().any(|s| s["sticker"].is_object()) => {
+                let state = if n > 0 && v["final_state"]["sticker"].is_object() { &v["final_state"] } else { &v["initial_state"] };
+                of(Body::Emoji, text(&v["emoji"]), &v["value"], Some(sticker_media(&state["sticker"])))
+            }
             0 => of(Body::Text, text(&v["emoji"]), none, None),
             n => of(Body::Text, format!("{} {n}", text(&v["emoji"])), none, None),
         },
@@ -436,6 +467,7 @@ pub fn summary(c: &Content) -> String {
         Body::Location => "Location".into(),
         Body::Contact => format!("Contact: {name}"),
         Body::Poll => format!("Poll: {}", c.text),
+        Body::Emoji if c.seconds > 0 => return format!("{} {}", c.text, c.seconds),
         _ => return c.text.clone(),
     };
     if c.text.is_empty() || c.body == Some(Body::Poll) { label } else { c.text.clone() }
@@ -470,13 +502,36 @@ pub fn reactions(info: &Value) -> Vec<Reaction> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|r| kind(&r["type"]) == "reactionTypeEmoji")
-        .map(|r| Reaction {
-            emoji: text(&r["type"]["emoji"]),
-            count: small(&r["total_count"]),
-            mine: r["is_chosen"] == true,
+        .map(|r| {
+            let key = reaction_key(&r["type"]);
+            Reaction {
+                emoji: match kind(&r["type"]) {
+                    "reactionTypeEmoji" => key.clone(),
+                    "reactionTypePaid" => "⭐".into(),
+                    _ => "💟".into(),
+                },
+                count: small(&r["total_count"]),
+                mine: r["is_chosen"] == true,
+                paid: kind(&r["type"]) == "reactionTypePaid",
+                key,
+            }
         })
         .collect()
+}
+
+pub fn reaction_key(v: &Value) -> String {
+    match kind(v) {
+        "reactionTypeCustomEmoji" => int(&v["custom_emoji_id"]).to_string(),
+        "reactionTypePaid" => "⭐".into(),
+        _ => text(&v["emoji"]),
+    }
+}
+
+pub fn reaction(key: &str) -> Value {
+    match key.parse::<i64>() {
+        Ok(id) => json!({"@type": "reactionTypeCustomEmoji", "custom_emoji_id": id.to_string()}),
+        Err(_) => json!({"@type": "reactionTypeEmoji", "emoji": key}),
+    }
 }
 
 pub fn missed(call: &Value) -> bool {

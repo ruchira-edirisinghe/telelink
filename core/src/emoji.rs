@@ -31,6 +31,12 @@ fn every() -> &'static [EmojiGroup] {
     })
 }
 
+/// Whether a text is one emoji and nothing else.
+pub fn is_one(said: &str) -> bool {
+    let said = said.trim().trim_end_matches('\u{fe0f}');
+    !said.is_empty() && every().iter().flat_map(|g| &g.all).any(|e| e.text.trim_end_matches('\u{fe0f}') == said)
+}
+
 #[uniffi::export]
 pub fn emoji_groups() -> Vec<EmojiGroup> {
     every().to_vec()

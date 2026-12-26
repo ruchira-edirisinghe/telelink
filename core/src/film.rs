@@ -23,9 +23,9 @@ const MOST_BYTES: usize = 64 << 20;
 const PATIENCE: Duration = Duration::from_secs(8);
 
 /// Reads a sticker file. `edge` is the longer side of the pictures, `rate` the most of them in a second. With
-/// `mixed` the colours are already multiplied with their alpha, as Android wants them.
+/// `mixed` the colours are already multiplied with their alpha, as Android wants them. `tone` is a skin tone, 0 for none.
 #[uniffi::export]
-pub fn film(path: String, edge: u32, rate: u32, mixed: bool) -> Option<Film> {
+pub fn film(path: String, edge: u32, rate: u32, mixed: bool, tone: u8) -> Option<Film> {
     let edge = edge.clamp(16, 640);
     let rate = rate.clamp(1, 60) as f32;
     // A strange file may trip a library. That is no reason to stop anything but this one sticker.
@@ -35,7 +35,7 @@ pub fn film(path: String, edge: u32, rate: u32, mixed: bool) -> Option<Film> {
         if file.metadata().ok()?.len() > MOST_FILE {
             return None;
         }
-        if video { webm(file, edge, rate) } else { tgs(file, edge, rate) }
+        if video { webm(file, edge, rate) } else { tgs(file, edge, rate, tone) }
     })
     .ok()??;
     // Curves are drawn with mixed colours, a video has them pure.
@@ -48,9 +48,39 @@ pub fn film(path: String, edge: u32, rate: u32, mixed: bool) -> Option<Film> {
     (!film.frames.is_empty()).then_some(film)
 }
 
-fn tgs(file: std::fs::File, edge: u32, rate: f32) -> Option<Film> {
+/// The yellow of a hand or face, darkest part first, and what takes its place for each skin tone.
+const YELLOW: [u32; 4] = [0xf77e41, 0xffb139, 0xffd140, 0xffdf79];
+const TONES: [[u32; 4]; 5] = [
+    [0xcb7b55, 0xf6b689, 0xffcda7, 0xffdfc5], [0xa45a38, 0xdf986b, 0xedb183, 0xf4c3a0], [0x703a17, 0xab673d, 0xc37f4e, 0xd89667],
+    [0x4a2409, 0x7d3e0e, 0x965529, 0xa96337], [0x200f0a, 0x412924, 0x593d37, 0x63453f],
+];
+
+/// Telegram keeps one drawing for all skin tones, and its colours are changed in every app.
+fn recolour(v: &mut serde_json::Value, to: &[u32; 4]) {
+    use serde_json::Value;
+    let part = |c: u32, i: usize| f64::from(c >> (16 - 8 * i) & 0xff) / 255.;
+    match v {
+        Value::Array(a) if (3..=4).contains(&a.len()) && a.iter().all(|n| n.as_f64().is_some_and(|n| (0. ..=1.).contains(&n))) => {
+            let same = |c: &u32| (0..3).all(|i| (a[i].as_f64().unwrap_or(-1.) - part(*c, i)).abs() < 0.006);
+            if let Some(found) = YELLOW.iter().position(same) {
+                (0..3).for_each(|i| a[i] = part(to[found], i).into());
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(|v| recolour(v, to)),
+        Value::Object(o) => o.values_mut().for_each(|v| recolour(v, to)),
+        _ => {}
+    }
+}
+
+fn tgs(file: std::fs::File, edge: u32, rate: f32, tone: u8) -> Option<Film> {
     let mut json = String::new();
     flate2::read::GzDecoder::new(file).take(MOST_JSON).read_to_string(&mut json).ok()?;
+    // Telegram counts the tones from 2, as the lightest one stands for the first two.
+    if let Some(to) = TONES.get(usize::from(tone.saturating_sub(2))).filter(|_| tone > 0) {
+        let mut v = serde_json::from_str(&json).ok()?;
+        recolour(&mut v, to);
+        json = v.to_string();
+    }
     let animation = rasterlottie::Animation::from_json_str(&json).ok()?;
     let (own_rate, length, side) = (animation.frame_rate, animation.duration_frames(), animation.width.max(animation.height) as f32);
     if !(1. ..=240.).contains(&own_rate) || !(1. ..=2000.).contains(&length) || !(1. ..=4096.).contains(&side) {
@@ -235,13 +265,13 @@ mod tests {
     #[test]
     fn draws_a_moving_sticker() {
         let path = kept("box.tgs", &packed(BOX));
-        let f = film(path.clone(), 64, 30, false).unwrap();
+        let f = film(path.clone(), 64, 30, false, 0).unwrap();
         assert_eq!((f.width, f.height, f.delay, f.frames.len()), (64, 64, 33, 30));
         let middle = |f: &Film| f.frames[3][(32 * 64 + 32) * 4..][..4].to_vec();
         let pure = middle(&f);
         assert!(pure[0] > 250 && pure[1] == 0 && (126..=129).contains(&pure[3]), "{pure:?}");
         assert_eq!(f.frames[3][3], 0, "The corner is see-through");
-        let mixed = middle(&film(path.clone(), 64, 30, true).unwrap());
+        let mixed = middle(&film(path.clone(), 64, 30, true, 0).unwrap());
         assert!((126..=129).contains(&mixed[0]), "{mixed:?}");
         std::fs::remove_file(path).unwrap();
     }
@@ -249,7 +279,7 @@ mod tests {
     #[test]
     fn plays_a_video_sticker_with_its_see_through_parts() {
         let path = kept("ring.webm", include_bytes!("samples/ring.webm"));
-        let f = film(path.clone(), 64, 30, false).unwrap();
+        let f = film(path.clone(), 64, 30, false, 0).unwrap();
         assert_eq!((f.width, f.height), (64, 64));
         assert!(f.frames.len() >= 10, "{}", f.frames.len());
         let at = |x: usize, y: usize| f.frames[0][(y * 64 + x) * 4..][..4].to_vec();
@@ -266,9 +296,9 @@ mod tests {
         broken.iter_mut().skip(60).step_by(37).for_each(|b| *b ^= 0x5a);
         for (name, data) in [("a.tgs", b"no".to_vec()), ("b.tgs", packed("{}")), ("c.webm", vec![0; 300]), ("d.webm", ring[..200].to_vec()), ("e.webm", broken), ("f.tgs", packed(&BOX.replace("\"op\":60", "\"op\":1e30")))] {
             let path = kept(name, &data);
-            let _ = film(path.clone(), 64, 30, false);
+            let _ = film(path.clone(), 64, 30, false, 0);
             std::fs::remove_file(path).unwrap();
         }
-        assert_eq!(film("nowhere.tgs".into(), 64, 30, false), None);
+        assert_eq!(film("nowhere.tgs".into(), 64, 30, false, 0), None);
     }
 }
