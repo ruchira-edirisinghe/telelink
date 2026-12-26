@@ -2,7 +2,7 @@
 //! so they are the same in all of its Telegram apps; appearance and downloads stay on this device.
 
 use crate::manage;
-use crate::model::{CatchRules, ChatKind, State};
+use crate::model::{CatchRules, ChatKind, Looking, State};
 use crate::outgoing::formatted;
 use crate::parse::{int, kind, text};
 use serde_json::{Value, json};
@@ -96,6 +96,8 @@ pub enum Do {
     Pref(String, String),
     LogOut,
     TryCall,
+    /// Asks whether there is a newer version.
+    Look,
     /// Opens another page.
     Go(String),
     Say(String),
@@ -170,7 +172,7 @@ pub fn default(name: &str) -> &'static str {
         "catch-always" | "catch-never" => "",
         // On a phone the Enter key makes a new line, as in every other app there.
         "enter" if cfg!(target_os = "android") => "0",
-        "enter" | "motion" | "autoplay" | "glass" | "markdown" | "background" | "previews" | "stickers" | "spam-tags" | "art" | "effects" => "1",
+        "enter" | "motion" | "autoplay" | "glass" | "markdown" | "background" | "previews" | "stickers" | "spam-tags" | "art" | "effects" | "updates" => "1",
         _ => "0",
     }
 }
@@ -790,6 +792,28 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
                 link(&format!("open:{REPO}/blob/main/THIRD-PARTY-NOTICES.txt"), "Open source licences", "The work TeleLink is built on", "article"),
             ]),
         ]),
+        "updates" => ("Updates", {
+            let new = crate::updates::known(prefs);
+            let said = match (s.looking, &new) {
+                (Looking::Now, _) => "Looking",
+                (Looking::Failed, _) => "That did not work. Is this device online?",
+                (_, Some(_)) => "There is a newer version",
+                _ if p("update-looked") == "0" => "",
+                _ => "You have the newest version",
+            };
+            let mut all = vec![section("", "", vec![
+                row("version", "Your version", crate::updates::MINE, "info", RowKind::Info),
+                action("look-for-update", "Search for updates", said, "magnifying-glass", "", false),
+            ])];
+            if let Some(u) = new {
+                all.insert(0, section("New", "Your chats and settings stay when you install it over this one.", vec![
+                    tinted(1, link(&format!("open:{}", u.file), &format!("Download TeleLink {}", u.version), "Opens in your browser", "download-simple")),
+                    link(&format!("open:{}", u.page), "What is new", "", "article"),
+                ]));
+            }
+            all.push(section("", "Once a day TeleLink asks GitHub for the newest version. Nothing about you or your chats is sent.", vec![toggle("pref/updates", "Tell me about new versions", "", on("updates"))]));
+            all
+        }),
         "help" => ("Help and about", vec![
             section("", "To report a message, hold it and choose Report. To report a person, group or channel, open its profile.", vec![
                 link("open:https://telegram.org/faq", "Questions about Telegram", "", "question"),
@@ -838,6 +862,7 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
                 tinted(5, link("data", "Data and storage", "Space, automatic downloads", "hard-drives")),
             ]),
             section("", "", s.premium().then(|| tinted(7, link("premium", "Telegram Premium", "Emoji status, name colour, no ads", "star"))).into_iter().chain([
+                tinted(1, link("updates", "Updates", crate::updates::known(prefs).map_or(format!("Version {}", crate::updates::MINE), |u| format!("Version {} is here", u.version)), "download-simple")),
                 tinted(6, link("help", "Help and about", "", "question")),
                 tinted(8, action("log-out", "Log out", "", "sign-out", "Log out of this device? Your chats stay in Telegram's cloud. Secret chats are lost.", true)),
             ]).collect()),
@@ -858,6 +883,7 @@ fn intro(id: &str) -> (&'static str, &'static str) {
         "downloads" => ("Choose what is ready before you open a chat.", "art_media"),
         "catch-up" => ("A card above your chats says how much is new.", "art_fast"),
         "devices" => ("Everywhere your account is open. Log out what you don't know.", "art_ready"),
+        "updates" => ("New versions bring new features and fix problems.", "art_ready"),
         "network" => ("What TeleLink sent and received on this device.", "art_fast"),
         "help" => ("Something is not clear, or does not work? Start here.", "art_welcome"),
         _ => ("", ""),
@@ -883,7 +909,8 @@ fn file_kinds(v: &Value) -> Vec<(&'static str, i64)> {
 }
 
 /// Words people look for that are not in the titles.
-const ALSO: [(&str, &str); 22] = [
+const ALSO: [(&str, &str); 23] = [
+    ("updates", "update version new upgrade check download"),
     ("pref/mode", "night theme black white"), ("pref/font", "typeface letters"), ("pref/text", "bigger smaller zoom letters"),
     ("look", "theme themes color colour colours"), ("wallpaper", "wallpaper picture photo doodle"), ("pref/motion", "battery power slow effects transitions"),
     ("pref/glass", "blur transparent liquid"), ("pref/autoplay", "battery power video"), ("app-lock", "password passcode fingerprint face pin security biometric hello"),
@@ -1053,6 +1080,7 @@ pub fn change(id: &str, values: &[String], state: &State, cache: &Cache, prefs: 
             s[*key] = ask(match v(0) { "all" => "reactionNotificationSourceAll", "contacts" => "reactionNotificationSourceContacts", _ => "reactionNotificationSourceNone" });
             one(json!({"@type": "setReactionNotificationSettings", "notification_settings": s}))
         }
+        ["look-for-update"] => Do::Look,
         ["clear-calls"] => one(json!({"@type": "deleteAllCallMessages", "revoke": false})),
         ["clear-stickers"] => one(json!({"@type": "clearRecentStickers", "is_attached": false})),
         ["clear-contacts"] => one(ask("clearImportedContacts")),

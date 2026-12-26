@@ -19,6 +19,7 @@ mod spam;
 pub mod supervisor;
 mod wallpaper;
 mod tdjson;
+mod updates;
 mod vault;
 
 pub use art::{ArtPart, art_parts};
@@ -32,6 +33,7 @@ pub use report::{ReportOption, ReportStep, report_request, report_step};
 pub use safety::{paper, safe_link};
 pub use settings::{Field, Page, Pick, Row, RowKind, Section, SettingHit, Slice};
 pub use tdjson::Transport;
+pub use updates::{Update, update_source};
 pub use wallpaper::{HEIGHT as WALLPAPER_HEIGHT, WIDTH as WALLPAPER_WIDTH, Wallpaper, wallpaper_pixels};
 
 /// Keeps something small encrypted next to the chat database. `key` is the database's password.

@@ -44,6 +44,7 @@ class Alerts(private val app: Context) {
                 NotificationChannel("messages", "Messages", NotificationManager.IMPORTANCE_HIGH),
                 NotificationChannel("quiet", "Silent messages", NotificationManager.IMPORTANCE_LOW),
                 calls,
+                NotificationChannel("updates", "New versions of TeleLink", NotificationManager.IMPORTANCE_DEFAULT),
                 NotificationChannel("ongoing", "Call in progress", NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null); setShowBadge(false) },
                 NotificationChannel("stay", "Staying connected", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) },
             ),
@@ -68,6 +69,13 @@ class Alerts(private val app: Context) {
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(app, "android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) return
         manager.notify(id, n)
     }
+
+    fun newVersion(version: String) = post(
+        "updates".hashCode(),
+        NotificationCompat.Builder(app, "updates").setSmallIcon(R.drawable.ic_paper_plane_tilt_fill).setContentTitle("TeleLink $version is here")
+            .setContentText("Tap to download it. Your chats stay as they are.").setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)).build(),
+    )
 
     /** `account` is given when there are several, so it is clear who was written to. */
     fun message(slot: Int, n: Change.Notify, showOnLock: Boolean, account: String? = null) {

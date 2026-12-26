@@ -14,7 +14,7 @@ download-simple export eye-slash envelope-simple-open file flag folder gift glob
 music-note music-notes note-pencil palette pause paper-plane-tilt play prohibit push-pin-slash qr-code question robot shield-check sliders-horizontal squares-four
 sort-ascending star selection-all tag text-b text-italic text-strikethrough text-underline sticker text-aa timer user user-circle users-three translate trash user-focus users video-camera wifi-high wifi-slash x""".split()
 BOLD = "check checks clock pencil-simple warning-circle".split()
-FILL = """address-book archive bell bell-slash bookmark-simple star check-circle device-mobile file folder globe hard-drives key lightning lock map-pin
+FILL = """address-book archive bell bell-slash bookmark-simple star check-circle device-mobile download-simple file folder globe hard-drives key lightning lock map-pin
 music-note palette pause push-pin question shield-check sign-out sticker user-circle balloon camera-rotate chat-circle closed-captioning confetti fire gear-six heart image microphone microphone-slash
 paper-plane-tilt phone phone-disconnect play screencast sparkle speaker-high seal-check tag thumbs-up user-focus users video-camera
 video-camera-slash""".split()

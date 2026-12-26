@@ -237,6 +237,7 @@ fun ChatsScreen(store: Store) {
             }
         }
         if (query.isBlank() && store.filter == Filter.All) {
+            store.update?.let { u -> item("update") { Box(Modifier.animateItem().padding(bottom = 10.dp)) { UpdateCard(store, u) } } }
             if (store.catchUp.messages > 0u && store.pref("catch-up") == "1") item("catch-up") { Box(Modifier.animateItem().padding(bottom = 10.dp)) { CatchUpCard(store) } }
         }
         if (store.filter == Filter.All && query.isBlank() && store.tags.isNotEmpty() && store.pref("group-tags") == "1") byTag(chats, store.tags).forEach { (t, mine) ->
@@ -330,6 +331,21 @@ private fun ChatMenu(store: Store, c: ChatRow?, tag: (ChatRow) -> Unit, peek: (C
 private fun Quiet(icon: Int, text: String) = Row(Modifier.padding(top = 4.dp), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
     Icon(icon, null, look.muted, 17.dp)
     Txt(text, size = 14, color = look.muted)
+}
+
+/** Stands above the chats until it is put away. */
+@Composable
+private fun UpdateCard(store: Store, u: uniffi.telelink_core.Update) = Row(
+    Modifier.arrive().fillMaxWidth().clip(Card).background(look.card).padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+    Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+) {
+    Icon(R.drawable.ic_download_simple_fill, null, look.accent, 24.dp)
+    Column(Modifier.weight(1f)) {
+        Txt("New version", size = 16, weight = FontWeight.SemiBold, lines = 1)
+        Txt("TeleLink ${u.version}", size = 13, color = look.muted, lines = 1)
+    }
+    Box(Modifier.clip(CircleShape).background(look.mine).clickable(role = Role.Button) { store.getUpdate(u) }.padding(15.dp, 10.dp)) { Txt("Download", size = 15, weight = FontWeight.SemiBold, color = look.onMine) }
+    Box(Modifier.size(40.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Not now") { store.hideUpdate() }, Alignment.Center) { Icon(R.drawable.ic_x, "Not now", look.muted, 16.dp) }
 }
 
 @Composable
