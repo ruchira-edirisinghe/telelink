@@ -122,7 +122,7 @@ impl TeleLink {
                 .items_center()
                 .justify_center()
                 .child(arrive(self.motion, "no-chat", 0., div().relative().child(self.nothing("art_welcome", "Pick up where you left off", "Choose a chat on the left, or start a new one."))))
-                .child(div().absolute().left(px(10.)).bottom(px(10.)).child(arrive(self.motion, "plus-in", 0.08, div().relative().child(plus))))
+                .child(div().absolute().right(px(10.)).bottom(px(10.)).child(arrive(self.motion, "plus-in", 0.08, div().relative().child(plus))))
                 .into_any_element();
         };
         let wide = window.viewport_size().width > px(1080.);
