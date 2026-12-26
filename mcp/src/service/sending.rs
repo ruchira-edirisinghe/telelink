@@ -6,6 +6,7 @@ use crate::files::{self, Out};
 use crate::text::{bytes, cut, field, length, minutes};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::io::Read;
 use std::time::Duration;
 
 /// How long a tool call waits for the user. Afterwards the outcome comes as news.
@@ -66,7 +67,15 @@ fn patience() -> Duration {
 fn digest(o: &Out) -> Result<Vec<u8>, String> {
     let mut h = Sha256::new();
     let mut f = std::fs::File::open(&o.path).map_err(|e| e.to_string())?;
-    std::io::copy(&mut f, &mut h).map_err(|e| e.to_string())?;
+    let mut part = vec![0; 1 << 16];
+    loop {
+        match f.read(&mut part) {
+            Ok(0) => break,
+            Ok(n) => h.update(&part[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
     Ok(h.finalize().to_vec())
 }
 
