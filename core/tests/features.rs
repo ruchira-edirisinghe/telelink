@@ -826,17 +826,22 @@ fn emoji_have_telegrams_pictures() {
     let art = m.media.unwrap();
     assert_eq!((m.body, m.text.as_str(), art.path.as_deref(), art.mime.as_str(), art.tone), (Body::Emoji, "👍🏾", Some("/up.tgs"), "tgs", 5));
 
-    // Custom ones are asked for together, once.
+    // Custom ones are asked for once each, and together when the engine finds both waiting.
     for key in ["71", "72", "71"] {
         assert_eq!(r.engine.art(key.into()), None);
     }
-    let q = r.request("getCustomEmojiStickers");
-    assert_eq!(q["custom_emoji_ids"], json!(["71", "72"]));
-    r.answer(&q, json!({"@type": "stickers", "stickers": [sticker(51, "/star.tgs", 71), sticker(52, "", 72)]}));
+    let asked = |r: &Rig| -> Vec<Value> { r.sent.lock().unwrap().iter().filter(|v| v["@type"] == "getCustomEmojiStickers").cloned().collect() };
+    let ids = |all: &[Value]| -> Vec<Value> { all.iter().flat_map(|q| q["custom_emoji_ids"].as_array().unwrap().clone()).collect() };
+    let all = r.wait("both", |r| Some(asked(r)).filter(|all| ids(all).len() == 2));
+    assert_eq!(ids(&all), ["71", "72"]);
+    for q in &all {
+        let found: Vec<Value> = ids(std::slice::from_ref(q)).iter().map(|id| if id == "71" { sticker(51, "/star.tgs", 71) } else { sticker(52, "", 72) }).collect();
+        r.answer(q, json!({"@type": "stickers", "stickers": found}));
+    }
     let star = r.wait("the star", |r| r.engine.art("71".into()));
     assert_eq!((star.path.as_deref(), star.custom, star.plain), (Some("/star.tgs"), 71, true));
-    assert_eq!(r.request("downloadFile")["file_id"], 52);
-    assert_eq!(r.sent.lock().unwrap().iter().filter(|v| v["@type"] == "getCustomEmojiStickers").count(), 1);
+    r.wait("the other file", |r| r.sent.lock().unwrap().iter().any(|v| v["@type"] == "downloadFile" && v["file_id"] == 52).then_some(()));
+    assert_eq!(ids(&asked(&r)).len(), 2);
 }
 
 #[test]
