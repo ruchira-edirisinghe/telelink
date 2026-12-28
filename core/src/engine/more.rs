@@ -327,11 +327,23 @@ impl Engine {
         }
         self.go_to_newest(chat_id);
         let thread = self.inner.topic(chat_id);
+        // Words that are too long for a caption come after the pictures.
+        let (mut all, mut words) = (all, vec![]);
+        for one in &mut all {
+            let mut fits = outgoing::fitting(one.clone(), &how).into_iter();
+            if let Some((first, _)) = fits.next() {
+                *one = first;
+            }
+            words.extend(fits);
+        }
         for part in all.chunks(10) {
             self.inner.ask("send", match part {
                 [one] => outgoing::request(chat_id, &thread, one, &how),
                 many => outgoing::album(chat_id, &thread, many, &how),
             });
+        }
+        for (what, how) in words {
+            self.inner.ask("send", outgoing::request(chat_id, &thread, &what, &how));
         }
     }
 

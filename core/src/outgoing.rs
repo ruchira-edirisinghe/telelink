@@ -112,6 +112,61 @@ fn plain(what: &Outgoing) -> Value {
     }
 }
 
+/// What Telegram takes in one message, counted in UTF-16 as it does.
+const LETTERS: usize = 4096;
+const CAPTION: usize = 1024;
+
+fn long(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+
+/// Cuts a text where a line or a word ends, so that every part fits.
+fn parts(text: &str, most: usize) -> Vec<String> {
+    let (mut out, mut rest) = (vec![], text.trim());
+    while long(rest) > most {
+        let mut room = most;
+        let end = rest.char_indices().find(|(_, c)| {
+            let fits = c.len_utf16() <= room;
+            room = room.saturating_sub(c.len_utf16());
+            !fits
+        }).map_or(rest.len(), |(i, _)| i);
+        let head = &rest[..end];
+        // A gap near the beginning would leave a part with almost nothing in it.
+        let gap = |c: char| head.rfind(c).filter(|i| *i > end / 2);
+        let cut = gap('\n').or_else(|| gap(' ')).unwrap_or(end);
+        out.push(rest[..cut].trim_end().to_owned());
+        rest = rest[cut..].trim_start();
+    }
+    if !rest.is_empty() {
+        out.push(rest.to_owned());
+    }
+    out
+}
+
+/// The messages it takes to send this. A long text becomes several, and a long caption follows its picture as a
+/// text, so nothing that was written is refused and lost.
+pub fn fitting(mut what: Outgoing, how: &SendOptions) -> Vec<(Outgoing, SendOptions)> {
+    let words = match &mut what {
+        Outgoing::Text { text } if long(text) > LETTERS => std::mem::take(text),
+        Outgoing::Photo { caption, .. } | Outgoing::Video { caption, .. } | Outgoing::File { caption, .. } if long(caption) > CAPTION => std::mem::take(caption),
+        _ => return vec![(what, how.clone())],
+    };
+    let mut emoji = how.emoji.clone();
+    let mut out = vec![];
+    if !matches!(what, Outgoing::Text { .. }) {
+        out.push((what, SendOptions { emoji: vec![], ..how.clone() }));
+    }
+    for text in parts(&words, LETTERS) {
+        // Each custom emoji goes with the part it stands in.
+        let mut left = text.clone();
+        let here = emoji.extract_if(.., |e| !e.emoji.is_empty() && left.find(&e.emoji).inspect(|at| left.replace_range(*at..*at + e.emoji.len(), "")).is_some()).collect();
+        // Only the first one answers, and only one brings the effect.
+        let first = out.is_empty();
+        out.push((Outgoing::Text { text }, SendOptions { emoji: here, reply_to: if first { how.reply_to } else { 0 }, effect: if first { how.effect } else { 0 }, ..how.clone() }));
+    }
+    out
+}
+
 pub fn reply_to(message_id: i64) -> Value {
     if message_id == 0 {
         return Value::Null;
@@ -141,4 +196,38 @@ pub fn album(chat_id: i64, thread: &Value, all: &[Outgoing], how: &SendOptions) 
         "@type": "sendMessageAlbum", "chat_id": chat_id, "topic_id": thread, "reply_to": reply_to(how.reply_to),
         "options": options(how), "input_message_contents": all.iter().map(|w| content(w, how)).collect::<Vec<_>>()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn texts(all: &[(Outgoing, SendOptions)]) -> Vec<&str> {
+        all.iter().filter_map(|(o, _)| if let Outgoing::Text { text } = o { Some(text.as_str()) } else { None }).collect()
+    }
+
+    #[test]
+    fn a_long_text_becomes_several_messages() {
+        let how = SendOptions { reply_to: 7, ..Default::default() };
+        assert_eq!(fitting(Outgoing::Text { text: "Hello".into() }, &how).len(), 1);
+        let text = "one two three ".repeat(900);
+        let all = fitting(Outgoing::Text { text: text.clone() }, &how);
+        assert_eq!((all.len(), all[0].1.reply_to, all[1].1.reply_to), (4, 7, 0));
+        assert!(texts(&all).iter().all(|t| long(t) <= LETTERS && !t.starts_with(' ')));
+        assert_eq!(texts(&all).join(" "), text.trim());
+        // Without any gaps, and with letters that count twice.
+        let faces = "😀".repeat(3000);
+        let all = fitting(Outgoing::Text { text: faces.clone() }, &how);
+        assert_eq!(texts(&all).concat(), faces);
+        assert!(texts(&all).iter().all(|t| long(t) <= LETTERS));
+    }
+
+    #[test]
+    fn a_long_caption_follows_its_picture() {
+        let words = "word ".repeat(400);
+        let emoji = vec![CustomEmoji { id: 5, emoji: "🌊".into() }];
+        let all = fitting(Outgoing::File { path: "a".into(), caption: format!("{words}🌊") }, &SendOptions { emoji, ..Default::default() });
+        assert!(matches!(&all[0].0, Outgoing::File { caption, .. } if caption.is_empty()));
+        assert_eq!((texts(&all).len(), all[1].1.emoji.len()), (1, 1));
+    }
 }
