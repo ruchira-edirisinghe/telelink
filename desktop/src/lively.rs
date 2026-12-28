@@ -1,5 +1,6 @@
 //! What moves in a chat: stickers and emoji, what a reaction sets off, and the dust over hidden words.
 
+use crate::part::{PLACES, Place};
 use crate::style::*;
 use crate::window::TeleLink;
 use gpui_kit::prelude::*;
@@ -66,10 +67,11 @@ pub struct Lively {
     films: RefCell<HashMap<Key, Slot>>,
     wanted: RefCell<Vec<Key>>,
     busy: usize,
-    /// Something on the screen moves.
-    /// How many pictures a second it needs.
-    moves: Cell<u32>,
-    ticking: bool,
+    /// The part of the window that is being drawn.
+    pub place: Cell<Place>,
+    /// How many pictures a second each part needs, because something in it moves.
+    moves: [Cell<u32>; PLACES],
+    ticking: [bool; PLACES],
     start: Instant,
     shows: Vec<Show>,
     /// Hidden words and pictures that are being uncovered: since when, and where they were clicked.
@@ -86,7 +88,7 @@ pub struct Lively {
 impl Default for Lively {
     fn default() -> Self {
         Self {
-            films: Default::default(), wanted: Default::default(), busy: 0, moves: Cell::new(0), ticking: false, start: Instant::now(),
+            films: Default::default(), wanted: Default::default(), busy: 0, place: Cell::new(Place::Whole), moves: Default::default(), ticking: Default::default(), start: Instant::now(),
             shows: vec![], bare: HashMap::new(), rolled: Default::default(), asked: Default::default(), shelf: None, all: None,
         }
     }
@@ -205,7 +207,7 @@ impl TeleLink {
 
     /// Says that the window has to be drawn again soon.
     pub fn stir(&self) {
-        self.live.moves.set(RATE);
+        self.live.moves[self.live.place.get() as usize].set(RATE);
     }
 
     /// A finished film, or nothing while it is being drawn.
@@ -464,7 +466,8 @@ impl TeleLink {
 
     /// Where something that repeats itself is now, from 0 to 1, and a promise to draw it again in time.
     pub fn phase(&self, seconds: f32, rate: u32) -> f32 {
-        self.live.moves.set(self.live.moves.get().max(rate));
+        let moves = &self.live.moves[self.live.place.get() as usize];
+        moves.set(moves.get().max(rate));
         (self.live.start.elapsed().as_secs_f32() / seconds).fract()
     }
 
@@ -497,10 +500,22 @@ impl TeleLink {
             })
             .detach();
         }
-        let rate = self.live.moves.replace(0);
-        if rate > 0 && !self.live.ticking && (window.is_window_active() || !self.live.shows.is_empty()) {
-            self.live.ticking = true;
-            self.later(1000 / u64::from(rate), cx, |this, _| this.live.ticking = false);
+        let awake = window.is_window_active() || !self.live.shows.is_empty();
+        for place in [Place::Whole, Place::Side, Place::Chat, Place::Over] {
+            let at = place as usize;
+            let rate = self.live.moves[at].replace(0);
+            if rate == 0 || self.live.ticking[at] || !awake {
+                continue;
+            }
+            self.live.ticking[at] = true;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_millis(1000 / u64::from(rate))).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.live.ticking[at] = false;
+                    this.parts.again(place, cx);
+                });
+            })
+            .detach();
         }
     }
 

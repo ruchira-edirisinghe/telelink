@@ -107,6 +107,8 @@ pub struct TeleLink {
     seen: Seen,
     lines: Vec<Line>,
     side_list: ListState,
+    /// The button to the newest messages is there.
+    pub far: bool,
     /// The list on the screen, and when it came. Its first lines slide in then, but not while scrolling.
     side_key: usize,
     side_since: Instant,
@@ -201,6 +203,7 @@ pub struct TeleLink {
 
     pub x: crate::more::Extras,
     pub live: crate::lively::Lively,
+    pub parts: crate::part::Parts,
     pub problem: Option<SharedString>,
     problem_count: usize,
     pub launch: Option<Instant>,
@@ -416,6 +419,7 @@ impl TeleLink {
             people: vec![],
             seen: Seen::default(),
             lines: vec![],
+            far: false,
             side_list: ListState::new(0, ListAlignment::Top, px(300.)),
             side_key: usize::MAX,
             side_since: Instant::now(),
@@ -486,6 +490,7 @@ impl TeleLink {
             assist: Assist::new(window, cx),
             x: Default::default(),
             live: Default::default(),
+            parts: crate::part::Parts::new(cx),
             problem: None,
             problem_count: 0,
             launch: Some(Instant::now()),
@@ -648,7 +653,11 @@ impl TeleLink {
             }
         }
         if n.slot != self.choices.now {
+            let quiet = matches!(n.change, Change::Messages { .. });
             self.elsewhere(n.slot, n.change, window, cx);
+            if quiet {
+                return;
+            }
             self.look_again();
             return cx.notify();
         }
@@ -685,6 +694,8 @@ impl TeleLink {
                     self.jump(id, cx);
                 }
             }
+            // Of a chat that is not open: nothing in the window shows it.
+            Change::Messages { .. } => return,
             Change::Chats | Change::Folders => self.fresh(),
             Change::Settings => {
                 self.lock_chosen();
@@ -1378,7 +1389,7 @@ impl TeleLink {
 
     // Side panel
 
-    fn side(&mut self, e: &Engine, cx: &mut Context<Self>) -> AnyElement {
+    pub fn side(&mut self, e: &Engine, cx: &mut Context<Self>) -> AnyElement {
         let p = self.p;
         let sub = self.pages.last().cloned().filter(|_| self.tab == Tab::Settings);
         let page = (self.tab == Tab::Settings).then(|| self.page_of(e, sub.as_deref().unwrap_or("root")));
@@ -1465,7 +1476,7 @@ impl TeleLink {
         };
         glass(&p)
             .shadow(lifted(&p))
-            .w(px(362.))
+            .w(px(crate::part::SIDE))
             .flex_none()
             .h_full()
             .rounded(px(28.))
@@ -2069,7 +2080,9 @@ impl Render for TeleLink {
         let ready = self.engine.clone().filter(|_| login == Some(Login::Ready) && self.choices.welcomed && self.choices.agreed && !locked);
         // Dots instead of the typed password.
         let secret = matches!(login, Some(Login::Password { .. }));
-        self.answer.update(cx, |a, cx| a.set_masked(secret, window, cx));
+        if ready.is_none() {
+            self.answer.update(cx, |a, cx| a.set_masked(secret, window, cx));
+        }
         // Whatever held the keyboard is gone, a sheet for example: go on writing.
         if ready.is_some() && self.open.is_some() && self.sheet.is_none() && window.focused(cx).is_none() {
             self.draft.update(cx, |d, cx| d.focus(window, cx));
@@ -2078,21 +2091,14 @@ impl Render for TeleLink {
         let body = match &ready {
             _ if locked => self.lock_screen(cx),
             Some(e) if e.setup().running => self.setting_up(e.setup(), cx),
-            Some(e) => {
-                let side = self.side(e, cx);
-                let chat = self.conversation(e, window, cx);
-                div().flex_1().min_h_0().flex().gap(px(12.)).px(px(12.)).pb(px(12.)).child(side).child(chat).into_any_element()
+            Some(_) => {
+                div().flex_1().min_h_0().flex().gap(px(12.)).px(px(12.)).pb(px(12.)).child(self.parts.side()).child(self.parts.chat()).into_any_element()
             }
             None if !self.choices.welcomed || !self.choices.agreed => self.welcome(cx),
             None if self.needs_guide() => self.api_guide(cx),
             None => self.login(cx),
         };
         let launch = self.launching(window, cx);
-        let shown = if locked { vec![] } else { self.over_all(window) };
-        // Everything on the screen was asked for by now.
-        let (viewer, large) = if locked { (None, None) } else { (self.viewer(window, cx), self.large_picture(window, cx)) };
-        let dialog = if locked { None } else { self.dialog(window, cx) };
-        self.go_on(window, cx);
         div()
             .size_full()
             .relative()
@@ -2102,14 +2108,14 @@ impl Render for TeleLink {
             .child(behind)
             .child(div().size_full().relative().flex().flex_col().child(TitleBar::new().bg(transparent_black()).border_color(transparent_black())).child(body))
             // Nothing of the chats may be drawn behind the lock, open pictures and menus included.
-            .children(viewer)
-            .children(large)
-            .children(dialog)
-            .children(shown)
+            .child(self.no_part(cx))
+            .when(!locked, |d| d.child(self.parts.over()))
+            .child(self.no_part(cx))
             // Letting go ends a long press, wherever the pointer is by then.
             .capture_any_mouse_up(cx.listener(|this, _, _, _| this.pressed += 1))
             .children(launch)
             .children(self.toast())
+            .child(self.end(cx))
     }
 }
 
