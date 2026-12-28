@@ -96,6 +96,8 @@ fun Viewer(store: Store, start: MessageRow) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val now = list.getOrNull(pager.currentPage) ?: return
+    fun keep() { now.media?.path?.let { path -> scope.launch { store.problem = if (withContext(Dispatchers.IO) { save(context, File(path), now.body == Body.PHOTO) }) "Saved to your gallery." else "It could not be saved." } } }
+    val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { if (it) keep() else store.problem = "Saving needs access to your photos." }
     LaunchedEffect(now.id) { now.media?.let { if (it.path == null && !it.active && it.file != 0L) store.download(it.file) } }
     BackHandler(store.viewing != null) { store.viewing = null }
     // Its time starts once it is really on the screen. The copy shown here is already loaded by then.
@@ -124,7 +126,8 @@ fun Viewer(store: Store, start: MessageRow) {
                     }
                     now.media?.path?.takeIf { !now.once && store.open?.protected != true }?.let { path ->
                         Round(R.drawable.ic_download_simple, "Save to the gallery", fill = Color.Transparent) {
-                            scope.launch { store.problem = if (withContext(Dispatchers.IO) { save(context, File(path), now.body == Body.PHOTO) }) "Saved to your gallery." else "It could not be saved." }
+                            val write = android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+                            if (Build.VERSION.SDK_INT < 29 && context.checkSelfPermission(write) != android.content.pm.PackageManager.PERMISSION_GRANTED) ask.launch(write) else keep()
                         }
                         Round(R.drawable.ic_arrow_bend_up_right, "Share", fill = Color.Transparent) { openFile(context, path, if (now.body == Body.PHOTO) "image/jpeg" else "video/mp4", true) }
                     }
@@ -221,7 +224,9 @@ private fun save(context: Context, file: File, photo: Boolean): Boolean = runCat
         if (Build.VERSION.SDK_INT >= 29) put(MediaStore.MediaColumns.RELATIVE_PATH, "${if (photo) Environment.DIRECTORY_PICTURES else Environment.DIRECTORY_MOVIES}/TeleLink")
     }
     val uri = context.contentResolver.insert(home, what)!!
-    context.contentResolver.openOutputStream(uri)!!.use { to -> file.inputStream().use { it.copyTo(to) } }
+    runCatching { context.contentResolver.openOutputStream(uri)!!.use { to -> file.inputStream().use { it.copyTo(to) } } }
+        // An empty picture would stay in the gallery otherwise.
+        .onFailure { runCatching { context.contentResolver.delete(uri, null, null) } }.getOrThrow()
 }.isSuccess
 
 private val tabs = listOf(
