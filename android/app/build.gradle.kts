@@ -17,8 +17,8 @@ android {
         applicationId = "app.telelink"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.2.0"
+        versionCode = 8
+        versionName = "0.2.1"
     }
     // The same app twice: `high` with everything on, and `low` for small and older phones, 32-bit ones too.
     flavorDimensions += "power"
