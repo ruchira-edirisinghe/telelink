@@ -676,6 +676,17 @@ fn a_mention_shows_the_person() {
 }
 
 #[test]
+fn forwards_a_hundred_at_a_time() {
+    let r = Rig::new();
+    r.engine.forward(7, (1..=150).rev().collect(), 9, ForwardOptions::default());
+    let two = || r.request("forwardMessages")["message_ids"].as_array().unwrap().iter().map(|v| v.as_i64().unwrap()).collect::<Vec<_>>();
+    // The last one is found first.
+    assert_eq!(two(), (101..=150).collect::<Vec<_>>());
+    r.sent.lock().unwrap().retain(|q| q["message_ids"][0] != 101);
+    assert_eq!(two(), (1..=100).collect::<Vec<_>>());
+}
+
+#[test]
 fn forwards_with_or_without_a_name() {
     let r = Rig::new();
     let sent = |how: ForwardOptions| {

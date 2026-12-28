@@ -553,11 +553,14 @@ impl Engine {
             return self.inner.demo_forward(from_chat, &message_ids, to_chat, &how);
         }
         // A caption can only be left out of a copy, and a copy never names the sender.
-        self.inner.ask("send", json!({
-            "@type": "forwardMessages", "chat_id": to_chat, "from_chat_id": from_chat, "message_ids": message_ids,
-            "options": {"@type": "messageSendOptions", "disable_notification": how.silent},
-            "send_copy": how.hide_sender || how.hide_caption, "remove_caption": how.hide_caption
-        }));
+        // It takes a hundred at a time.
+        for part in message_ids.chunks(100) {
+            self.inner.ask("send", json!({
+                "@type": "forwardMessages", "chat_id": to_chat, "from_chat_id": from_chat, "message_ids": part,
+                "options": {"@type": "messageSendOptions", "disable_notification": how.silent},
+                "send_copy": how.hide_sender || how.hide_caption, "remove_caption": how.hide_caption
+            }));
+        }
     }
 
     /// `key` is an emoji or the number of a custom one. A big reaction plays over the whole screen, for the other side too.
