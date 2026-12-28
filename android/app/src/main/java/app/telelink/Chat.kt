@@ -474,6 +474,9 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
         if (edit != null) { wishing = false; custom.clear(); if (begun == null) begun = text; write(store.editable(edit)) }
         else begun?.let { write(it); begun = null }
     }
+    val keys = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    // Once the menu it was chosen in has gone.
+    LaunchedEffect(edit?.id, reply?.id) { if (edit != null || reply != null) { kotlinx.coroutines.delay(300); runCatching { typing.requestFocus() }; keys?.show() } }
     androidx.compose.runtime.DisposableEffect(chat) { onDispose { recorder.stop(false) } }
 
     /** What is for the assistant is not typed to the other person. */
