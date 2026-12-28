@@ -2045,7 +2045,11 @@ impl TeleLink {
         .detach();
     }
 
-    pub fn send_files(&mut self, all: Vec<PathBuf>, caption: String, whole: bool, how: SendOptions, together: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn send_files(&mut self, all: Vec<PathBuf>, caption: String, whole: bool, mut how: SendOptions, together: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // Another chat may be open by the time they are ready.
+        let Some(to) = self.open else { return };
+        let account = self.choices.now;
+        how.reply_to = self.reply.take().map_or(0, |m| m.id);
         cx.spawn_in(window, async move |this, cx| {
             let count = all.len();
             let made: Vec<Outgoing> = cx
@@ -2057,7 +2061,11 @@ impl TeleLink {
                 if made.len() < count {
                     this.tell("Some files could not be read.", cx);
                 }
-                this.give_all(made, how, together);
+                if this.choices.now == account {
+                    this.give_all(to, made, how, together);
+                } else {
+                    this.tell("Nothing was sent, because you switched to another account.", cx);
+                }
                 cx.notify();
             });
         })
