@@ -1219,6 +1219,7 @@ impl TeleLink {
         });
         let typed = !self.draft.read(cx).value().trim().is_empty();
         let wishing = self.wishing(cx).filter(|_| self.edit.is_none());
+        let later = self.edit.is_none() && wishing.is_none() && chat.secret.is_none();
         let main = |id: &'static str, picture: &str, label: &'static str| {
             let mark = icon(picture, p.on_accent, 20.);
             let mark = if self.motion {
@@ -1302,7 +1303,7 @@ impl TeleLink {
                         }
                     }
                 })))
-                .when(typed && self.edit.is_none() && wishing.is_none() && chat.secret.is_none(), |d| {
+                .when(typed && later, |d| {
                     d.child(self.round("send-when", "clock-bold", "Send later, or without a sound", 44.).on_click(cx.listener(|this, e: &ClickEvent, window, cx| {
                         this.x.later = None;
                         this.open_sheet(Sheet::When, window, cx);
@@ -1314,7 +1315,10 @@ impl TeleLink {
                         .on_click(cx.listener(|this, _, window, cx| this.send(SendOptions::default(), window, cx)))
                         .on_mouse_down(
                             MouseButton::Right,
-                            cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                                if !later {
+                                    return;
+                                }
                                 this.x.later = None;
                                 this.open_sheet(Sheet::When, window, cx);
                                 this.at = Some(e.position);

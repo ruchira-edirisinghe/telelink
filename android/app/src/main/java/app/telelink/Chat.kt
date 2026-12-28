@@ -573,7 +573,7 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) mic.launch(Manifest.permission.RECORD_AUDIO)
                 else if (recorder.start()) recording = true else store.problem = "The microphone is busy."
             } else Box(
-                Modifier.size(52.dp).glass(CircleShape, look.accent).combinedClickable(role = Role.Button, onLongClickLabel = "Send silently or later", onLongClick = { timing = true }) { go() }
+                Modifier.size(52.dp).glass(CircleShape, look.accent).combinedClickable(role = Role.Button, onLongClickLabel = "Send silently or later", onLongClick = { if (edit == null && !wishing) timing = true else go() }) { go() }
                     .semantics { contentDescription = "Send" }, Alignment.Center,
             ) { Icon(R.drawable.ic_paper_plane_tilt_fill, null, look.onAccent) } }
         }
