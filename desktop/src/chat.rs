@@ -134,6 +134,7 @@ impl TeleLink {
         let behind = self.behind(&chat.id.to_string(), 28., cx);
         let empty = self.messages.is_empty();
         let far = !empty && (self.apart || self.history.logical_scroll_top().item_ix + 14 < self.messages.len());
+        self.far = far;
         let here = cx.entity().downgrade();
         self.history.set_scroll_handler(move |seen, _, cx| {
             let (first, last) = (seen.visible_range.start, seen.visible_range.end);
@@ -147,7 +148,11 @@ impl TeleLink {
                     if this.apart && this.target.is_none() && last + 4 > this.messages.len() {
                         this.with_chat(|e, id| e.load_newer(id));
                     }
-                    cx.notify();
+                    // The list draws itself. Only the button to the newest messages may come or go.
+                    let far = !this.messages.is_empty() && (this.apart || first + 14 < this.messages.len());
+                    if far != this.far {
+                        this.parts.again(crate::part::Place::Chat, cx);
+                    }
                 });
             });
         });

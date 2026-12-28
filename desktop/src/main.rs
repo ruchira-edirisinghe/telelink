@@ -31,6 +31,7 @@ mod line;
 mod lively;
 mod lock;
 mod more;
+mod part;
 mod picker;
 mod react;
 mod settings;
