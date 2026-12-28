@@ -1351,6 +1351,10 @@ impl TeleLink {
             rows.push(self.deed("edit", "pencil-simple-bold", if matches!(m.body, Body::Text | Body::Emoji) { "Edit" } else { "Edit Caption" }, false, cx, {
                 let row = row.clone();
                 move |this, window, cx| {
+                    // What was being written comes back afterwards.
+                    if this.edit.is_none() {
+                        this.x.begun = this.draft.read(cx).value().to_string();
+                    }
                     (this.edit, this.reply) = (Some(row.clone()), None);
                     let text = this.engine.as_ref().map(|e| e.editable(row.chat_id, row.id)).unwrap_or_default();
                     this.draft.update(cx, |d, cx| {
