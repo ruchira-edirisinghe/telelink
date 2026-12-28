@@ -93,6 +93,9 @@ impl TeleLink {
             f.set_value("", window, cx);
             f.set_placeholder(match what { Shelf::Gifs => "Search GIFs", Shelf::Stickers => "Search stickers and packs", Shelf::Emoji => "Search emoji" }, window, cx);
         });
+        if what == Shelf::Stickers {
+            self.looks_for_sticker();
+        }
         if let Some(e) = &self.engine {
             match what {
                 Shelf::Stickers => {
@@ -112,6 +115,9 @@ impl TeleLink {
     pub fn pick_typed(&mut self, cx: &mut Context<Self>) {
         self.pick_scroll = UniformListScrollHandle::new();
         if let Some(what @ (Shelf::Gifs | Shelf::Stickers)) = self.shelf {
+            if what == Shelf::Stickers {
+                self.looks_for_sticker();
+            }
             self.pick_count += 1;
             let mine = self.pick_count;
             self.later(400, cx, move |this, cx| {
@@ -464,7 +470,7 @@ impl TeleLink {
     /// The whole pack, with a button to add it.
     pub fn pack_rows(&self, id: i64, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(s) = self.engine.as_ref().and_then(|e| e.sticker_set(id)) else {
-            return vec![self.title("Stickers"), div().py(px(40.)).flex().justify_center().child(dots(self.motion, "pack", self.p.accent)).into_any_element(), self.cancel(cx)];
+            return vec![self.title("Stickers"), div().py(px(40.)).flex().justify_center().child(self.dots(self.p.accent)).into_any_element(), self.cancel(cx)];
         };
         let rows: Vec<StickerRow> = sticker_rows(&s.stickers).collect();
         let high = 80. * rows.len().clamp(1, 5) as f32;
@@ -620,7 +626,7 @@ impl TeleLink {
         let list = if !rows.is_empty() {
             self.sticker_list("sticker-finds", rows, cx).track_scroll(&self.pick_scroll).flex_1().min_h_0().px(px(10.)).into_any_element()
         } else if waiting {
-            div().flex_1().flex().items_center().justify_center().child(dots(self.motion, "stickers-coming", self.p.accent)).into_any_element()
+            div().flex_1().flex().items_center().justify_center().child(self.dots(self.p.accent)).into_any_element()
         } else {
             self.pick_note("Nothing found. Try another word, an emoji, or the link of a pack.")
         };
@@ -635,7 +641,7 @@ impl TeleLink {
         let (all, searching) = if words.is_empty() { (shelf.saved, false) } else if shelf.words == words { (shelf.found, shelf.looking) } else { (vec![], true) };
         let list = if all.is_empty() {
             if searching {
-                div().flex_1().flex().items_center().justify_center().child(dots(self.motion, "gifs-coming", p.accent)).into_any_element()
+                div().flex_1().flex().items_center().justify_center().child(self.dots(p.accent)).into_any_element()
             } else {
                 self.pick_note(if self.choices.demo {
                     "GIFs show up here after you log in."

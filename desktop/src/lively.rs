@@ -67,7 +67,8 @@ pub struct Lively {
     wanted: RefCell<Vec<Key>>,
     busy: usize,
     /// Something on the screen moves.
-    moves: Cell<bool>,
+    /// How many pictures a second it needs.
+    moves: Cell<u32>,
     ticking: bool,
     start: Instant,
     shows: Vec<Show>,
@@ -85,7 +86,7 @@ pub struct Lively {
 impl Default for Lively {
     fn default() -> Self {
         Self {
-            films: Default::default(), wanted: Default::default(), busy: 0, moves: Cell::new(false), ticking: false, start: Instant::now(),
+            films: Default::default(), wanted: Default::default(), busy: 0, moves: Cell::new(0), ticking: false, start: Instant::now(),
             shows: vec![], bare: HashMap::new(), rolled: Default::default(), asked: Default::default(), shelf: None, all: None,
         }
     }
@@ -204,7 +205,7 @@ impl TeleLink {
 
     /// Says that the window has to be drawn again soon.
     pub fn stir(&self) {
-        self.live.moves.set(true);
+        self.live.moves.set(RATE);
     }
 
     /// A finished film, or nothing while it is being drawn.
@@ -461,6 +462,12 @@ impl TeleLink {
         }).collect()
     }
 
+    /// Where something that repeats itself is now, from 0 to 1, and a promise to draw it again in time.
+    pub fn phase(&self, seconds: f32, rate: u32) -> f32 {
+        self.live.moves.set(self.live.moves.get().max(rate));
+        (self.live.start.elapsed().as_secs_f32() / seconds).fract()
+    }
+
     /// Runs after every drawing: starts films that were missing, forgets old ones, and plans the next drawing.
     pub fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.live.shows.retain(|s| !s.over.get());
@@ -490,9 +497,10 @@ impl TeleLink {
             })
             .detach();
         }
-        if self.live.moves.replace(false) && !self.live.ticking && (window.is_window_active() || !self.live.shows.is_empty()) {
+        let rate = self.live.moves.replace(0);
+        if rate > 0 && !self.live.ticking && (window.is_window_active() || !self.live.shows.is_empty()) {
             self.live.ticking = true;
-            self.later(1000 / u64::from(RATE), cx, |this, _| this.live.ticking = false);
+            self.later(1000 / u64::from(rate), cx, |this, _| this.live.ticking = false);
         }
     }
 

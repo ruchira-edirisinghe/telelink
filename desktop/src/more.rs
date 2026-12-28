@@ -10,6 +10,7 @@ use gpui_kit::*;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
+use std::time::Instant;
 use telelink_core::*;
 
 /// What only lives as long as the window.
@@ -38,6 +39,10 @@ pub struct Extras {
     pub effect: i64,
     /// The open set of custom emoji.
     pub set: usize,
+    /// It is not known yet who has seen the message whose menu is open.
+    pub asks_seen: bool,
+    /// When the others were last told that a sticker is being chosen.
+    pub told: Option<Instant>,
     /// A sticker that waits for its time, while the sheet for that is open.
     pub later: Option<Outgoing>,
 }
@@ -369,7 +374,7 @@ impl TeleLink {
             );
         }
         if page.loading {
-            rows.push(div().py(px(14.)).flex().justify_center().child(dots(self.motion, "card-wait", p.accent)).into_any_element());
+            rows.push(div().py(px(14.)).flex().justify_center().child(self.dots(p.accent)).into_any_element());
         }
         let boxes: Vec<AnyElement> = page.sections.iter().flat_map(|s| self.boxed(&page.id, s, cx)).collect();
         rows.push(div().flex().flex_col().gap(px(8.)).px(px(4.)).pb(px(6.)).children(boxes).into_any_element());

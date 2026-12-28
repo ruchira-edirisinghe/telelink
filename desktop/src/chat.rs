@@ -197,6 +197,7 @@ impl TeleLink {
                                 ))
                             })),
                     )
+                    .children(self.busy_row(&chat))
                     .children(self.foot(&chat, cx)),
             )
             .on_drop(cx.listener(|this, dropped: &ExternalPaths, window, cx| {
@@ -237,7 +238,6 @@ impl TeleLink {
         if let Some(found) = &self.finding {
             return self.finder_bar(found, cx);
         }
-        let typing = chat.activity.as_deref() == Some("typing");
         let status: Option<String> = chat.activity.clone().or_else(|| (chat.timer > 0).then(|| format!("Messages last {}", timer_name(chat.timer)))).or_else(|| {
             presence(chat)
         });
@@ -279,8 +279,8 @@ impl TeleLink {
                                         .text_size(self.t(13.))
                                         .line_height(self.t(16.))
                                         .text_color(if chat.activity.is_some() || chat.online { p.accent } else { p.muted })
-                                        .child(s)
-                                        .when(typing, |d| d.child(dots(self.motion, "head-typing", p.accent))),
+                                        .children(chat.act.map(|a| self.acting(a, p.accent, 0.95)))
+                                        .child(div().min_w_0().truncate().child(s)),
                                 )
                             }),
                     )
@@ -389,7 +389,7 @@ impl TeleLink {
                 .into_any_element();
         }
         if self.target.is_some() {
-            return dots(self.motion, "going", self.p.accent);
+            return self.dots(self.p.accent);
         }
         self.nothing("art_empty", "Nothing here yet", format!("Say hello to {}.", first_name(&chat.title)))
     }
@@ -665,10 +665,7 @@ impl TeleLink {
             .text_color(if bare { p.text } else { ink })
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                    (this.sheet, this.at) = (Some(Sheet::Message(Box::new(row.clone()))), Some(e.position));
-                    cx.notify();
-                }),
+                cx.listener(move |this, e: &MouseDownEvent, _, cx| this.message_menu_at(&row, e.position, cx)),
             )
             .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
                 if e.click_count() == 2 {
@@ -815,8 +812,7 @@ impl TeleLink {
                             cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                                 // The menu of this picture, not of the whole album.
                                 cx.stop_propagation();
-                                (this.sheet, this.at) = (Some(Sheet::Message(Box::new(row.clone()))), Some(e.position));
-                                cx.notify();
+                                this.message_menu_at(&row, e.position, cx);
                             }),
                         )
                         .child(self.framed(o, size, px(12.), cx))
@@ -1206,7 +1202,7 @@ impl TeleLink {
                     .gap(px(12.))
                     .child(icon(if waiting { "hourglass" } else { "lock-open" }, p.accent, 21.))
                     .child(if waiting { format!("Waiting for {} to come online", first_name(&chat.title)) } else { "This secret chat has ended".into() })
-                    .when(waiting, |d| d.child(dots(self.motion, "waiting", p.accent)))
+                    .when(waiting, |d| d.child(self.dots(p.accent)))
                     .into_any_element(),
             );
         }
@@ -1231,6 +1227,7 @@ impl TeleLink {
             bar.items_center()
                 .child(self.round("record-stop", "trash", "Throw away", 44.).on_click(cx.listener(|this, _, _, cx| {
                     this.recorder = None;
+                    this.with_chat(|e, id| e.doing(id, None));
                     cx.notify();
                 })))
                 .child(self.pulse())
@@ -1415,7 +1412,7 @@ impl TeleLink {
         let group = chat.kind == ChatKind::Group;
         let mut rows = vec![self.title(chat.title.clone()), self.small("Only a look. Opening the chat marks its messages as read.")];
         if last.is_empty() {
-            rows.push(div().py(px(26.)).flex().justify_center().child(dots(self.motion, "peeking", self.p.accent)).into_any_element());
+            rows.push(div().py(px(26.)).flex().justify_center().child(self.dots(self.p.accent)).into_any_element());
         } else {
             let theirs = last.iter().enumerate().map(|(i, m)| {
                 let same = |b: Option<&MessageRow>| b.is_some_and(|b| b.sender_id == m.sender_id && b.outgoing == m.outgoing);
@@ -1443,10 +1440,7 @@ impl TeleLink {
 
     fn pulse(&self) -> AnyElement {
         let dot = div().size(px(10.)).flex_none().rounded_full().bg(self.p.danger);
-        if !self.motion {
-            return dot.into_any_element();
-        }
-        dot.with_animation("pulse", Animation::new(Duration::from_millis(1100)).repeat().with_easing(pulsating_between(0.3, 1.)), |d, t| d.opacity(t)).into_any_element()
+        dot.opacity(if self.motion { 0.65 + 0.35 * (self.phase(1.1, 20) * std::f32::consts::TAU).sin() } else { 1. }).into_any_element()
     }
 
     fn record(&mut self, cx: &mut Context<Self>) {
@@ -1456,15 +1450,18 @@ impl TeleLink {
                 let since = r.since;
                 self.recorder = Some(r);
                 cx.spawn(async move |this, cx| {
-                    loop {
-                        cx.background_executor().timer(Duration::from_millis(100)).await;
+                    for n in 0.. {
                         let more = this.update(cx, |this, cx| {
+                            if n % 40 == 0 {
+                                this.with_chat(|e, id| e.doing(id, Some(Act::Speak)));
+                            }
                             cx.notify();
                             this.recorder.as_ref().is_some_and(|r| r.since == since)
                         });
                         if !more.unwrap_or(false) {
                             break;
                         }
+                        cx.background_executor().timer(Duration::from_millis(100)).await;
                     }
                 })
                 .detach();
@@ -1899,7 +1896,7 @@ impl TeleLink {
         let shown = match picture(&all[now]) {
             Some(i) if self.motion => i.with_animation(("slide", all[now].id as u64), Animation::new(Duration::from_millis(320)), |i, t| i.opacity(out(t))).into_any_element(),
             Some(i) => i.into_any_element(),
-            None => div().absolute().inset_0().flex().items_center().justify_center().child(dots(self.motion, "slide-coming", p.accent)).into_any_element(),
+            None => div().absolute().inset_0().flex().items_center().justify_center().child(self.dots(p.accent)).into_any_element(),
         };
         if several && self.motion {
             // The next one comes by itself, unless somebody turned the pictures in the meantime.

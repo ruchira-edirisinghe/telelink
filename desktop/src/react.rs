@@ -46,7 +46,7 @@ impl TeleLink {
         cx.notify();
     }
 
-    /// The likeliest reactions, over the menu of a message.
+    /// The likeliest reactions, on a plate of their own over the menu of a message. It opens to all of them.
     pub fn quick_reactions(&self, m: &MessageRow, cx: &mut Context<Self>) -> AnyElement {
         let p = self.p;
         let Some(e) = &self.engine else { return div().into_any_element() };
@@ -62,18 +62,24 @@ impl TeleLink {
         let all = Sheet::Reactions(Box::new(m.clone()));
         div()
             .flex()
-            .justify_between()
-            .pb(px(5.))
+            .flex_none()
+            .gap(px(3.))
+            .p(px(5.))
+            .rounded_full()
+            .bg(p.solid)
+            .shadow_xl()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .children(keys.into_iter().take(7).enumerate().map(|(i, key)| {
                 let on = m.reactions.iter().any(|r| r.mine && r.key == key);
-                arrive(self.motion, ("quick", i), i as f32 * 0.025, self.reaction(("react", i), m, key, 33., on, true, cx).relative())
+                arrive(self.motion, ("quick", i), i as f32 * 0.025, self.reaction(("react", i), m, key, 37., on, true, cx).relative())
             }))
             .when(more, |d| {
-                d.child(self.round("react-more", "caret-right", "All reactions", 33.).bg(alpha(p.muted, 0.14)).on_click(cx.listener(move |this, _, window, cx| {
+                d.child(self.round("react-more", "caret-down-bold", "All reactions", 37.).on_click(cx.listener(move |this, _, window, cx| {
                     if let Some(e) = &this.engine {
                         e.load_emoji_shelf();
                     }
-                    this.open_sheet(all.clone(), window, cx);
+                    this.next_menu(all.clone(), window, cx);
                 })))
             })
             .into_any_element()
@@ -110,8 +116,18 @@ impl TeleLink {
 
     pub fn reaction_rows(&self, m: &MessageRow, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(e) = self.engine.clone() else { return vec![] };
-        let c = e.choices(m.chat_id, m.id).unwrap_or_default();
-        let mut rows = vec![self.title(if c.tags { "Tag this message" } else { "React" }), self.small("Hold one and it plays over the whole window.")];
+        let mut c = e.choices(m.chat_id, m.id).unwrap_or_default();
+        // The same emoji may be written with and without the sign that asks for colour.
+        let plain = |s: &str| s.replace('\u{fe0f}', "");
+        let words = self.typed(0, cx).trim().to_owned();
+        let fits: Option<Vec<String>> = (!words.is_empty()).then(|| find_emoji(words).iter().map(|e| plain(&e.text)).collect());
+        if let Some(fits) = &fits {
+            c.keys.retain(|k| fits.contains(&plain(k)));
+        }
+        let mut rows = vec![self.title(if c.tags { "Tag this message" } else { "React" }), self.small("Hold one and it plays over the whole window."), self.form_field(0, cx)];
+        if c.keys.is_empty() && fits.is_some() {
+            rows.push(self.small("No reaction with this name can be used here."));
+        }
         rows.push(
             div()
                 .flex()
@@ -123,7 +139,7 @@ impl TeleLink {
                 }))
                 .into_any_element(),
         );
-        if c.custom {
+        if c.custom && fits.is_none() {
             let m = m.clone();
             rows.extend(self.custom_rows(&[], cx, std::rc::Rc::new(move |this, key, _, _, cx| {
                 this.close_sheet(cx);
@@ -196,7 +212,7 @@ impl TeleLink {
             }
         }));
         if found.is_empty() {
-            rows.push(div().py(px(18.)).flex().justify_center().child(dots(self.motion, "statuses", self.p.accent)).into_any_element());
+            rows.push(div().py(px(18.)).flex().justify_center().child(self.dots(self.p.accent)).into_any_element());
         }
         rows.extend(found);
         rows
@@ -208,7 +224,7 @@ impl TeleLink {
         let all = self.engine.as_ref().map(|e| e.message_effects()).unwrap_or_default();
         let mut rows = vec![self.title("Send with an effect"), self.small("It plays once when the message is seen. Click one to try it.")];
         if all.is_empty() {
-            rows.push(div().py(px(18.)).flex().justify_center().child(dots(self.motion, "effects", p.accent)).into_any_element());
+            rows.push(div().py(px(18.)).flex().justify_center().child(self.dots(p.accent)).into_any_element());
             return rows;
         }
         rows.push(
