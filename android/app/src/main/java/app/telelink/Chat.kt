@@ -476,6 +476,8 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
     }
     androidx.compose.runtime.DisposableEffect(chat) { onDispose { recorder.stop(false) } }
 
+    /** What is for the assistant is not typed to the other person. */
+    fun wishes(text: String) = text.trimStart().let { it.startsWith("/tgmcp", true) && it.getOrNull(6)?.isWhitespace() != false }
     fun options(silent: Boolean = false, at: Long = 0) = SendOptions(reply?.id ?: 0, silent, at)
     fun go(how: SendOptions = options()) {
         if (text.isBlank()) return
@@ -553,7 +555,7 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
                     val new = it.text != text
                     field = it
                     val now = System.currentTimeMillis()
-                    if (new && !wishing && it.text.isNotEmpty() && now - typed > 4000) { typed = now; store.doing(uniffi.telelink_core.Act.TYPE) }
+                    if (new && !wishing && !wishes(it.text) && it.text.isNotEmpty() && now - typed > 4000) { typed = now; store.doing(uniffi.telelink_core.Act.TYPE) }
                 }
                 if (commands.isNotEmpty() && (text.isEmpty() || text == "/")) Box(
                     Modifier.size(42.dp, 50.dp).clip(CircleShape).clickable(role = Role.Button) { write(if (text.isEmpty()) "/" else "") }.semantics { contentDescription = "Bot commands" }, Alignment.Center,
