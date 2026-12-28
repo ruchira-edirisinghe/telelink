@@ -1229,7 +1229,9 @@ impl TeleLink {
             };
             self.tap(id, label).size(px(44.)).flex_none().rounded_full().bg(p.accent).hover(|s| s.opacity(0.88)).flex().items_center().justify_center().child(mark)
         };
-        let bar = div().bg(p.solid).shadow(lifted(&p)).rounded(px(28.)).p(px(5.)).flex().items_end().gap(px(2.));
+        let (busy, helped) = self.helped(chat.id);
+        let glows = self.recorder.is_none() && self.edit.is_none() && (wishing == Some(true) || busy || helped);
+        let bar = div().bg(p.solid).when(!glows, |d| d.shadow(lifted(&p))).rounded(px(28.)).p(px(5.)).flex().items_end().gap(px(2.));
         let bar = if let Some(r) = &self.recorder {
             let bars = r.bars.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let from = bars.len().saturating_sub(70);
@@ -1370,10 +1372,11 @@ impl TeleLink {
                     ))
                 })
                 .when_some(wishing, |d, on| d.child(self.wish_strip(on, cx)))
+                .when(helped && wishing.is_none(), |d| d.child(self.helper_strip(chat.id, cx)))
                 .children(self.mark_strip(cx))
                 .children(hints)
                 .children(commands)
-                .child(bar)
+                .child(self.aura(glows, busy, bar))
                 // Over the messages, so they stay where they are.
                 .children(panel)
                 .into_any_element(),
