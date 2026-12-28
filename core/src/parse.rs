@@ -551,20 +551,26 @@ pub fn delivery(message: &Value) -> Delivery {
     }
 }
 
-pub fn activity(v: &Value) -> Option<String> {
-    let said = match kind(v) {
-        "chatActionTyping" => "typing",
-        "chatActionRecordingVoiceNote" | "chatActionUploadingVoiceNote" => "recording a voice message",
-        "chatActionRecordingVideo" | "chatActionRecordingVideoNote" => "recording a video",
-        "chatActionUploadingPhoto" => "sending a photo",
-        "chatActionUploadingVideo" | "chatActionUploadingVideoNote" => "sending a video",
-        "chatActionUploadingDocument" => "sending a file",
-        "chatActionChoosingSticker" => "choosing a sticker",
-        "chatActionChoosingLocation" => "choosing a place",
-        "chatActionChoosingContact" => "choosing a contact",
+/// The words are Telegram's own.
+pub fn activity(v: &Value) -> Option<(Act, String)> {
+    let (act, said) = match kind(v) {
+        "chatActionTyping" => (Act::Type, "typing"),
+        "chatActionRecordingVoiceNote" => (Act::Speak, "recording a voice message"),
+        "chatActionUploadingVoiceNote" => (Act::Send, "sending a voice message"),
+        "chatActionRecordingVideo" => (Act::Film, "recording a video"),
+        "chatActionRecordingVideoNote" => (Act::Film, "recording a video message"),
+        "chatActionUploadingVideo" => (Act::Send, "sending a video"),
+        "chatActionUploadingVideoNote" => (Act::Send, "sending a video message"),
+        "chatActionUploadingPhoto" => (Act::Send, "sending a photo"),
+        "chatActionUploadingDocument" => (Act::Send, "sending a file"),
+        "chatActionChoosingSticker" => (Act::Sticker, "choosing a sticker"),
+        "chatActionChoosingLocation" => (Act::Type, "picking a location"),
+        "chatActionChoosingContact" => (Act::Type, "selecting a contact"),
+        "chatActionStartPlayingGame" => (Act::Play, "playing a game"),
+        "chatActionWatchingAnimations" => return Some((Act::Play, format!("enjoying {} animations", text(&v["emoji"])))),
         _ => return None,
     };
-    Some(said.into())
+    Some((act, said.into()))
 }
 
 pub fn live_call(v: &Value) -> CallStage {

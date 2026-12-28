@@ -1067,3 +1067,90 @@ fn hidden_words_stay_hidden() {
     assert_eq!(veiled("😀 it is Galle", &[hide(9, 99)]), "😀 it is ▒▒▒▒▒");
     assert_eq!(veiled("plain", &[Span { start: 0, end: 5, mark: Mark::Bold }]), "plain");
 }
+
+fn group(rig: &Rig) {
+    for (id, name) in [(8, "Kasun Perera"), (9, "Dilini")] {
+        rig.push(json!({"@type": "updateUser", "user": {"id": id, "first_name": name, "last_name": ""}}));
+    }
+    rig.push(json!({"@type": "updateNewChat", "chat": {"id": -5, "title": "Team", "type": {"@type": "chatTypeBasicGroup", "basic_group_id": 5},
+        "positions": [{"list": {"@type": "chatListMain"}, "order": "9"}]}}));
+    rig.wait("the group", |r| r.engine.chat(-5));
+}
+
+fn does(rig: &Rig, chat: i64, who: i64, what: &str) {
+    rig.push(json!({"@type": "updateChatAction", "chat_id": chat, "sender_id": {"@type": "messageSenderUser", "user_id": who}, "action": {"@type": what}}));
+}
+
+#[test]
+fn says_who_does_what_in_a_chat() {
+    let rig = Rig::new();
+    group(&rig);
+    let line = |chat: i64, want: Option<(&str, Act)>| {
+        rig.wait(&format!("{want:?}"), |r| r.engine.chat(chat).filter(|c| (c.activity.as_deref(), c.act) == (want.map(|w| w.0), want.map(|w| w.1))));
+    };
+    does(&rig, 7, 7, "chatActionTyping");
+    line(7, Some(("typing", Act::Type)));
+    does(&rig, 7, 7, "chatActionChoosingSticker");
+    line(7, Some(("choosing a sticker", Act::Sticker)));
+    does(&rig, 7, 7, "chatActionCancel");
+    line(7, None);
+
+    does(&rig, -5, 8, "chatActionUploadingDocument");
+    line(-5, Some(("Kasun is sending a file", Act::Send)));
+    // Typing goes first.
+    does(&rig, -5, 7, "chatActionTyping");
+    line(-5, Some(("Asha is typing", Act::Type)));
+    does(&rig, -5, 8, "chatActionTyping");
+    line(-5, Some(("Asha and Kasun are typing", Act::Type)));
+    does(&rig, -5, 9, "chatActionTyping");
+    line(-5, Some(("3 people are typing", Act::Type)));
+    assert_eq!(rig.engine.busy(-5).iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["Asha", "Kasun Perera", "Dilini"]);
+    does(&rig, -5, 9, "chatActionCancel");
+    does(&rig, -5, 7, "chatActionCancel");
+    line(-5, Some(("Kasun is typing", Act::Type)));
+}
+
+#[test]
+fn the_list_knows_how_far_the_last_message_got() {
+    let rig = Rig::new();
+    let last = |id: i64, own: bool, state: Value| {
+        rig.push(json!({"@type": "updateChatLastMessage", "chat_id": 7, "positions": [], "last_message": {"id": id, "chat_id": 7, "date": 100, "is_outgoing": own,
+            "sender_id": {"@type": "messageSenderUser", "user_id": 7}, "sending_state": state, "content": {"@type": "messageText", "text": {"text": "Hello"}}}}));
+    };
+    let is = |want: Option<Delivery>| rig.wait(&format!("{want:?}"), |r| r.engine.chat(7).filter(|c| c.sent == want && c.preview == "Hello"));
+    last(20, true, json!({"@type": "messageSendingStatePending"}));
+    is(Some(Delivery::Sending));
+    last(21, true, Value::Null);
+    is(Some(Delivery::Sent));
+    rig.push(json!({"@type": "updateChatReadOutbox", "chat_id": 7, "last_read_outbox_message_id": 21}));
+    is(Some(Delivery::Read));
+    last(22, false, Value::Null);
+    is(None);
+}
+
+#[test]
+fn tells_the_others_what_the_user_does() {
+    let rig = Rig::new();
+    rig.engine.doing(7, Some(Act::Sticker));
+    assert_eq!(rig.request("sendChatAction")["action"]["@type"], "chatActionChoosingSticker");
+    rig.sent.lock().unwrap().clear();
+    rig.engine.send(7, Outgoing::File { path: "x.pdf".into(), caption: String::new() }, SendOptions::default());
+    assert_eq!(rig.request("sendChatAction")["action"]["@type"], "chatActionUploadingDocument");
+}
+
+#[test]
+fn knows_who_has_seen_a_message() {
+    let rig = Rig::new();
+    group(&rig);
+    rig.engine.load_seen(-5, 40);
+    let asked = rig.request("getMessageViewers");
+    rig.push(json!({"@type": "messageViewers", "@extra": asked["@extra"], "viewers": [{"user_id": 7, "view_date": 5}, {"user_id": 8, "view_date": 6}]}));
+    let seen = rig.wait("the readers", |r| r.engine.seen(-5, 40));
+    assert_eq!(seen.people.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Asha", "Kasun Perera"]);
+    assert_eq!(rig.engine.seen(-5, 41), None);
+
+    rig.engine.load_seen(7, 9);
+    let asked = rig.request("getMessageReadDate");
+    rig.push(json!({"@type": "messageReadDateRead", "@extra": asked["@extra"], "read_date": 77}));
+    assert_eq!(rig.wait("the time", |r| r.engine.seen(7, 9)).at, 77);
+}

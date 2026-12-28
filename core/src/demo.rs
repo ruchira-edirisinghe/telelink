@@ -1,5 +1,6 @@
 //! Sample chats, so the apps can be tried without an account. All names are made up.
 
+use crate::engine::doing::Busy;
 use crate::model::*;
 use crate::parse;
 use crate::settings::array;
@@ -121,10 +122,27 @@ pub fn add(s: &mut State, chat_id: i64, id: i64, what: &Outgoing, how: &SendOpti
     });
     let said = line(&m);
     if let Some(c) = s.chats.get_mut(&chat_id) {
-        c.preview = if outgoing { format!("You: {said}") } else { said };
+        c.preview = if outgoing && c.kind != Some(ChatKind::Person) { format!("You: {said}") } else { said };
+        c.last_own = outgoing.then_some((id, m.delivery));
         (c.time, c.order) = (time, time);
     }
     s.messages.entry(chat_id).or_default().insert(id, m);
+}
+
+/// What the others in a sample chat do before they answer: the same as the user did.
+pub fn busy(s: &State, chat_id: i64, what: &Outgoing) -> Vec<Busy> {
+    let (act, words) = match what {
+        Outgoing::Sticker { .. } | Outgoing::Gif { .. } => (Act::Sticker, "choosing a sticker"),
+        Outgoing::Voice { .. } => (Act::Speak, "recording a voice message"),
+        Outgoing::VideoNote { .. } => (Act::Film, "recording a video message"),
+        Outgoing::Photo { .. } => (Act::Send, "sending a photo"),
+        Outgoing::Video { .. } => (Act::Send, "sending a video"),
+        Outgoing::File { .. } | Outgoing::Audio { .. } => (Act::Send, "sending a file"),
+        _ => (Act::Type, "typing"),
+    };
+    let group = s.chats.get(&chat_id).is_some_and(|c| c.kind != Some(ChatKind::Person));
+    let who = if group { vec![6, 4] } else { vec![chat_id] };
+    who.into_iter().map(|who| Busy { who, name: s.users.get(&who).map(|u| u.name.clone()).unwrap_or_default(), act, words: words.into(), thread: 0 }).collect()
 }
 
 fn line(m: &MessageRow) -> String {
@@ -334,6 +352,7 @@ impl Server {
             ]}),
             "getGroupsInCommon" => json!({"chat_ids": [2, 13]}),
             "getMessageAddedReactions" => json!({"reactions": [{"type": {"emoji": "🔥"}, "sender_id": {"user_id": 5}, "date": now() - 600}]}),
+            "getMessageViewers" => json!({"viewers": ([6, 4, 1, 9, 12].map(|u| json!({"user_id": u, "view_date": now() - 60 * u})))}),
             "getMessageReadDate" => json!({"@type": "messageReadDateRead", "read_date": now() - 900}),
             "searchChatMessages" => json!({"messages": [{"id": 1, "date": now() - 86_400, "content": {"@type": "messageText", "text": {"text": "I can bring the drawings on Monday"}}}]}),
             "getChatScheduledMessages" => json!({"messages": [{"id": 1, "scheduling_state": {"send_date": now() + 7200}, "content": {"@type": "messageText", "text": {"text": "Happy birthday!"}}}]}),
@@ -369,7 +388,7 @@ pub fn state(account: u8) -> State {
         (2, "Project team", Group, "Asha: the build is ready", 24, 5, false),
         (3, "Dilini", Person, "Can you call me?", 39, 1, false),
         (4, "Kasun", Person, "හරි, හෙට හමුවෙමු", 46, 0, true),
-        (6, "Asha", Person, "You: sent the files", 134, 0, true),
+        (6, "Asha", Person, "sent the files", 134, 0, true),
         (5, "Saved messages", Person, "Shopping list", 209, 0, false),
         (7, "Tech news", Channel, "The winner is ▒▒▒▒▒. More inside", 260, 8, false),
         (8, "Family", Group, "Amma: call me tonight", 1500, 0, false),
@@ -397,6 +416,8 @@ pub fn state(account: u8) -> State {
             order: time,
             unread,
             read_outbox: 1 << 40,
+            // One was read, one only arrived.
+            last_own: match id { 6 => Some((1, Delivery::Sent)), 11 => Some((1 << 41, Delivery::Sent)), _ => None },
             ..Default::default()
         });
         let tags: &[i32] = match id { 2 => &[1], 6 => &[1, 2], 1 | 9 | 11 | 13 => &[2], 8 => &[3], _ => &[] };
@@ -658,7 +679,7 @@ pub fn secret(s: &mut State, user_id: i64) -> i64 {
     let Some(with) = s.chats.get(&user_id).cloned() else { return user_id };
     s.secrets.insert(user_id as i32, Secret::Ready);
     s.chats.entry(id).or_insert(ChatRec {
-        secret: user_id as i32, preview: "Encrypted chat".into(), time: now(), unread: 0, pinned: false, activity: None, draft: None,
+        secret: user_id as i32, preview: "Encrypted chat".into(), time: now(), unread: 0, pinned: false, busy: vec![], draft: None,
         order: now(), ..with
     });
     id

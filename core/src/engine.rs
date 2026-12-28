@@ -1,4 +1,5 @@
 mod bots;
+pub(crate) mod doing;
 mod lively;
 mod media;
 mod more;
@@ -101,6 +102,7 @@ struct Inner {
     index: Mutex<search::Index>,
     /// The search the user sees now; answers to earlier ones are ignored.
     hunting: Mutex<Option<Arc<search::Hunt>>>,
+    leaving: Mutex<doing::Leaving>,
     waiting: Mutex<HashMap<u64, Then>>,
     cache: Mutex<Cache>,
     prefs: Arc<Mutex<Prefs>>,
@@ -493,6 +495,7 @@ impl Engine {
         }
         let thread = self.inner.topic(chat_id);
         self.inner.ask("send", outgoing::request(chat_id, &thread, &what, &how));
+        self.inner.leaves(chat_id, &what);
     }
 
     /// Changes a message's text or the caption of a picture or file.
@@ -591,7 +594,7 @@ impl Engine {
 
     /// Tells the other side that the user is typing. The apps call it at most every few seconds.
     pub fn typing(&self, chat_id: i64) {
-        self.inner.send(json!({"@type": "sendChatAction", "chat_id": chat_id, "action": {"@type": "chatActionTyping"}}));
+        self.doing(chat_id, Some(Act::Type));
     }
 
     /// Starts a download the user asked for.
@@ -1219,6 +1222,7 @@ impl Engine {
             shown_in: Mutex::default(),
             index: Mutex::default(),
             hunting: Mutex::default(),
+            leaving: Mutex::default(),
             waiting: Mutex::default(),
             cache: Mutex::default(),
             prefs,
@@ -1831,6 +1835,9 @@ impl Inner {
             "foundMessages" => self.on_calls(v),
             "updateFile" => {
                 let change = self.on_file(&v["file"]);
+                if v["file"]["remote"]["is_uploading_active"] == true {
+                    self.still_leaving();
+                }
                 self.arrived(int(&v["file"]["id"]));
                 change
             }
@@ -1911,6 +1918,11 @@ impl Inner {
             "ok" if v["@extra"]["about"] == "archive" => {
                 self.load_archive();
                 None
+            }
+            "updateChatAction" => {
+                let change = self.on_update(v);
+                self.busy_faces(int(&v["chat_id"]));
+                change
             }
             _ => self.on_update(v),
         };
@@ -2046,6 +2058,7 @@ impl Inner {
         {
             let mut s = lock(&self.state);
             let (preview, time) = last(&s, &v["last_message"]);
+            let own = last_own(&v["last_message"]);
             let c = s.chats.entry(id).or_default();
             c.title = text(&v["title"]);
             c.kind = Some(match kind(t) {
@@ -2070,7 +2083,7 @@ impl Inner {
             c.marked = v["is_marked_as_spam"] == true;
             c.pitch = c.pitch.max(pitch(&v["last_message"]));
             if time > 0 {
-                (c.preview, c.time) = (preview, time);
+                (c.preview, c.time, c.last_own) = (preview, time, own);
             }
             c.draft = draft(&v["draft_message"]);
             c.status = parse::status_emoji(&v["emoji_status"]);
@@ -2260,7 +2273,7 @@ impl Inner {
                 let (preview, time) = last(&s, &v["last_message"]);
                 let c = s.chats.get_mut(&chat_id)?;
                 c.pitch = c.pitch.max(pitch(&v["last_message"]));
-                (c.preview, c.time) = (preview, time);
+                (c.preview, c.time, c.last_own) = (preview, time, last_own(&v["last_message"]));
                 positions(c, &v["positions"]);
             }
             "updateChatActionBar" => s.chats.get_mut(&chat_id)?.stranger = spam::stranger(&v["action_bar"]),
@@ -2301,6 +2314,7 @@ impl Inner {
             "updateMessageSendSucceeded" | "updateMessageSendFailed" => {
                 let row = message(&s, &v["message"]);
                 let chat_id = row.chat_id;
+                self.left(chat_id);
                 let list = s.messages.entry(chat_id).or_default();
                 list.remove(&int(&v["old_message_id"]));
                 list.insert(row.id, row);
@@ -2362,11 +2376,7 @@ impl Inner {
             }
             "updateChatAction" => {
                 let who = sender(&s, v);
-                let c = s.chats.get_mut(&chat_id)?;
-                let group = c.kind != Some(ChatKind::Person);
-                let first = who.split(' ').next().unwrap_or_default();
-                c.activity = parse::activity(&v["action"])
-                    .map(|a| if group && !first.is_empty() { format!("{first} is {a}") } else { a });
+                doing::began(&mut s, v, who)?;
             }
             // Leaving TDLib's own cache is not the same as being deleted.
             "updateDeleteMessages" if v["is_permanent"] == true => {
@@ -2386,17 +2396,22 @@ impl Inner {
         demo::add(&mut lock(&this.state), chat_id, id, what, how, true);
         this.emit(Change::Messages { chat_id });
         this.emit(Change::Chats);
-        let me = this.clone();
+        let (me, answer) = (this.clone(), what.clone());
         std::thread::spawn(move || {
             let activity = |on: bool| {
-                if let Some(c) = lock(&me.state).chats.get_mut(&chat_id) {
-                    c.activity = on.then(|| "typing".into());
+                let mut s = lock(&me.state);
+                let busy = if on { demo::busy(&s, chat_id, &answer) } else { vec![] };
+                if let Some(c) = s.chats.get_mut(&chat_id) {
+                    c.busy = busy;
+                    c.read_outbox = c.read_outbox.max(id);
                 }
+                drop(s);
                 me.emit(Change::Chats);
+                me.emit(Change::Messages { chat_id });
             };
             std::thread::sleep(Duration::from_millis(500));
             activity(true);
-            std::thread::sleep(Duration::from_millis(1100));
+            std::thread::sleep(Duration::from_millis(1700));
             activity(false);
             let id = me.next_id.fetch_add(1, Ordering::Relaxed);
             {
@@ -2514,6 +2529,11 @@ fn safe(m: &Value) -> parse::Content {
     c
 }
 
+/// The last message, if the user sent it.
+fn last_own(m: &Value) -> Option<(i64, Delivery)> {
+    Some((int(&m["id"]), parse::delivery(m))).filter(|l| l.1 != Delivery::Received)
+}
+
 fn last(s: &State, m: &Value) -> (String, i64) {
     if m.is_null() {
         return Default::default();
@@ -2523,8 +2543,9 @@ fn last(s: &State, m: &Value) -> (String, i64) {
     let who = sender(s, m);
     let first = who.split(' ').next().unwrap_or_default();
     let line = match (m["is_outgoing"] == true, group && !first.is_empty()) {
-        (true, _) => format!("You: {body}"),
-        (_, true) => format!("{first}: {body}"),
+        // With a single person the ticks say it already.
+        (true, _) if group => format!("You: {body}"),
+        (false, true) => format!("{first}: {body}"),
         _ => body,
     };
     (line.replace('\n', " "), int(&m["date"]))

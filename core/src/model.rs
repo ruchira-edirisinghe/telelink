@@ -72,8 +72,11 @@ pub struct ChatRow {
     pub archived: bool,
     /// False in channels the user only reads.
     pub can_send: bool,
-    /// "typing", "recording a voice message" and so on.
+    /// "typing", "Asha is choosing a sticker" and so on, and the picture that moves with it.
     pub activity: Option<String>,
+    pub act: Option<Act>,
+    /// How far the last message got, if the user sent it.
+    pub sent: Option<Delivery>,
     /// Set for end-to-end encrypted chats.
     pub secret: Option<Secret>,
     /// Saving and forwarding are not allowed here.
@@ -108,6 +111,38 @@ pub struct ChatRow {
     pub accent: i32,
     /// Telegram checked that this is who it says.
     pub verified: bool,
+}
+
+/// What somebody does in a chat right now. Each has its own small moving picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum Act {
+    Type,
+    /// Recording a voice message.
+    Speak,
+    /// Recording a video.
+    Film,
+    /// A photo, video or file goes up.
+    Send,
+    Sticker,
+    Play,
+}
+
+/// Somebody who does something, or who has seen something.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Doer {
+    pub id: i64,
+    pub name: String,
+    pub avatar: Option<String>,
+    pub act: Act,
+    /// "typing", "sending a file".
+    pub words: String,
+}
+
+/// Who has seen a message. With a single other person there is only the time they read it, in seconds since 1970.
+#[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
+pub struct Seen {
+    pub at: i64,
+    pub people: Vec<Doer>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -717,6 +752,8 @@ pub enum Change {
     Effect { chat_id: i64, message_id: i64, key: String, sticker: Sticker, full: bool },
     /// What a message can be answered with arrived.
     Choices { chat_id: i64, message_id: i64 },
+    /// Who has seen this message is known now.
+    Seen { chat_id: i64, message_id: i64 },
     Link,
     Chats,
     Messages { chat_id: i64 },
@@ -792,7 +829,9 @@ pub(crate) struct ChatRec {
     pub secret: i32,
     pub protected: bool,
     pub timer: i32,
-    pub activity: Option<String>,
+    pub busy: Vec<crate::engine::doing::Busy>,
+    /// The last message, if the user sent it, and how far it got.
+    pub last_own: Option<(i64, Delivery)>,
     pub mentions: u32,
     pub hearts: u32,
     pub waiting: u32,
@@ -908,6 +947,8 @@ pub(crate) struct State {
     pub groups: HashMap<i64, serde_json::Value>,
     /// The topic or comments a chat shows now.
     pub threads: HashMap<i64, Thread>,
+    /// Who has seen the message whose menu is open: its chat, itself, and the answer.
+    pub seen: Option<(i64, i64, Seen)>,
     pub pins: HashMap<i64, Vec<MessageRow>>,
     pub hints: (i64, Vec<Hint>),
     /// Chats behind this device's lock.
@@ -1014,6 +1055,7 @@ impl State {
         let c = self.chats.get(&id)?;
         let kind = self.kind(c);
         let joined = self.joined(id);
+        let activity = crate::engine::doing::said(&c.busy, kind != ChatKind::Person);
         let running = self.group(id).is_some_and(|g| matches!(crate::parse::kind(&g["status"]), "chatMemberStatusCreator" | "chatMemberStatusAdministrator"));
         Some(ChatRow {
             id,
@@ -1041,7 +1083,13 @@ impl State {
                 // Some public groups let everybody write, others only their members.
                 None => joined || self.group(id).is_some_and(|g| g["join_to_send_messages"] != true && crate::parse::kind(&g["status"]) == "chatMemberStatusLeft" && g["has_linked_chat"] == true),
             },
-            activity: c.activity.clone(),
+            activity: activity.as_ref().map(|a| a.0.clone()),
+            act: activity.map(|a| a.1),
+            sent: c.last_own.filter(|_| c.draft.is_none() && !self.locked.contains(&id)).map(|(last, how)| match how {
+                // Notes to oneself count as read.
+                Delivery::Sent if last <= c.read_outbox || id == self.me => Delivery::Read,
+                how => how,
+            }),
             secret: self.secret(c),
             protected: c.protected || c.secret != 0,
             timer: c.timer,
