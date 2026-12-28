@@ -59,6 +59,11 @@ import org.json.JSONObject
 import uniffi.telelink_core.Network as Net
 import uniffi.telelink_core.keepApi
 import uniffi.telelink_core.keptApi
+import uniffi.telelink_mcp.Changed
+import uniffi.telelink_mcp.Helper
+import uniffi.telelink_mcp.HelperNews
+import uniffi.telelink_mcp.HelperNote
+import uniffi.telelink_mcp.WaitView
 
 /** An effect that plays once: around a reaction, or over the whole screen. */
 data class Show(val id: Int, val message: Long, val key: String, val art: Sticker, val full: Boolean)
@@ -118,6 +123,7 @@ class Store(private val app: Application) {
     }
 
     private fun stop() {
+        endHelper()
         engines.values.forEach { it.shutDown() }
         engines.clear()
         engine = null
@@ -206,7 +212,7 @@ class Store(private val app: Application) {
     val hasLock: Boolean get() { revision; return lockAfter != null }
     /** Locked, or put away long enough that it will be. */
     val shut: Boolean get() = lockAfter?.let { locked || (!front && SystemClock.elapsedRealtime() - left >= it) } == true
-    fun unlocked() { locked = false; read() }
+    fun unlocked() { locked = false; helper?.setLocked(false); read() }
 
     /** The setting a search led to. */
     var lit by mutableStateOf<String?>(null)
@@ -242,10 +248,12 @@ class Store(private val app: Application) {
     private fun remember(slots: List<Int>, now: Int) {
         accounts = slots
         account = now
+        connectHelper()
         if (!demo) prefs.edit { putString("accounts", slots.joinToString(",")).putInt("account", now) }
     }
 
     fun start(sample: Boolean) {
+        endHelper()
         engines.values.forEach { it.shutDown() }
         engines.clear()
         demo = sample
@@ -254,6 +262,7 @@ class Store(private val app: Application) {
         val slots = if (sample) listOf(0) else saved
         remember(slots, prefs.getInt("account", 0).takeIf { it in slots } ?: slots.first())
         slots.forEach(::engineFor)
+        startHelper()
         started = true
         show(account)
     }
@@ -754,14 +763,101 @@ class Store(private val app: Application) {
     fun peeked(chat: Long) = engine?.messages(chat).orEmpty()
     fun autoDownload(chat: Long): String { revision; return engine?.autoDownload(chat).orEmpty() }
     fun setAutoDownload(chat: Long, what: String) = engine?.setAutoDownload(chat, what)
-    fun findSettings(words: String) = engine?.searchSettings(words).orEmpty()
+    fun findSettings(words: String): List<uniffi.telelink_core.SettingHit> {
+        val low = words.trim().lowercase()
+        val mine = if (low.isNotEmpty() && listOf("assistants", "ai", "claude", "tgmcp").any { it.startsWith(low) }) listOf(uniffi.telelink_core.SettingHit("ai", "", "AI assistants", "", "sparkle")) else emptyList()
+        return mine + engine?.searchSettings(words).orEmpty()
+    }
+
+    // The assistant that runs in the app itself.
+
+    private var helper: Helper? = null
+    /** What waits for the user's yes, and what they closed without an answer. */
+    private var waits by mutableStateOf<List<WaitView>>(emptyList())
+    private val later = mutableStateListOf<String>()
+    val asked: WaitView? get() = if (locked) null else waits.firstOrNull { it.id !in later }
+
+    private fun ofHelper(page: String) = page == "ai" || page.startsWith("ai-")
+    private fun helperAccounts() = accounts.map { uniffi.telelink_mcp.Account(it.toUByte(), engines[it]?.myName().orEmpty().ifBlank { "Account ${it + 1}" }) }
+
+    private fun startHelper() {
+        val sample = demo
+        helper = Helper(folder, DatabaseKey.get(app), app.filesDir.resolve("assistant").path, sample, Web(app), object : HelperNews {
+            override fun came(note: HelperNote) { main.post { if (demo == sample) heard(note) } }
+        })
+        connectHelper()
+    }
+
+    /** Joins it with the account it works for, if it is switched on. */
+    private fun connectHelper() {
+        val h = helper ?: return
+        h.meets(if (h.isOn()) engines[h.account().toInt()] else null)
+    }
+
+    private fun endHelper() {
+        helper?.end()
+        helper = null
+        waits = emptyList()
+        later.clear()
+    }
+
+    private fun heard(note: HelperNote) {
+        when (note) {
+            is HelperNote.Tell -> if (front) problem = note.text else alerts.helper(note.text)
+            is HelperNote.Waiting -> { waitsAgain(); if (!front) alerts.helper(if (shut) "Something waits for your yes" else "Your assistant wants to send a message. Tap to look at it.") }
+            is HelperNote.Changed -> waitsAgain()
+        }
+        changed()
+    }
+
+    private fun waitsAgain() {
+        waits = helper?.waiting().orEmpty()
+        later.retainAll(waits.map { it.id }.toSet())
+    }
+
+    fun decide(w: WaitView, yes: Boolean, always: Boolean = false) {
+        later += w.id
+        helper?.decide(w.id, yes, always)
+    }
+    /** Closing a question is no answer. It stays on its page in the settings. */
+    fun putOff() { asked?.let { later += it.id } }
+
+    private fun setHelper(row: String, values: List<String>) {
+        when (val done = helper?.change(row, values, helperAccounts())) {
+            is Changed.Again -> connectHelper()
+            is Changed.Back -> closePage()
+            is Changed.Decide -> later -= done.id
+            is Changed.Wrong -> problem = done.why
+            else -> {}
+        }
+        changed()
+    }
+
+    val helperOn: Boolean get() { revision; return helper?.isOn() == true }
+    /** It can answer in the account on the screen. */
+    val helperReady: Boolean get() { revision; return helper?.let { it.isReady() && it.account().toInt() == account } == true }
+    /** Whether it writes in this chat right now, and whether it answers here by itself. */
+    fun helped(chat: Long): Pair<Boolean, Boolean> {
+        revision
+        val h = helper?.takeIf { it.account().toInt() == account } ?: return false to false
+        return h.atWork(chat) to h.answers(chat)
+    }
+
+    /** The assistant answers here from now on, for two hours at most. */
+    fun keepAnswering(chat: Long, words: String) {
+        helper?.keepAnswering(chat, words.ifBlank { "Answer the way I would." })
+        if (!demo && pref("background") != "1") problem = "Keep TeleLink open, or let it stay connected in Settings, Notifications. Otherwise the assistant stops when Android closes the app."
+    }
+    fun answerMyself(chat: Long) { helper?.stopAnswering(chat) }
 
     /**
-     * "/tgmcp" on the phone. The assistant runs on the user's computer, so the wish goes there through their own
-     * Saved Messages, where TeleLink on the computer picks it up. The other person in the chat never sees it.
+     * "/tgmcp" on the phone. With an assistant on this phone, that one answers. Otherwise the wish goes to the
+     * user's computer through their own Saved Messages, where TeleLink picks it up. The other person in the chat
+     * never sees it.
      */
     fun wish(chat: Long, words: String) {
-        if (demo) { problem = "Your assistant answers in your own chats, after you log in."; return }
+        if (helperReady) { helper?.ask(chat, words); return }
+        if (demo) { problem = "Switch on the assistant in Settings, AI assistants, to see how it answers."; return }
         engine?.sendText(myId(), "/tgmcp #$chat $words")
         problem = "Asked. The answer comes from TeleLink on your computer, if it is open there."
     }
@@ -795,10 +891,11 @@ class Store(private val app: Application) {
     /** Tells the sender it was seen or heard. Anything that disappears starts its time now. */
     fun opened(m: MessageRow) { if (!m.outgoing) engine?.openContent(m.chatId, m.id) }
     fun setPref(name: String, value: String) { if (name == "theme") engine?.setTheme(value) else engine?.setPref(name, value) }
-    fun page(id: String): SettingsPage? = known("page/$id") { it.settingsPage(id) }
-    fun openPage(id: String) { pages += id; engine?.openSettings(id) }
+    fun page(id: String): SettingsPage? = known("page/$id") { if (ofHelper(id)) helper?.page(id, helperAccounts()) else it.settingsPage(id) }
+    fun openPage(id: String) { pages += id; if (!ofHelper(id)) engine?.openSettings(id) }
     fun closePage() { pages.removeLastOrNull() }
     fun set(page: String, row: String, values: List<String>) {
+        if (ofHelper(page)) return setHelper(row, values)
         // Without a screen lock on the phone there would be nothing to ask for.
         if (row == "app-lock" && values.firstOrNull() == "1" && !app.getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure) {
             problem = "Set a PIN, pattern or password on this phone first."
@@ -884,11 +981,12 @@ class Store(private val app: Application) {
 
     fun foreground(on: Boolean) {
         // The phone's own check for a locked chat is not a way out of the app.
-        if (on) { if (shut && knocking == null) locked = true } else left = SystemClock.elapsedRealtime()
+        if (on) { if (shut && knocking == null) { locked = true; helper?.setLocked(true) } } else left = SystemClock.elapsedRealtime()
         front = on
         engine?.setForeground(on)
         if (on) read()
         if (on) lookForUpdate()
+        if (on) waitsAgain()
     }
 
     // Last, because the first account already fills everything above.
@@ -913,6 +1011,7 @@ class Store(private val app: Application) {
         if (demo || api != null) start(demo)
         // A start is like coming back after a long time.
         locked = lockAfter != null
+        helper?.setLocked(locked)
         kotlin.concurrent.thread { sweepOutbox(app) }
     }
 }

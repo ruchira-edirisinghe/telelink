@@ -479,6 +479,7 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
     LaunchedEffect(edit?.id, reply?.id) { if (edit != null || reply != null) { kotlinx.coroutines.delay(300); runCatching { typing.requestFocus() }; keys?.show() } }
     androidx.compose.runtime.DisposableEffect(chat) { onDispose { recorder.stop(false) } }
 
+    val (busy, helped) = store.helped(chat)
     /** What is for the assistant is not typed to the other person. */
     fun wishes(text: String) = text.trimStart().let { it.startsWith("/tgmcp", true) && it.getOrNull(6)?.isWhitespace() != false }
     fun options(silent: Boolean = false, at: Long = 0) = SendOptions(reply?.id ?: 0, silent, at)
@@ -523,11 +524,14 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
                 Icon(R.drawable.ic_robot, null, look.accent, 22.dp)
                 Column(Modifier.weight(1f).padding(vertical = 9.dp)) {
                     Txt("Your AI assistant answers here", size = 14, weight = FontWeight.SemiBold, color = look.accent)
-                    Txt("It works in TeleLink on your computer, which has to be open. Only its answer is sent.", size = 13, color = look.muted)
+                    Txt(if (store.helperReady) "Say what you want, or just send. Only its answer goes to the chat." else "It works in TeleLink on your computer, which has to be open. Only its answer is sent.", size = 13, color = look.muted)
+                    if (store.helperReady) Txt("Let it keep answering here", Modifier.padding(top = 4.dp).clip(CircleShape).background(look.accent.copy(alpha = .15f)).clickable(role = Role.Button) { store.keepAnswering(chat, text.trim()); wishing = false; write("") }.padding(14.dp, 9.dp), 14, FontWeight.SemiBold, look.accent)
+                    else Txt("Set one up on this phone", Modifier.padding(top = 4.dp).clip(CircleShape).background(look.accent.copy(alpha = .15f)).clickable(role = Role.Button) { focus.clearFocus(); store.openPage("ai") }.padding(14.dp, 9.dp), 14, FontWeight.SemiBold, look.accent)
                 }
                 Round(R.drawable.ic_x, "Cancel", fill = androidx.compose.ui.graphics.Color.Transparent) { wishing = false }
             }
         }
+        AnimatedVisibility(helped && !wishing, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) { HelperStrip { store.answerMyself(chat) } }
         if (recording) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Round(R.drawable.ic_trash, "Throw away", size = 52.dp, tint = look.danger) { recorder.stop(false); recording = false; store.doing(null) }
             Row(Modifier.weight(1f).height(52.dp).glass().padding(horizontal = 18.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
@@ -549,7 +553,7 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
             }
         } else Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.Bottom) {
             Round(R.drawable.ic_paperclip, "Attach", size = 52.dp) { focus.clearFocus(); stickers = false; attach = true }
-            Row(Modifier.weight(1f).glass(RoundedCornerShape(26.dp)), verticalAlignment = Alignment.Bottom) {
+            Row(Modifier.weight(1f).aura(edit == null && (wishing || busy || helped || wishes(text)), busy).glass(RoundedCornerShape(26.dp)), verticalAlignment = Alignment.Bottom) {
                 Field(
                     field, if (wishing) "What should it say?" else "Message", Modifier.weight(1f).focusRequester(typing), lines = 6,
                     keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = if (store.pref("enter") == "1") androidx.compose.ui.text.input.ImeAction.Send else androidx.compose.ui.text.input.ImeAction.Default, platformImeOptions = if (store.pref("private-keys") == "1" || row.secret != null) androidx.compose.ui.text.input.PlatformImeOptions("nm") else null),

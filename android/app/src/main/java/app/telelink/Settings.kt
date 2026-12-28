@@ -80,6 +80,7 @@ fun SettingsScreen(store: Store) {
             }
             item { Me(store) }
             item { Group { Line(R.drawable.ic_user_circle_fill, "Accounts", if (store.accounts.size > 1) "${store.accounts.size} accounts. Hold your picture to switch" else "Add another one", tint = 1) { accounts = true } } }
+            item { Group { Line(R.drawable.ic_sparkle, "AI assistants", if (store.helperOn) "One answers on this phone" else "Let one answer for you, without your computer") { store.openPage("ai") } } }
             if (store.demo) item {
                 Row(
                     Modifier.fillMaxWidth().clip(Card).background(Brush.verticalGradient(listOf(look.mine, look.mineTo))).clickable(role = Role.Button) { store.leaveDemo() }.padding(18.dp, 15.dp),

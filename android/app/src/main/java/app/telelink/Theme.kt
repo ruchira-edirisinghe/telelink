@@ -76,7 +76,7 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 data class Palette(
     val dark: Boolean, val base: Color, val sea: Color, val sand: Color, val text: Color, val muted: Color,
     val accent: Color, val onAccent: Color, val card: Color, val glass: Color, val solid: Color,
-    val mine: Color, val mineTo: Color, val onMine: Color, val mineMuted: Color, val read: Color, val theirs: Color,
+    val mine: Color, val mineTo: Color, val onMine: Color, val mineMuted: Color, val read: Color, val theirs: Color, val aura: List<Color>,
     val unread: Color = Color(0xFFFFB534), val onUnread: Color = Color(0xFF2B1A00), val danger: Color,
 )
 
@@ -84,7 +84,7 @@ private fun rgb(c: UInt) = Color(0xFF000000 or c.toLong())
 val Colors.palette: Palette get() = rgb(solid).let { solid ->
     Palette(
         dark, rgb(base), rgb(sea), rgb(sand), rgb(text), rgb(muted), rgb(accent), rgb(onAccent), solid, solid.copy(alpha = .66f), solid,
-        rgb(mine), rgb(mineTo), rgb(onMine), rgb(mineMuted), rgb(read), rgb(theirs), danger = rgb(danger),
+        rgb(mine), rgb(mineTo), rgb(onMine), rgb(mineMuted), rgb(read), rgb(theirs), aura.map(::rgb), danger = rgb(danger),
     )
 }
 
