@@ -1542,14 +1542,17 @@ impl TeleLink {
     pub fn viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let kept = self.viewing.clone()?;
         // The file may have arrived since it was opened. A picture seen once stays until it is closed.
-        let m = self.messages.iter().find(|m| m.id == kept.id && m.media.is_some()).cloned().unwrap_or(kept.clone());
+        // One from the profile can be older than the messages on the screen.
+        let shared: Vec<MessageRow> = if self.profile { self.engine.as_ref().map(|e| e.shared()).unwrap_or_default().into_iter().rev().collect() } else { vec![] };
+        let from = if shared.iter().any(|m| m.id == kept.id) { &shared } else { &self.messages };
+        let m = from.iter().find(|m| m.id == kept.id && m.media.is_some()).cloned().unwrap_or(kept.clone());
         if kept.once && !media_ready(&kept) && media_ready(&m) {
             self.opened(&m);
             self.viewing = Some(m.clone());
         }
         let media = m.media.clone().unwrap_or_default();
         let protected = m.once || self.chat().is_some_and(|c| c.protected);
-        let photos: Vec<&MessageRow> = self.messages.iter().filter(|x| x.body == Body::Photo && !x.once && x.media.is_some()).collect();
+        let photos: Vec<&MessageRow> = from.iter().filter(|x| x.body == Body::Photo && !x.once && x.media.is_some()).collect();
         let at = photos.iter().position(|x| x.id == m.id);
         let step = |by: isize| at.and_then(|i| photos.get(i.checked_add_signed(by)?)).map(|x| (*x).clone());
         let room = window.viewport_size();
