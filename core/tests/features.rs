@@ -690,6 +690,52 @@ fn forwards_with_or_without_a_name() {
 }
 
 #[test]
+fn forwards_more_than_100_messages_in_order() {
+    let r = Rig::new();
+    r.sent.lock().unwrap().clear();
+    let ids: Vec<i64> = (1..=205).rev().collect();
+    r.engine.forward(
+        7,
+        ids,
+        9,
+        ForwardOptions { hide_sender: true, silent: true, ..Default::default() },
+    );
+    let sent = r.wait("the forward groups", |r| {
+        let v: Vec<Value> = r
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|v| v["@type"] == "forwardMessages")
+            .cloned()
+            .collect();
+        (v.len() == 3).then_some(v)
+    });
+    let groups: Vec<Vec<i64>> = sent
+        .iter()
+        .map(|v| {
+            v["message_ids"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_i64().unwrap())
+                .collect()
+        })
+        .collect();
+    let expected: Vec<Vec<i64>> = vec![
+        (1..=100).collect(),
+        (101..=200).collect(),
+        (201..=205).collect(),
+    ];
+    assert_eq!(groups, expected);
+    for v in &sent {
+        assert_eq!(v["send_copy"], true);
+        assert_eq!(v["remove_caption"], false);
+        assert_eq!(v["options"]["disable_notification"], true);
+    }
+}
+
+#[test]
 fn pictures_can_be_spoilers() {
     let r = Rig::new();
     let picture = |n: u32| Outgoing::Photo { path: format!("/{n}.jpg"), caption: String::new(), width: 5, height: 5 };
