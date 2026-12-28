@@ -1282,7 +1282,7 @@ impl TeleLink {
                             })),
                     )
                 })
-                .child(self.round("tgmcp", "robot", "Let your AI assistant answer", 44.).when(wishing.is_some(), |d| d.bg(alpha(p.accent, 0.2))).on_click(cx.listener(|this, _, window, cx| {
+                .when(self.edit.is_none(), |d| d.child(self.round("tgmcp", "robot", "Let your AI assistant answer", 44.).when(wishing.is_some(), |d| d.bg(alpha(p.accent, 0.2))).on_click(cx.listener(|this, _, window, cx| {
                     let on = crate::assist::wish_in(&this.draft.read(cx).value()).is_some();
                     this.draft.update(cx, |d, cx| {
                         let text = d.value().to_string();
@@ -1293,7 +1293,7 @@ impl TeleLink {
                         d.focus(window, cx);
                     });
                     cx.notify();
-                })))
+                }))))
                 .child(self.round("picker-open", "smiley", "Emoji, stickers and GIFs", 44.).when(self.shelf.is_some(), |d| d.bg(alpha(p.accent, 0.2))).on_click(cx.listener(|this, _, window, cx| {
                     match this.shelf.take() {
                         Some(_) => cx.notify(),
