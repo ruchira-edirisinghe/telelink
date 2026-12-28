@@ -555,7 +555,7 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
             Round(R.drawable.ic_paperclip, "Attach", size = 52.dp) { focus.clearFocus(); stickers = false; attach = true }
             Row(Modifier.weight(1f).aura(edit == null && (wishing || busy || helped || wishes(text)), busy).glass(RoundedCornerShape(26.dp)), verticalAlignment = Alignment.Bottom) {
                 Field(
-                    field, if (wishing) "What should it say?" else "Message", Modifier.weight(1f).focusRequester(typing), lines = 6,
+                    field, if (wishing) "What to say?" else "Message", Modifier.weight(1f).focusRequester(typing), lines = 6,
                     keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = if (store.pref("enter") == "1") androidx.compose.ui.text.input.ImeAction.Send else androidx.compose.ui.text.input.ImeAction.Default, platformImeOptions = if (store.pref("private-keys") == "1" || row.secret != null) androidx.compose.ui.text.input.PlatformImeOptions("nm") else null),
                     send = { if (text.isNotBlank()) go(options()) },
                 ) {
