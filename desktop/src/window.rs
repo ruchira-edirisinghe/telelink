@@ -977,9 +977,18 @@ impl TeleLink {
     pub fn stop_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.edit.is_some() {
             let begun = std::mem::take(&mut self.x.begun);
-            self.draft.update(cx, |d, cx| d.set_value(begun, window, cx));
+            self.write(begun, window, cx);
         }
         (self.edit, self.reply) = (None, None);
+    }
+
+    /// Puts this into the message field, with the cursor behind it.
+    pub fn write(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.draft.update(cx, |d, cx| {
+            d.set_value(text, window, cx);
+            let end = d.value().len();
+            d.set_selected_range(end..end, cx);
+        });
     }
 
     /// Empties a search field and shows everything again.
@@ -1062,7 +1071,7 @@ impl TeleLink {
             self.open = Some(id);
             // What was begun here earlier is still there.
             let begun = self.drafts.remove(&id).unwrap_or_else(|| e.draft(id));
-            self.draft.update(cx, |d, cx| d.set_value(begun, window, cx));
+            self.write(begun, window, cx);
         }
         self.target = None;
         self.seen.chat = e.chat(id);
@@ -1160,7 +1169,7 @@ impl TeleLink {
             None => self.give(Outgoing::Text { text }, SendOptions { emoji, ..how }),
         }
         let begun = std::mem::take(&mut self.x.begun);
-        self.draft.update(cx, |d, cx| d.set_value(begun, window, cx));
+        self.write(begun, window, cx);
         cx.notify();
     }
 
