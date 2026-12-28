@@ -262,14 +262,17 @@ class CallEngine(private val app: Application, private val store: Store) {
         runCatching { n.sendExternalFrame(id.toLong(), StreamDevice.CAMERA, i420, FrameData(System.currentTimeMillis(), turn, width, height, null, false)) }
     }
 
+    /** A picture is on its way to the screen. Those that come meanwhile are dropped, so a slow phone never falls behind. */
+    private val showing = java.util.concurrent.atomic.AtomicBoolean()
+
     private fun show(f: Frame) {
         val w = f.frame_data.width
         val h = f.frame_data.height
-        if (w <= 0 || h <= 0 || f.data.size < w * h * 3 / 2) return
+        if (w <= 0 || h <= 0 || f.data.size < w * h + 2 * ((w + 1) / 2) * ((h + 1) / 2) || !showing.compareAndSet(false, true)) return
         val picture = Bitmap.createBitmap(rgb(f.data, w, h), w, h, Bitmap.Config.ARGB_8888)
         val degrees = f.frame_data.rotation.ordinal * 90f
         val upright = if (degrees == 0f) picture else Bitmap.createBitmap(picture, 0, 0, w, h, android.graphics.Matrix().apply { postRotate(degrees) }, false)
-        main.post { if (active) remote = upright }
+        main.post { showing.set(false); if (active) remote = upright }
     }
 
     companion object {
