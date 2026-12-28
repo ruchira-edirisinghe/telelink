@@ -984,7 +984,10 @@ impl TeleLink {
                 loop {
                     cx.background_executor().timer(Duration::from_millis(90)).await;
                     let more = this.update(cx, |this, cx| {
-                        cx.notify();
+                        // Nothing moves while it is paused.
+                        if this.player.playing() || this.player.ended() {
+                            cx.notify();
+                        }
                         if this.player.ended() {
                             this.player.stop();
                         }
