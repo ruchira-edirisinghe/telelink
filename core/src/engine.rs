@@ -1074,15 +1074,6 @@ impl Engine {
         dark
     }
 
-    /// Marks every chat as read, except the archived ones.
-    pub fn read_all(&self) {
-        if self.inner.config.demo {
-            lock(&self.inner.state).chats.values_mut().for_each(|c| c.unread = 0);
-            self.inner.emit(Change::Chats);
-        }
-        self.inner.ask("send", json!({"@type": "readChatList", "chat_list": {"@type": "chatListMain"}}));
-    }
-
     pub fn set_pref(&self, name: String, value: String) {
         if name == "markdown" {
             self.inner.option("always_parse_markdown", json!({"@type": "optionValueBoolean", "value": value == "1"}));
