@@ -106,6 +106,7 @@ fn service(kept: &Kept, notes: &Arc<Mutex<Vec<Note>>>, clock: &Arc<AtomicI64>, d
         home: dir.join("home"),
         own: dir.join("own"),
         downloads: dir.join("downloads"),
+        phone: false,
         clock: Box::new(move || clock.load(Ordering::Relaxed)),
     })
 }
@@ -477,4 +478,105 @@ fn the_sample_account_answers_like_telegram() {
     let r = Rig::new("sample");
     assert_eq!(r.t.ask(json!({"@type": "getMe"}))["id"], ME);
     assert_eq!(r.t.ask(json!({"@type": "somethingNew"}))["@type"], "error");
+}
+
+#[cfg(feature = "phone")]
+mod phone {
+    use super::*;
+    use crate::mind;
+    use crate::phone::{Wire, WireReply};
+    use std::collections::{HashMap, VecDeque};
+
+    /// Stands in for the internet: gives the prepared answers and keeps what was asked.
+    #[derive(Default)]
+    struct Fake {
+        answers: Mutex<VecDeque<(u16, Value)>>,
+        asked: Mutex<Vec<(String, HashMap<String, String>, Value)>>,
+    }
+
+    impl Wire for Fake {
+        fn post(&self, url: String, headers: HashMap<String, String>, body: Vec<u8>) -> Option<WireReply> {
+            self.asked.lock().unwrap().push((url, headers, serde_json::from_slice(&body).unwrap()));
+            let (status, v) = self.answers.lock().unwrap().pop_front()?;
+            Some(WireReply { status, headers: HashMap::from([("content-type".into(), "application/json".into()), ("Content-Encoding".into(), "gzip".into())]), body: v.to_string().into() })
+        }
+    }
+
+    fn says(stop: &str, content: Value) -> (u16, Value) {
+        (200, json!({"id": "msg_1", "type": "message", "role": "assistant", "model": "claude-opus-5-6", "content": content, "stop_reason": stop, "stop_sequence": null, "usage": {"input_tokens": 1, "output_tokens": 1}}))
+    }
+
+    fn fake(answers: Vec<(u16, Value)>) -> Arc<Fake> {
+        Arc::new(Fake { answers: Mutex::new(answers.into()), asked: Mutex::default() })
+    }
+
+    fn work(r: &Rig, f: &Arc<Fake>, model: &str) -> Result<String, String> {
+        mind::work(&r.s, "one", "sk-ant-test", model, f.clone(), "New message in Anna (chat 11)")
+    }
+
+    #[test]
+    fn uses_the_tools_under_the_same_rules() {
+        let r = Rig::new("mind");
+        r.set("ai-list/send", &["11"]);
+        let send = |to: i64, id: &str| json!({"type": "tool_use", "id": id, "name": "telegram_send_message", "input": {"to": to, "text": "On my way"}});
+        let f = fake(vec![
+            says("tool_use", json!([{"type": "thinking", "thinking": "", "signature": "s"}, {"type": "text", "text": ""}, send(ANNA, "a"), send(SECRET, "b"), {"type": "tool_use", "id": "c", "name": "telegram_send_file", "input": {"to": 11, "path": "x"}}])),
+            says("end_turn", json!([{"type": "text", "text": "I told Anna."}])),
+        ]);
+        assert_eq!(work(&r, &f, "").unwrap(), "I told Anna.");
+        let asked = f.asked.lock().unwrap();
+        let (url, headers, first) = &asked[0];
+        assert!(url.starts_with("https://api.anthropic.com/v1/messages"), "{url}");
+        assert_eq!(headers["authorization"], "Bearer sk-ant-test");
+        assert_eq!(first["model"], "claude-opus-5-6");
+        assert!(headers["anthropic-beta"].contains("fallback") && !first["fallbacks"].is_null());
+        let tools: Vec<_> = first["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+        assert!(tools.contains(&"telegram_send_message") && !tools.contains(&"telegram_send_file"), "{tools:?}");
+        // Its thoughts go back unchanged, empty text does not.
+        let said = &asked[1].2["messages"][1]["content"];
+        assert_eq!(said[0]["signature"], "s");
+        assert!(said.as_array().unwrap().iter().all(|b| b["type"] != "text"), "{said}");
+        let done = &asked[1].2["messages"][2]["content"];
+        assert_eq!(done[0]["tool_use_id"], "a");
+        assert_ne!(done[0]["is_error"], true, "{done}");
+        assert_eq!(done[1]["is_error"], true, "{done}");
+        assert_eq!(done[2]["is_error"], true, "{done}");
+    }
+
+    #[test]
+    fn says_plainly_what_went_wrong() {
+        let r = Rig::new("mind-wrong");
+        let error = |status: u16, kind: &str| (status, json!({"type": "error", "error": {"type": kind, "message": "no"}}));
+        assert!(work(&r, &fake(vec![error(401, "authentication_error")]), "").unwrap_err().contains("key"));
+        assert!(work(&r, &fake(vec![error(404, "not_found_error")]), "").unwrap_err().contains("model"));
+        assert!(work(&r, &fake(vec![says("refusal", json!([]))]), "").unwrap_err().contains("declined"));
+        assert!(work(&r, &fake(vec![says("max_tokens", json!([{"type": "tool_use", "id": "a", "name": "telegram_send_message", "input": {}}]))]), "").is_err());
+        let again: Vec<_> = (0..20).map(|_| says("tool_use", json!([{"type": "tool_use", "id": "a", "name": "telegram_list_chats", "input": {}}]))).collect();
+        let f = fake(again);
+        assert!(work(&r, &f, "claude-haiku-5-5").unwrap_err().contains("steps"));
+        assert!(f.asked.lock().unwrap().len() < 20);
+        assert!(f.asked.lock().unwrap()[0].2["fallbacks"].is_null());
+    }
+
+    #[test]
+    fn the_key_is_checked_and_never_shown() {
+        let r = Rig::new("mind-key");
+        assert!(r.try_set("ai-key", &["hello"]).is_err());
+        let key = "sk-ant-api03-abcdefghijklmnop-WXYZ";
+        r.set("ai-key", &[key]);
+        assert!(r.kept.lock().unwrap().is_some());
+        assert!(!format!("{:?}", r.s.page("ai", &around())).contains("abcdefghijklmnop"));
+        assert!(!matches!(r.s.change("ai-export", &[], &around()), Ok(Act::Export(t)) if t.contains("sk-ant")));
+    }
+
+    #[test]
+    fn a_chat_is_handed_over_and_taken_back() {
+        let r = Rig::new("mind-hand");
+        r.call("answer_reply", json!({}));
+        assert!(!r.s.answers(ANNA));
+        assert!(r.s.hand(ANNA, "be kind"));
+        assert!(r.s.answers(ANNA) && !r.s.answers(BEN));
+        r.s.let_go(ANNA);
+        assert!(!r.s.answers(ANNA));
+    }
 }

@@ -72,6 +72,8 @@ pub struct Setup {
     /// The folder with the chat database, which never leaves this PC.
     pub own: PathBuf,
     pub downloads: PathBuf,
+    /// The assistant runs in the app itself, next to the one on the user's computer.
+    pub phone: bool,
     /// Milliseconds since 1970.
     pub clock: Box<dyn Fn() -> i64 + Send + Sync>,
 }
@@ -107,6 +109,9 @@ pub(crate) struct Saved {
     pub while_locked: bool,
     /// Never start a program for "/tgmcp".
     pub no_helper: bool,
+    /// The user's own key for the assistant in the app, and the model it uses.
+    pub key: String,
+    pub model: String,
     /// Chats assistants never see.
     pub hidden: Vec<i64>,
     pub config: Config,
@@ -169,7 +174,7 @@ pub(crate) struct Live {
 }
 
 pub struct Service {
-    setup: Setup,
+    pub(crate) setup: Setup,
     telegram: Mutex<Option<Arc<dyn Telegram>>>,
     live: Mutex<Live>,
     bell: Condvar,
@@ -242,6 +247,46 @@ impl Service {
 
     pub fn account(&self) -> u8 {
         self.live().saved.account
+    }
+
+    /// The user's own key for the assistant in the app, and the model they chose.
+    #[cfg(feature = "phone")]
+    pub(crate) fn key(&self) -> (String, String) {
+        let l = self.live();
+        (l.saved.key.clone(), l.saved.model.clone())
+    }
+
+    /// Whether an assistant answers in this chat by itself: it watches it, or the user handed it over.
+    pub fn answers(&self, chat: i64) -> bool {
+        let l = self.live();
+        let there = |s: &Session| s.link.is_some();
+        l.saved.on
+            && (l.handed.get(&chat).is_some_and(|(s, until)| *until > self.now() && l.sessions.get(s).is_some_and(there))
+                || l.sessions.values().any(|s| there(s) && s.watches.iter().any(|w| w.chat == chat)))
+    }
+
+    /// Whether an assistant is writing the one answer the user asked for.
+    pub fn at_work(&self, chat: i64) -> bool {
+        // Whoever took it and is still silent after a while has given up.
+        self.live().asked.get(&chat).is_some_and(|a| a.until - self.now() > asking::HOLDS - 4 * 60_000)
+    }
+
+    /// Nobody answers in this chat by itself any more.
+    pub fn let_go(&self, chat: i64) {
+        let mut l = self.live();
+        let who: Vec<String> = l.sessions.iter().filter(|(_, s)| s.watches.iter().any(|w| w.chat == chat)).map(|(id, _)| id.clone()).collect();
+        for id in &who {
+            if let Some(s) = l.sessions.get_mut(id) {
+                s.watches.retain(|w| w.chat != chat);
+            }
+            self.tell_session(&mut l, id, format!("The user stopped you in chat {chat}. Do not answer there any more."));
+        }
+        if !who.is_empty() {
+            self.keep(&mut l);
+        }
+        drop(l);
+        self.hand(chat, "stop");
+        self.note(Note::Changed);
     }
 
     pub fn is_on(&self) -> bool {

@@ -8,7 +8,13 @@ macro_rules! pc {
         "Mac"
     };
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "android")]
+macro_rules! pc {
+    () => {
+        "phone"
+    };
+}
+#[cfg(not(any(target_os = "macos", target_os = "android")))]
 macro_rules! pc {
     () => {
         "PC"
@@ -19,7 +25,11 @@ mod away;
 mod config;
 mod files;
 mod link;
+#[cfg(feature = "phone")]
+mod mind;
 mod pages;
+#[cfg(feature = "phone")]
+mod phone;
 mod sample;
 mod service;
 mod text;
@@ -30,4 +40,12 @@ mod tools;
 pub use link::{Host, events, proxy};
 pub use pages::{Act, Around};
 pub use sample::Sample;
+#[cfg(feature = "phone")]
+pub use phone::{Account, Changed, Helper, HelperNews, HelperNote, Wire, WireReply};
 pub use service::{Note, Real, RingView, Service, Setup, Telegram, WaitView};
+
+#[cfg(feature = "phone")]
+uniffi::setup_scaffolding!();
+// One library for the phone app holds both.
+#[cfg(feature = "phone")]
+telelink_core::uniffi_reexport_scaffolding!();

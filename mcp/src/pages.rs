@@ -40,6 +40,13 @@ const LISTS: [(List, &str, &str, &str, &str); 4] = [
     (List::AutoReply, "reply", "Answer while watching", "Without asking, as long as an assistant watches the chat", "chat-circle"),
 ];
 
+/// The models for the assistant in the app, the first unless the user chooses another.
+const MODELS: [(&str, &str); 3] = [("claude-opus-5-6", "Claude Opus 5.6, writes best"), ("claude-sonnet-5-6", "Claude Sonnet 5.6, costs less"), ("claude-haiku-5-5", "Claude Haiku 5.5, costs least")];
+
+pub(crate) fn model(chosen: &str) -> &'static str {
+    MODELS.iter().find(|m| m.0 == chosen).unwrap_or(&MODELS[0]).0
+}
+
 fn row(id: impl Into<String>, title: impl Into<String>, detail: impl Into<String>, icon: &str, kind: RowKind) -> Row {
     Row { id: id.into(), title: title.into(), detail: detail.into(), icon: icon.into(), tint: 0, kind }
 }
@@ -307,20 +314,40 @@ impl Service {
             let l = self.live();
             (l.saved.on, l.saved.account, l.saved.while_locked, l.saved.hidden.clone(), l.saved.pauses.clone(), l.sessions.values().filter(|s| s.link.is_some()).count())
         };
-        let mut first = vec![toggle("ai-on", "Let AI assistants use my Telegram", if on { "On while TeleLink is open" } else { "Off" }, "sparkle", on)];
+        let phone = self.setup.phone;
+        let mut first = vec![if phone {
+            toggle("ai-on", "Assistant on this phone", if on { "On. Your computer can stay off" } else { "Off" }, "sparkle", on)
+        } else {
+            toggle("ai-on", "Let AI assistants use my Telegram", if on { "On while TeleLink is open" } else { "Off" }, "sparkle", on)
+        }];
         if a.accounts.len() > 1 {
             let options = a.accounts.iter().map(|(n, name)| Pick { value: n.to_string(), label: name.clone() }).collect();
             let name = a.accounts.iter().find(|x| x.0 == account).map_or("Choose one".into(), |x| x.1.clone());
             first.push(row("ai-account", "Account", name, "user-circle", RowKind::Choice { options, selected: account.to_string() }));
         }
-        let mut out = vec![section("", concat!("An assistant on this ", pc!(), " that speaks MCP can then read your chats, look for messages and write for you, within the rules below. What it reads goes to the company that runs it. Secret chats and login codes are never shown to it."), first)];
+        let mut out = vec![section("", if phone { "Claude can then answer for you in TeleLink itself, within the rules below. The chats it answers in are sent to Anthropic, the company behind it, and only when you ask for an answer or let it keep answering. Secret chats and login codes are never shown to it." } else { concat!("An assistant on this ", pc!(), " that speaks MCP can then read your chats, look for messages and write for you, within the rules below. What it reads goes to the company that runs it. Secret chats and login codes are never shown to it.") }, first)];
+        if on && phone {
+            let (key, chosen) = {
+                let l = self.live();
+                (l.saved.key.clone(), model(&l.saved.model))
+            };
+            let end: String = key.chars().skip(key.chars().count().saturating_sub(4)).collect();
+            let field = Field { label: "The key, or empty to remove it".into(), value: String::new(), secret: true };
+            out.push(section("Your key", "Claude needs a key of your own from platform.claude.com, and every answer costs a little there. A Claude subscription does not cover it. The key stays on this phone, encrypted.", vec![
+                row("ai-key", "Key", if key.is_empty() { "Not set. The assistant can't work without it".into() } else { format!("Saved, ends in {end}") }, "key", RowKind::Form { fields: vec![field], submit: "Save".into() }),
+                row("ai-model", "Model", MODELS.iter().find(|m| m.0 == chosen).map_or("", |m| m.1), "robot", RowKind::Choice { options: MODELS.iter().map(|m| Pick { value: m.0.into(), label: m.1.into() }).collect(), selected: chosen.into() }),
+            ]));
+        }
         if on {
-            let mut now = vec![
-                link("ai-connect", "Connect an assistant", "The command to add TeleLink to it", "link"),
+            let mut now = vec![];
+            if !phone {
+                now.push(link("ai-connect", "Connect an assistant", "The command to add TeleLink to it", "link"));
+                now.push(link("ai-now", "Connected now", count(connected, "assistant", "assistants"), "devices"));
+            }
+            now.extend([
                 link("ai-waiting", "Waiting for your yes", count(self.waiting().len(), "message", "messages"), "hourglass"),
-                link("ai-now", "Connected now", count(connected, "assistant", "assistants"), "devices"),
                 link("ai-sent", "Sent for you", count(self.sent_lately().len(), "message", "messages"), "paper-plane-tilt"),
-            ];
+            ]);
             let left = |until: i64| minutes(until - self.now());
             now.extend(pauses.iter().map(|p| {
                 let to = p.chat.map_or("all".into(), |c| c.to_string());
@@ -328,7 +355,7 @@ impl Service {
             }));
             out.push(section("", "", now));
         }
-        if on {
+        if on && !phone {
             let helper = self.has_helper();
             let (note, start) = (concat!("Write /tgmcp in any chat and what you want, for example \"/tgmcp say I'll be ten minutes late\". It is not sent to the chat: an assistant reads the chat and sends one answer for you. From your phone it reaches this ", pc!(), " through your Saved Messages, while TeleLink is open here."), !self.live().saved.no_helper);
             out.push(section("The /tgmcp button", note, vec![if helper {
@@ -343,7 +370,8 @@ impl Service {
             options: vec![Pick { value: "approve".into(), label: "Ask me first".into() }, Pick { value: "block".into(), label: "Never write there".into() }],
             selected: if block { "block" } else { "approve" }.into(),
         }));
-        out.push(section("Who they may write to", "If a chat is on several lists, the most careful one counts. Files always need your yes. You can also type /reply in a chat to hand it over for a while.", who));
+        let more = if phone { "To let it keep answering in a chat for a while, use the robot button there." } else { "Files always need your yes. You can also type /reply in a chat to hand it over for a while." };
+        out.push(section("Who they may write to", format!("If a chat is on several lists, the most careful one counts. {more}"), who));
         let mut see = vec![
             row("ai-hidden", "Hide chats from them", format!("{}. They can't read or find these", count(hidden.len(), "chat", "chats")), "lock", RowKind::Chats { selected: hidden }),
             toggle("ai-locked", "Work while TeleLink is locked", "Without this, they wait until you unlock it", "lock-open", while_locked),
@@ -354,24 +382,36 @@ impl Service {
         }
         out.push(section("What they can see", "", see));
         let footer = if c.footer.trim().is_empty() { "Off".into() } else { cut(&one_line(&c.footer), 60) };
-        out.push(section("How they work", "", vec![
+        let mut how = vec![
             link("ai-names", "Saved names", count(c.chats.len(), "chat", "chats"), "tag"),
             link("ai-guides", "Guides", count(c.guides.len(), "guide", "guides"), "article"),
             toggle("ai-footer-on", "A line under every message", "So people know an assistant wrote it", "note-pencil", !c.footer.trim().is_empty()),
             form("ai-footer", "Text of that line", footer, "text-aa", &[("Text", flat(if c.footer.trim().is_empty() { c.saved_footer.as_deref().unwrap_or(FOOTER) } else { &c.footer }.trim()))]),
+        ];
+        if !phone {
+            how.extend([
             toggle("ai-create", "Create groups and channels", "Each one still needs your yes", "users-three", c.chat_creation.enabled),
             link("ai-folders", "Protected folders", count(c.files.protected_dirs.len(), "folder", "folders"), "folder"),
             link("ai-desks", "Desks", "Chats that belong to one assistant", "user-focus"),
-        ]));
+            ]);
+        }
+        out.push(section("How they work", "", how));
+        let away = link("ai-away", "Away replies", c.away.summary(self.now()), "moon");
+        let over = action("ai-reset", "Start over", "", "arrow-counter-clockwise", "Forget all rules, names and guides for assistants?", true);
+        if phone {
+            out.push(section("While you are busy", "Switch away replies on here or on your computer, not on both, or people get two.", vec![away]));
+            out.push(section("", "These settings belong to this phone. Your computer has its own.", vec![over]));
+            return out;
+        }
         out.push(section("While you are busy", "", vec![
-            link("ai-away", "Away replies", c.away.summary(self.now()), "moon"),
+            away,
             link("ai-alarms", "Urgent alarms", "Who can ring you, and when", "bell"),
             link("ai-mods", "Who can pause them", if c.moderation.enabled { "On" } else { "Off" }, "pause"),
         ]));
         out.push(section("", "These settings have the same form as those of the free program telegram-mcp, so you can take them from one to the other.", vec![
             action("ai-import", "Bring over settings", "From telegram-mcp, or from a file", "download-simple", "Replace these settings with the ones from telegram-mcp? Away replies stay off until you switch them on here, so nobody gets two.", false),
             action("ai-export", "Save settings to a file", "It holds the names of your chats, but no messages", "file", "", false),
-            action("ai-reset", "Start over", "", "arrow-counter-clockwise", "Forget all rules, names and guides for assistants?", true),
+            over,
         ]));
         out
     }
@@ -416,6 +456,14 @@ impl Service {
             "ai-account" => (s.account, act) = (number(v(0))?, Act::Switched),
             "ai-hidden" => s.hidden = picked(),
             "ai-locked" => s.while_locked = on,
+            "ai-key" => {
+                let key = v(0);
+                if !key.is_empty() && (key.len() < 20 || !key.starts_with("sk-ant-") || !key.chars().all(|c| c.is_ascii_graphic())) {
+                    return Err("This does not look like a key. It begins with sk-ant-.".into());
+                }
+                s.key = key.into();
+            }
+            "ai-model" => s.model = model(v(0)).into(),
             "ai-helper" => s.no_helper = !on,
             "ai-policy" => c.default_policy = if v(0) == "block" { Policy::Block } else { Policy::Approve },
             "ai-list" => {

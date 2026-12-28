@@ -8,7 +8,7 @@ use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-const HOLDS: i64 = 15 * 60_000;
+pub(super) const HOLDS: i64 = 15 * 60_000;
 /// A command that waited longer, because this PC was off, is not carried out any more.
 const TOO_LATE: i64 = 60 * 60_000;
 pub(super) const NAME: &str = "/tgmcp";
