@@ -494,8 +494,10 @@ impl Engine {
             return;
         }
         let thread = self.inner.topic(chat_id);
-        self.inner.ask("send", outgoing::request(chat_id, &thread, &what, &how));
-        self.inner.leaves(chat_id, &what);
+        for (what, how) in outgoing::fitting(what, &how) {
+            self.inner.ask("send", outgoing::request(chat_id, &thread, &what, &how));
+            self.inner.leaves(chat_id, &what);
+        }
     }
 
     /// Changes a message's text or the caption of a picture or file.
