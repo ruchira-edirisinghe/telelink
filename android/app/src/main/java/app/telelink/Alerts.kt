@@ -77,6 +77,14 @@ class Alerts(private val app: Context) {
             .setContentIntent(PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)).build(),
     )
 
+    /** What the assistant has to say while the app is closed. */
+    fun helper(text: String) = post(
+        "helper".hashCode(),
+        NotificationCompat.Builder(app, "messages").setSmallIcon(R.drawable.ic_robot).setContentTitle("Your assistant").setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text)).setAutoCancel(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setContentIntent(PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)).build(),
+    )
+
     /** `account` is given when there are several, so it is clear who was written to. */
     fun message(slot: Int, n: Change.Notify, showOnLock: Boolean, account: String? = null) {
         val key = key(slot, n.chatId)

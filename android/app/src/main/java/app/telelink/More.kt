@@ -140,6 +140,7 @@ fun Overlays(store: Store) {
     }
     PackSheet(store)
     StatusSheet(store)
+    WaitSheet(store)
     Knocking(store)
 }
 
