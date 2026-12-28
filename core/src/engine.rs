@@ -520,6 +520,20 @@ impl Engine {
         }));
     }
 
+    /// Whether these messages can be deleted only for the user, and whether for everyone. In large groups, channels
+    /// and secret chats Telegram knows no "only for me".
+    pub fn deletable(&self, chat_id: i64, message_ids: Vec<i64>) -> Deletable {
+        let s = lock(&self.inner.state);
+        let (Some(c), Some(row)) = (s.chats.get(&chat_id), s.row(chat_id)) else { return Deletable { for_me: true, for_all: false } };
+        let own = s.messages.get(&chat_id).is_some_and(|l| message_ids.iter().all(|id| l.get(id).is_some_and(|m| m.outgoing)));
+        match row.kind {
+            _ if c.secret != 0 => Deletable { for_me: false, for_all: true },
+            ChatKind::Saved => Deletable { for_me: true, for_all: false },
+            ChatKind::Person | ChatKind::Bot => Deletable { for_me: true, for_all: true },
+            _ => Deletable { for_me: c.supergroup == 0, for_all: own || row.manages },
+        }
+    }
+
     pub fn delete_messages(&self, chat_id: i64, message_ids: Vec<i64>, for_everyone: bool) {
         if self.inner.config.demo {
             if let Some(list) = lock(&self.inner.state).messages.get_mut(&chat_id) {

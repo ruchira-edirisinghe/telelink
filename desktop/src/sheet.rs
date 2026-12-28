@@ -618,8 +618,7 @@ impl TeleLink {
             Sheet::MessageMore(m) => self.message_menu(m, true, cx),
             Sheet::Delete(chat, ids) => {
                 let (chat, ids) = (*chat, ids.clone());
-                let own = self.messages.iter().filter(|m| ids.contains(&m.id)).all(|m| m.outgoing);
-                let both = own || e.chat(chat).is_some_and(|c| c.kind == ChatKind::Group && c.manages) || e.chat(chat).is_some_and(|c| c.kind == ChatKind::Person);
+                let may = e.deletable(chat, ids.clone());
                 let del = |all: bool| {
                     let ids = ids.clone();
                     move |this: &mut Self, _: &mut Window, _: &mut Context<Self>| {
@@ -629,8 +628,14 @@ impl TeleLink {
                         }
                     }
                 };
-                let mut rows = vec![self.title(if ids.len() == 1 { "Delete this message?".into() } else { format!("Delete {} messages?", ids.len()) }), self.deed("delete-me", "trash", "Delete for me", true, cx, del(false))];
-                if both {
+                let mut rows = vec![self.title(if ids.len() == 1 { "Delete this message?".into() } else { format!("Delete {} messages?", ids.len()) })];
+                if !may.for_me && !may.for_all {
+                    rows.push(self.small("Here you can only delete your own messages."));
+                }
+                if may.for_me {
+                    rows.push(self.deed("delete-me", "trash", "Delete for me", true, cx, del(false)));
+                }
+                if may.for_all {
                     rows.push(self.deed("delete-all", "trash", "Delete for everyone", true, cx, del(true)));
                 }
                 rows.push(self.cancel(cx));

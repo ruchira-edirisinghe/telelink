@@ -9,6 +9,13 @@ pub enum ChatKind {
     Saved,
 }
 
+/// How messages can be deleted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Deletable {
+    pub for_me: bool,
+    pub for_all: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum Filter {
     All,

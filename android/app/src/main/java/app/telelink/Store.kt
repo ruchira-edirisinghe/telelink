@@ -555,6 +555,7 @@ class Store(private val app: Application) {
         if (text.isBlank()) drafts.remove(chat) else if (secret) drafts[chat] = text
     }
     fun lookFor(chat: Long, word: String) { if (word.isEmpty()) hints = emptyList(); engine?.lookFor(chat, word) }
+    fun deletable(messages: List<Long>) = open?.let { engine?.deletable(it.id, messages) }
     fun delete(messages: List<Long>, everyone: Boolean) = open?.let { engine?.deleteMessages(it.id, messages, everyone) }
     fun forward(messages: List<Long>, to: List<Long>, how: uniffi.telelink_core.ForwardOptions) = open?.let { from ->
         to.forEach { engine?.forward(from.id, messages, it, how) }
