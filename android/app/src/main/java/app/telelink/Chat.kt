@@ -241,9 +241,9 @@ fun ChatScreen(store: Store, call: (Talk) -> Unit) {
                                 Txt(chat.title, Modifier.weight(1f, false), size = 16, weight = FontWeight.SemiBold, lines = 1)
                                 Badges(store, chat.verified, chat.premium, chat.status)
                             }
-                            if (chat.activity == "typing") Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) { Txt("typing", size = 13, color = look.accent); Dots(look.accent, 4.dp) }
-                            else (chat.activity ?: if (chat.timer > 0) "Messages last ${timerName(chat.timer)}" else presence(chat))?.let {
-                                Txt(it, size = 13, color = if (chat.activity != null || chat.online && chat.timer == 0) look.accent else look.muted, lines = 1)
+                            if (chat.activity != null) Activity(chat, 13)
+                            else (if (chat.timer > 0) "Messages last ${timerName(chat.timer)}" else presence(chat))?.let {
+                                Txt(it, size = 13, color = if (chat.online && chat.timer == 0) look.accent else look.muted, lines = 1)
                             }
                         }
                     }
@@ -264,9 +264,10 @@ fun ChatScreen(store: Store, call: (Talk) -> Unit) {
             val wait = Modifier.align(Alignment.BottomCenter).onSizeChanged { tall = with(density) { it.height.toDp() } }.padding(start = 12.dp, end = 12.dp, bottom = bottom + 10.dp)
             val writes = chat.canSend && (chat.joined || chat.kind == ChatKind.PERSON || chat.kind == ChatKind.BOT || chat.kind == ChatKind.SAVED)
             if (!chat.canSend && chat.secret != null) SecretState(chat, wait) else if (!writes) JoinBar(store, chat, wait)
-            if (writes) Composer(
-                Modifier.align(Alignment.BottomCenter).onSizeChanged { tall = with(density) { it.height.toDp() } }.padding(start = 12.dp, end = 12.dp, bottom = bottom + 10.dp), store, chat, reply, edit, commands,
-            ) { reply = null; edit = null }
+            if (writes) Column(wait) {
+                BusyRow(store, chat)
+                Composer(Modifier, store, chat, reply, edit, commands) { reply = null; edit = null }
+            }
         }
         OverAll(store)
         // Before the sheets, because the last one here hears it first.
@@ -338,9 +339,13 @@ private fun MessageMenu(
     if (m != null) last = m
     var reacting by remember(m?.id) { mutableStateOf(false) }
     var reminding by remember(m?.id) { mutableStateOf(false) }
+    var more by remember(m?.id) { mutableStateOf(false) }
+    LaunchedEffect(m?.id) { if (m != null) store.askSeen(m, chat) }
     val scope = rememberCoroutineScope()
     val it = last
-    Sheet(m != null, close) {
+    val apart = it != null && chat.secret == null && !reacting && !reminding && !more
+    // The reactions stand on their own over the menu, and open to all of them.
+    Sheet(m != null, close, if (apart) ({ QuickReactions(store, it, { reacting = true }, close) }) else null) {
         if (it == null) return@Sheet
         if (reacting) return@Sheet AllReactions(store, it, close)
         if (reminding) {
@@ -349,16 +354,29 @@ private fun MessageMenu(
             return@Sheet Moments { at -> store.remind(it, at); close() }
         }
         val text = it.body == Body.TEXT || it.body == Body.EMOJI
-        if (chat.secret == null) QuickReactions(store, it, { reacting = true }, close)
-        if (it.outgoing && it.delivery == uniffi.telelink_core.Delivery.FAILED) SheetRow(R.drawable.ic_arrow_counter_clockwise, "Try again") { store.sendAgain(it); close() }
-        if (chat.canSend) SheetRow(R.drawable.ic_arrow_bend_up_left, "Reply") { reply(it); close() }
         // Whoever protects a chat, or sends something to be seen once, does not want copies.
         val free = !chat.protected && !it.once
+        // The order is the one of Telegram. What is needed less often is behind "More".
+        if (more) {
+            if (it.body == Body.STICKER) it.media?.let { s -> StickerDeeds(store, s, close) }
+            if (it.body == Body.GIF && free) it.media?.let { g -> SheetRow(R.drawable.ic_gif, "Keep with my GIFs") { store.keepGif(g.file, true); store.problem = "Kept with your GIFs"; close() } }
+            if (it.outgoing && it.poll?.closed == false) SheetRow(R.drawable.ic_hourglass, "Close the poll") { store.stopPoll(it); close() }
+            if (free) {
+                val on = store.isStarred(it)
+                SheetRow(if (on) R.drawable.ic_star_fill else R.drawable.ic_star, if (on) "Remove the star" else "Star") {
+                    store.star(it, !on)
+                    if (!on) store.problem = "Starred. Find it under Settings, Starred messages"
+                    close()
+                }
+                SheetRow(R.drawable.ic_clock_bold, "Remind me") { reminding = true }
+            }
+            SheetRow(R.drawable.ic_info, "About this message") { close(); store.card("message/${it.chatId}/${it.id}") }
+            return@Sheet
+        }
+        if (it.outgoing && it.delivery == uniffi.telelink_core.Delivery.FAILED) SheetRow(R.drawable.ic_arrow_counter_clockwise, "Try again") { store.sendAgain(it); close() }
+        if (chat.canSend) SheetRow(R.drawable.ic_arrow_bend_up_left, "Reply") { reply(it); close() }
+        if (it.outgoing && !it.once && it.body in written) SheetRow(R.drawable.ic_pencil_simple_bold, if (text) "Edit" else "Edit Caption") { edit(it); close() }
         if (free && it.text.isNotBlank()) SheetRow(R.drawable.ic_copy, "Copy") { store.copy(it.text); close() }
-        if (it.outgoing && !it.once && it.body in written) SheetRow(R.drawable.ic_pencil_simple_bold, if (text) "Edit" else "Change the caption") { edit(it); close() }
-        if (free) SheetRow(R.drawable.ic_arrow_bend_up_right, "Forward") { forward(it); close() }
-        if (it.body == Body.STICKER) it.media?.let { s -> StickerDeeds(store, s, close) }
-        if (it.body == Body.GIF && free) it.media?.let { g -> SheetRow(R.drawable.ic_gif, "Keep with my GIFs") { store.keepGif(g.file, true); store.problem = "Kept with your GIFs"; close() } }
         if (chat.secret == null && it.text.isNotBlank() && it.body != Body.CALL) SheetRow(R.drawable.ic_translate, "Translate") {
             close()
             val ask = JSONObject().put("@type", "translateMessageText").put("chat_id", it.chatId).put("message_id", it.id).put("to_language_code", store.pref("translate")).put("tone", "")
@@ -371,20 +389,12 @@ private fun MessageMenu(
                 else scope.launch { words(heard(store, it) ?: "Telegram could not make out the words.") }
             }
         }
+        if (chat.kind == ChatKind.GROUP || chat.kind == ChatKind.CHANNEL) SheetRow(R.drawable.ic_link, "Copy Message Link") { store.copyLink(it); close() }
         if (chat.secret == null && (chat.manages || chat.kind != ChatKind.CHANNEL)) SheetRow(if (it.pinned) R.drawable.ic_push_pin_slash else R.drawable.ic_push_pin, if (it.pinned) "Unpin" else "Pin") { store.pin(it); close() }
-        if (it.outgoing && it.poll?.closed == false) SheetRow(R.drawable.ic_hourglass, "Close the poll") { store.stopPoll(it); close() }
-        if (chat.secret == null && free) {
-            val on = store.isStarred(it)
-            SheetRow(if (on) R.drawable.ic_star_fill else R.drawable.ic_star, if (on) "Remove the star" else "Star") {
-                store.star(it, !on)
-                if (!on) store.problem = "Starred. Find it under Settings, Starred messages"
-                close()
-            }
-            SheetRow(R.drawable.ic_clock_bold, "Remind me") { reminding = true }
-        }
-        if (chat.kind == ChatKind.GROUP || chat.kind == ChatKind.CHANNEL) SheetRow(R.drawable.ic_link, "Copy the link") { store.copyLink(it); close() }
-        SheetRow(R.drawable.ic_check_circle, "Choose more") { pick(it); close() }
-        if (chat.secret == null) SheetRow(R.drawable.ic_info, "About this message") { close(); store.card("message/${it.chatId}/${it.id}") }
+        if (free) SheetRow(R.drawable.ic_arrow_bend_up_right, "Forward") { forward(it); close() }
+        SheetRow(R.drawable.ic_check_circle, "Select") { pick(it); close() }
+        SeenRow(store, it) { close(); store.card("message/${it.chatId}/${it.id}") }
+        if (chat.secret == null) SheetRow(R.drawable.ic_dots_three, "More") { more = true }
         if (chat.secret == null && !it.outgoing) SheetRow(R.drawable.ic_flag, "Report", true) { report(it); close() }
         SheetRow(R.drawable.ic_trash, "Delete", true) { close(); delete(it) }
     }
@@ -455,6 +465,7 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
     var recording by remember { mutableStateOf(false) }
     val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) { if (recorder.start()) recording = true } else store.problem = "Voice messages need the microphone." }
     LaunchedEffect(recording) { if (recording) recorder.listen() }
+    LaunchedEffect(recording) { while (recording) { store.doing(uniffi.telelink_core.Act.SPEAK); kotlinx.coroutines.delay(4000) } }
     LaunchedEffect(edit?.id) { if (edit != null) { wishing = false; custom.clear(); write(store.editable(edit)) } }
     androidx.compose.runtime.DisposableEffect(chat) { onDispose { recorder.stop(false) } }
 
@@ -506,7 +517,7 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
             }
         }
         if (recording) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            Round(R.drawable.ic_trash, "Throw away", size = 52.dp, tint = look.danger) { recorder.stop(false); recording = false }
+            Round(R.drawable.ic_trash, "Throw away", size = 52.dp, tint = look.danger) { recorder.stop(false); recording = false; store.doing(null) }
             Row(Modifier.weight(1f).height(52.dp).glass().padding(horizontal = 18.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                 Box(Modifier.breathe().size(10.dp).clip(CircleShape).background(look.danger))
                 Txt(length(recorder.seconds.toUInt()), weight = FontWeight.SemiBold)
@@ -535,7 +546,7 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
                     val new = it.text != text
                     field = it
                     val now = System.currentTimeMillis()
-                    if (new && !wishing && it.text.isNotEmpty() && now - typed > 4000) { typed = now; store.typing() }
+                    if (new && !wishing && it.text.isNotEmpty() && now - typed > 4000) { typed = now; store.doing(uniffi.telelink_core.Act.TYPE) }
                 }
                 if (commands.isNotEmpty() && (text.isEmpty() || text == "/")) Box(
                     Modifier.size(42.dp, 50.dp).clip(CircleShape).clickable(role = Role.Button) { write(if (text.isEmpty()) "/" else "") }.semantics { contentDescription = "Bot commands" }, Alignment.Center,

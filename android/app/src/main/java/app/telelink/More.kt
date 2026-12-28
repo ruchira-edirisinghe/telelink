@@ -265,9 +265,9 @@ fun QuickReactions(store: Store, m: MessageRow, more: () -> Unit, done: () -> Un
     val found = store.choices(m)
     val keys = (found?.keys ?: quick)
     if (keys.isEmpty()) return
-    Row(Modifier.fillMaxWidth().clip(CircleShape).background(look.muted.copy(alpha = .12f)).padding(4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+    Row(Modifier.clip(CircleShape).background(look.solid).padding(5.dp), Arrangement.spacedBy(1.dp), Alignment.CenterVertically) {
         keys.take(7).forEach { key -> Reacting(store, m, key, 41.dp, true, done) }
-        if (found != null && (found.custom || found.keys.size > 7)) Box(Modifier.size(41.dp).clip(CircleShape).background(look.muted.copy(alpha = .16f)).clickable(role = Role.Button, onClick = more), Alignment.Center) { Icon(R.drawable.ic_caret_right, "All reactions", size = 18.dp) }
+        if (found != null && (found.custom || found.keys.size > 7)) Box(Modifier.size(41.dp).clip(CircleShape).clickable(role = Role.Button, onClick = more), Alignment.Center) { Icon(R.drawable.ic_caret_down_bold, "All reactions", size = 18.dp) }
     }
 }
 
@@ -291,8 +291,15 @@ fun ColumnScope.AllReactions(store: Store, m: MessageRow, done: () -> Unit) {
     LaunchedEffect(Unit) { if (c.custom) store.loadEmojiShelf() }
     SheetTitle(if (c.tags) "Tag this message" else "React")
     Txt("Hold one and it plays over the whole screen.", Modifier.padding(horizontal = 6.dp), color = look.muted)
-    FlowRow(Modifier.fillMaxWidth()) { c.keys.forEachIndexed { i, key -> Reacting(store, m, key, 48.dp, i < 14, done) } }
-    if (c.custom) CustomEmoji(store, emptyList()) { id, _ -> done(); store.react(m, "$id") }
+    var find by remember { mutableStateOf("") }
+    Field(find, "Search", Modifier.fillMaxWidth().clip(CircleShape).background(look.muted.copy(alpha = .13f))) { find = it }
+    // The same emoji may be written with and without the sign that asks for colour.
+    fun plain(s: String) = s.replace("\uFE0F", "")
+    val fits = remember(find) { if (find.isBlank()) null else uniffi.telelink_core.findEmoji(find.trim()).map { plain(it.text) }.toSet() }
+    val keys = if (fits == null) c.keys else c.keys.filter { plain(it) in fits }
+    if (keys.isEmpty()) Txt("No reaction with this name can be used here.", Modifier.padding(6.dp), color = look.muted)
+    FlowRow(Modifier.fillMaxWidth()) { keys.forEachIndexed { i, key -> Reacting(store, m, key, 48.dp, i < 14, done) } }
+    if (c.custom && fits == null) CustomEmoji(store, emptyList()) { id, _ -> done(); store.react(m, "$id") }
 }
 
 /** The custom emoji of this account, one set at a time. `first` stands in front of the sets. */
