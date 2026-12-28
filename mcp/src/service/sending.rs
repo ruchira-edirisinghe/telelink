@@ -45,6 +45,7 @@ pub(crate) struct Wait {
 
 /// What the user sees before saying yes.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "phone", derive(uniffi::Record))]
 pub struct WaitView {
     pub id: String,
     pub title: String,

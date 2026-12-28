@@ -4,9 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "$(uname -s)" in
-    Linux) sdk="$ANDROID_HOME" host=linux-x86_64 end="" lib=libtelelink_core.so ;;
-    Darwin) sdk="${ANDROID_HOME:-$HOME/Library/Android/sdk}" host=darwin-x86_64 end="" lib=libtelelink_core.dylib ;;
-    *) sdk="$(cygpath -m "${ANDROID_HOME:-$LOCALAPPDATA/Android/Sdk}")" host=windows-x86_64 end=.cmd lib=telelink_core.dll ;;
+    Linux) sdk="$ANDROID_HOME" host=linux-x86_64 end="" lib=libtelelink_mcp.so ;;
+    Darwin) sdk="${ANDROID_HOME:-$HOME/Library/Android/sdk}" host=darwin-x86_64 end="" lib=libtelelink_mcp.dylib ;;
+    *) sdk="$(cygpath -m "${ANDROID_HOME:-$LOCALAPPDATA/Android/Sdk}")" host=windows-x86_64 end=.cmd lib=telelink_mcp.dll ;;
 esac
 bin="$sdk/ndk/27.3.13750724/toolchains/llvm/prebuilt/$host/bin"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android26-clang$end"
@@ -23,10 +23,12 @@ abis=("$@")
 libs=android/app/src/main/jniLibs
 for abi in "${abis[@]}"; do
     case $abi in arm64-v8a) target=aarch64-linux-android ;; armeabi-v7a) target=armv7-linux-androideabi ;; *) target=x86_64-linux-android ;; esac
-    cargo build -p telelink-core --release --target $target
+    # The assistant's library holds the core as well, so the app loads only one.
+    cargo build -p telelink-mcp --features phone --release --target $target
     mkdir -p $libs/$abi
-    cp "${CARGO_TARGET_DIR:-target}/$target/release/libtelelink_core.so" $libs/$abi/
+    rm -f $libs/$abi/libtelelink_core.so
+    cp "${CARGO_TARGET_DIR:-target}/$target/release/libtelelink_mcp.so" $libs/$abi/
 done
 unset RUSTFLAGS
-cargo build -p telelink-core
+cargo build -p telelink-mcp --features phone
 cargo run -p bindgen -- generate --library "${CARGO_TARGET_DIR:-target}/debug/$lib" --language kotlin --no-format --out-dir android/app/src/main/java

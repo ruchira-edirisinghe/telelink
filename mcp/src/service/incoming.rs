@@ -168,6 +168,8 @@ impl Service {
         }
         if let Some(Bots::Resume { all }) = bots(&m.text) {
             self.lift((!all).then_some(m.chat), "you");
+        } else if self.setup.phone {
+            // The assistant on the user's computer takes what is typed as a command. The phone has buttons.
         } else if let Some(words) = command(&m.text, "/reply") {
             self.hand_over(&m, words);
         } else if let Some(words) = command(&m.text, super::asking::NAME) {
@@ -176,22 +178,31 @@ impl Service {
     }
 
     fn hand_over(&self, m: &Msg, words: &str) {
-        let Ok(peer) = self.peer(m.chat) else { return };
-        let place = format!("{} (chat {})", field(&peer.name), m.chat);
+        if self.hand(m.chat, words) {
+            // The other people in the chat need not see the command.
+            let _ = self.td(json!({"@type": "deleteMessages", "chat_id": m.chat, "message_ids": [m.id], "revoke": true}));
+        }
+    }
+
+    /// Hands a chat to the assistant that takes them, or back to the user when the words are "stop". True if
+    /// somebody heard it.
+    pub fn hand(&self, chat: i64, words: &str) -> bool {
+        let Ok(peer) = self.peer(chat) else { return false };
+        let place = format!("{} (chat {chat})", field(&peer.name));
         let mut l = self.live();
         if !l.saved.on {
-            return;
+            return false;
         }
         let stop = ["stop", "off", "end", "done"].contains(&words.to_lowercase().as_str());
         let session = if stop {
-            l.handed.remove(&m.chat).map(|(s, _)| s)
-        } else if l.saved.config.listed(List::Blocked, &peer) || peer.secret || self.paused(&l, m.chat).is_some() {
+            l.handed.remove(&chat).map(|(s, _)| s)
+        } else if l.saved.config.listed(List::Blocked, &peer) || peer.secret || self.paused(&l, chat).is_some() {
             None
         } else {
             let desk = l.saved.config.desk_of(&peer).map(super::desk_session);
             let who = l.takers.iter().rev().find(|t| l.sessions.get(*t).is_some_and(|s| s.link.is_some()) && desk.as_ref().is_none_or(|d| d == *t)).cloned();
             if let Some(s) = &who {
-                l.handed.insert(m.chat, (s.clone(), self.now() + HANDED));
+                l.handed.insert(chat, (s.clone(), self.now() + HANDED));
             }
             who
         };
@@ -200,7 +211,7 @@ impl Service {
             if !stop {
                 self.note(Note::Tell("No assistant took the chat: none is ready for /reply, or the chat is blocked.".into()));
             }
-            return;
+            return false;
         };
         let text = if stop {
             format!("The user typed /reply stop in {place}. Stop answering there.")
@@ -211,8 +222,7 @@ impl Service {
         self.tell_session(&mut l, &session, text);
         drop(l);
         self.note(Note::Changed);
-        // The other people in the chat need not see the command.
-        let _ = self.td(json!({"@type": "deleteMessages", "chat_id": m.chat, "message_ids": [m.id], "revoke": true}));
+        true
     }
 
     fn came(&self, m: &Msg) {

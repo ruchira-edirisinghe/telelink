@@ -13,3 +13,13 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 telelink-core = { path = "../core" }
+anthropic = { version = "0.5.0", default-features = false, optional = true }
+futures-executor = { version = "0.3", optional = true }
+uniffi = { version = "0.33", optional = true }
+
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[features]
+# The assistant that runs in the app itself, for phones, and what Kotlin sees of it.
+phone = ["dep:anthropic", "dep:futures-executor", "dep:uniffi"]
