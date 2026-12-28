@@ -2,7 +2,6 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use std::f32::consts::PI;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 use telelink_core::{Colors, plain_theme};
@@ -233,19 +232,6 @@ pub fn arrive<E: IntoElement + Styled + 'static>(on: bool, id: impl Into<Element
     el.with_animation(id, Animation::new(Duration::from_secs_f32(long)), move |e, t| {
         let t = out(((t * long - wait) / 0.26).clamp(0., 1.));
         e.opacity(t).top(px((1. - t) * 14.))
-    })
-    .into_any_element()
-}
-
-/// Three dots that jump one after the other.
-pub fn dots(on: bool, id: impl Into<ElementId>, color: Rgba) -> AnyElement {
-    let dot = move |lift: f32| div().relative().top(px(-lift)).size(px(4.)).rounded_full().bg(color);
-    let row = div().flex().items_center().gap(px(3.)).flex_none();
-    if !on {
-        return row.children([dot(0.), dot(0.), dot(0.)]).into_any_element();
-    }
-    row.with_animation(id, Animation::new(Duration::from_millis(1000)).repeat(), move |d, t| {
-        d.children([0., 0.15, 0.3].map(|late| dot(((t - late).rem_euclid(1.) * 2. * PI).sin().max(0.) * 4.)))
     })
     .into_any_element()
 }

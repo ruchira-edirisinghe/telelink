@@ -23,6 +23,7 @@ mod api;
 mod assist;
 mod call;
 mod chat;
+mod doing;
 mod files;
 mod find;
 mod guard;

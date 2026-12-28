@@ -138,7 +138,7 @@ impl TeleLink {
             .gap(px(9.))
             .text_size(self.t(14.))
             .text_color(self.p.muted)
-            .child(dots(self.motion, "looking", self.p.muted))
+            .child(self.dots(self.p.muted))
             .child(if none { "Looking further back" } else { "Looking for more" })
             .into_any_element()
     }

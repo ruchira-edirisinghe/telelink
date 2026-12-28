@@ -15,6 +15,8 @@ use telelink_core::*;
 #[derive(Clone)]
 pub enum Sheet {
     Message(Box<MessageRow>),
+    /// What is behind "More" in its menu.
+    MessageMore(Box<MessageRow>),
     /// The chat and the messages.
     Delete(i64, Vec<i64>),
     Forward(i64, Vec<i64>),
@@ -143,6 +145,7 @@ impl TeleLink {
         let mut add = |label: &str, value: &str| want.push((label.into(), value.into(), false));
         match &sheet {
             Sheet::Forward(..) | Sheet::Contact => add("Find a chat", ""),
+            Sheet::Reactions(_) => add("Search", ""),
             Sheet::Remind(..) => add("Year-month-day hour:minute", &(Local::now() + chrono::Duration::hours(1)).format(DATE).to_string()),
             Sheet::Day(_) => add("Year-month-day", &Local::now().format("%Y-%m-%d").to_string()),
             Sheet::NewSecret => add("Find a person", ""),
@@ -215,6 +218,13 @@ impl TeleLink {
         cx.notify();
     }
 
+    /// Another menu in the place of the open one.
+    pub fn next_menu(&mut self, sheet: Sheet, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.at;
+        self.open_sheet(sheet, window, cx);
+        self.at = at;
+    }
+
     fn add_field(&mut self, label: String, value: String, secret: bool, window: &mut Window, cx: &mut Context<Self>) {
         let field = cx.new(|cx| {
             let mut f = InputState::new(window, cx).placeholder(label);
@@ -238,7 +248,7 @@ impl TeleLink {
         self.fields.push(field);
     }
 
-    fn typed(&self, i: usize, cx: &App) -> String {
+    pub fn typed(&self, i: usize, cx: &App) -> String {
         self.fields.get(i).map(|f| f.read(cx).value().to_string()).unwrap_or_default()
     }
 
@@ -415,7 +425,7 @@ impl TeleLink {
         div().px(px(12.)).pb(px(6.)).text_size(self.t(14.)).text_color(self.p.muted).child(text.into()).into_any_element()
     }
 
-    fn form_field(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+    pub fn form_field(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(f) = self.fields.get(i) else { return div().into_any_element() };
         div().flex_none().mx(px(6.)).my(px(3.)).h(px(44.)).px(px(12.)).rounded(px(16.)).bg(alpha(self.p.muted, 0.14)).flex().items_center().gap(px(6.)).child(div().flex_1().min_w_0().child(Input::new(f).appearance(false))).children(self.eraser(f, cx)).into_any_element()
     }
@@ -494,6 +504,13 @@ impl TeleLink {
         let p = self.p;
         let menu = self.at;
         let rows = self.sheet_rows(&sheet, cx);
+        // The reactions stand on their own over the menu, and open to a large plate with all of them.
+        let above = match &sheet {
+            Sheet::Message(m) if menu.is_some() && self.engine.as_ref().and_then(|e| e.chat(m.chat_id)).is_some_and(|c| c.secret.is_none()) => Some(self.quick_reactions(m, cx)),
+            _ => None,
+        };
+        let (apart, grid) = (above.is_some(), matches!(sheet, Sheet::Reactions(_)));
+        let wide = if grid { 392. } else if matches!(sheet, Sheet::Message(_) | Sheet::MessageMore(_)) { 252. } else { 290. };
         let room = window.viewport_size();
         let motion = self.motion;
         let key = std::mem::discriminant(&sheet);
@@ -509,7 +526,12 @@ impl TeleLink {
             Some(at) => anchored()
                 .position(at)
                 .snap_to_window_with_margin(px(10.))
-                .child(arrive(motion, ("menu", key), 0., shell.relative().w(px(290.)).child(list.max_h(room.height - px(40.)))))
+                .child(arrive(
+                    motion,
+                    ("menu", key),
+                    0.,
+                    div().relative().flex().flex_col().items_center().gap(px(8.)).children(above).child(shell.w(px(wide)).child(list.max_h((room.height - px(if apart { 100. } else { 40. })).min(px(if grid { 460. } else { 2000. }))))),
+                ))
                 .into_any_element(),
             None => {
                 let shell = shell.relative().w(px(430.)).max_w(room.width - px(32.)).child(
@@ -592,7 +614,8 @@ impl TeleLink {
                 rows.push(self.line("quick-edit", "pencil-simple-bold", "Change your quick replies", false).on_click(self.to_card("quick".into(), cx)).into_any_element());
                 rows
             }
-            Sheet::Message(m) => self.message_menu(m, cx),
+            Sheet::Message(m) => self.message_menu(m, false, cx),
+            Sheet::MessageMore(m) => self.message_menu(m, true, cx),
             Sheet::Delete(chat, ids) => {
                 let (chat, ids) = (*chat, ids.clone());
                 let own = self.messages.iter().filter(|m| ids.contains(&m.id)).all(|m| m.outgoing);
@@ -1099,7 +1122,7 @@ impl TeleLink {
                         .p(px(8.))
                         .flex()
                         .justify_center()
-                        .child(if ready { img(self.key_image.get_or_insert_with(|| wall::picture(picture)).clone()).size(px(216.)).rounded(px(20.)).into_any_element() } else { dots(self.motion, "key", p.accent) })
+                        .child(if ready { img(self.key_image.get_or_insert_with(|| wall::picture(picture)).clone()).size(px(216.)).rounded(px(20.)).into_any_element() } else { self.dots(p.accent) })
                         .into_any_element(),
                     self.small(format!("If {name} sees the same picture, nobody is reading along. Compare it face to face or in a call.")),
                 ]
@@ -1263,14 +1286,53 @@ impl TeleLink {
             .into_any_element()
     }
 
-    fn message_menu(&self, m: &MessageRow, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// The order is the one of Telegram. What is needed less often is behind "More".
+    fn message_menu(&self, m: &MessageRow, more: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(chat) = self.engine.as_ref().and_then(|e| e.chat(m.chat_id)) else { return vec![] };
         let secret = chat.secret.is_some();
         let mut rows = Vec::new();
-        if !secret {
-            rows.push(self.quick_reactions(m, cx));
-        }
         let row = m.clone();
+        // Whoever protects a chat, or sends something to be seen once, does not want copies.
+        let free = !chat.protected && !m.once;
+        let text = !m.text.trim().is_empty();
+        let (chat_id, id) = (m.chat_id, m.id);
+        if more {
+            if let (Body::Gif, true, Some(media)) = (m.body, free, &m.media) {
+                let file = media.file;
+                rows.push(self.deed("keep-gif", "gif", "Keep with my GIFs", false, cx, move |this, _, cx| {
+                    if let Some(e) = &this.engine {
+                        e.keep_gif(file, true);
+                    }
+                    this.tell("Kept with your GIFs", cx);
+                }));
+            }
+            if let (Body::Sticker, Some(media)) = (m.body, &m.media) {
+                rows.extend(self.sticker_deeds(media, cx));
+            }
+            if m.poll.as_ref().is_some_and(|p| !p.closed) && m.outgoing {
+                rows.push(self.deed("stop-poll", "hourglass", "Close the poll", false, cx, move |this, _, _| if let Some(e) = &this.engine { e.stop_poll(chat_id, id) }));
+            }
+            if !secret && free {
+                let on = self.engine.as_ref().is_some_and(|e| e.is_starred(chat_id, id));
+                rows.push(self.deed("star", if on { "star-fill" } else { "star" }, if on { "Remove the star" } else { "Star" }, false, cx, move |this, _, cx| {
+                    if let Some(e) = &this.engine {
+                        e.star(chat_id, id, !on);
+                    }
+                    if !on {
+                        this.tell("Starred. Find it under Settings, Starred messages", cx);
+                    }
+                }));
+                let remind = Sheet::Remind(chat_id, id);
+                rows.push(self.line("remind", "clock-bold", "Remind me", false).on_click(cx.listener(move |this, _, window, cx| this.open_sheet(remind.clone(), window, cx))).into_any_element());
+            }
+            if !secret {
+                rows.push(self.line("about-message", "info", "About this message", false).on_click(self.to_card(format!("message/{chat_id}/{id}"), cx)).into_any_element());
+            }
+            return rows;
+        }
+        if m.outgoing && m.delivery == Delivery::Failed {
+            rows.push(self.deed("again", "arrow-counter-clockwise", "Try again", false, cx, move |this, _, _| if let Some(e) = &this.engine { e.send_again(chat_id, id) }));
+        }
         if chat.can_send {
             rows.push(self.deed("reply", "arrow-bend-up-left", "Reply", false, cx, {
                 let row = row.clone();
@@ -1280,19 +1342,8 @@ impl TeleLink {
                 }
             }));
         }
-        // Whoever protects a chat, or sends something to be seen once, does not want copies.
-        let free = !chat.protected && !m.once;
-        let text = !m.text.trim().is_empty();
-        if free && text {
-            let words = m.text.clone();
-            rows.push(self.deed("copy", "copy", "Copy", false, cx, move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(words.clone()))));
-        }
-        if m.outgoing && m.delivery == Delivery::Failed {
-            let (chat, id) = (m.chat_id, m.id);
-            rows.push(self.deed("again", "arrow-counter-clockwise", "Try again", false, cx, move |this, _, _| if let Some(e) = &this.engine { e.send_again(chat, id) }));
-        }
         if m.outgoing && !m.once && matches!(m.body, Body::Text | Body::Emoji | Body::Photo | Body::Video | Body::Gif | Body::File | Body::Audio | Body::Voice) {
-            rows.push(self.deed("edit", "pencil-simple-bold", if matches!(m.body, Body::Text | Body::Emoji) { "Edit" } else { "Change the caption" }, false, cx, {
+            rows.push(self.deed("edit", "pencil-simple-bold", if matches!(m.body, Body::Text | Body::Emoji) { "Edit" } else { "Edit Caption" }, false, cx, {
                 let row = row.clone();
                 move |this, window, cx| {
                     (this.edit, this.reply) = (Some(row.clone()), None);
@@ -1304,22 +1355,9 @@ impl TeleLink {
                 }
             }));
         }
-        if free {
-            let to = Sheet::Forward(m.chat_id, vec![m.id]);
-            rows.push(self.line("forward", "arrow-bend-up-right", "Forward", false).on_click(cx.listener(move |this, _, window, cx| this.open_sheet(to.clone(), window, cx))).into_any_element());
-        }
-        let (chat_id, id) = (m.chat_id, m.id);
-        if let (Body::Gif, true, Some(media)) = (m.body, free, &m.media) {
-            let file = media.file;
-            rows.push(self.deed("keep-gif", "gif", "Keep with my GIFs", false, cx, move |this, _, cx| {
-                if let Some(e) = &this.engine {
-                    e.keep_gif(file, true);
-                }
-                this.tell("Kept with your GIFs", cx);
-            }));
-        }
-        if let (Body::Sticker, Some(media)) = (m.body, &m.media) {
-            rows.extend(self.sticker_deeds(media, cx));
+        if free && text {
+            let words = m.text.clone();
+            rows.push(self.deed("copy", "copy", "Copy", false, cx, move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(words.clone()))));
         }
         if !secret && text && m.body != Body::Call {
             rows.push(self.deed("translate", "translate", "Translate", false, cx, move |this, window, cx| {
@@ -1340,6 +1378,9 @@ impl TeleLink {
                 });
             }));
         }
+        if matches!(chat.kind, ChatKind::Group | ChatKind::Channel) {
+            rows.push(self.deed("copy-link-to", "link", "Copy Message Link", false, cx, move |this, _, _| if let Some(e) = &this.engine { e.copy_link(chat_id, id) }));
+        }
         let mine = chat.manages || !matches!(chat.kind, ChatKind::Group | ChatKind::Channel);
         if !secret && (mine || chat.kind == ChatKind::Group) {
             let on = m.pinned;
@@ -1349,28 +1390,15 @@ impl TeleLink {
                 }
             }));
         }
-        if m.poll.as_ref().is_some_and(|p| !p.closed) && m.outgoing {
-            rows.push(self.deed("stop-poll", "hourglass", "Close the poll", false, cx, move |this, _, _| if let Some(e) = &this.engine { e.stop_poll(chat_id, id) }));
+        if free {
+            let to = Sheet::Forward(m.chat_id, vec![m.id]);
+            rows.push(self.line("forward", "arrow-bend-up-right", "Forward", false).on_click(cx.listener(move |this, _, window, cx| this.open_sheet(to.clone(), window, cx))).into_any_element());
         }
-        if !secret && free {
-            let on = self.engine.as_ref().is_some_and(|e| e.is_starred(chat_id, id));
-            rows.push(self.deed("star", if on { "star-fill" } else { "star" }, if on { "Remove the star" } else { "Star" }, false, cx, move |this, _, cx| {
-                if let Some(e) = &this.engine {
-                    e.star(chat_id, id, !on);
-                }
-                if !on {
-                    this.tell("Starred. Find it under Settings, Starred messages", cx);
-                }
-            }));
-            let remind = Sheet::Remind(chat_id, id);
-            rows.push(self.line("remind", "clock-bold", "Remind me", false).on_click(cx.listener(move |this, _, window, cx| this.open_sheet(remind.clone(), window, cx))).into_any_element());
-        }
-        if matches!(chat.kind, ChatKind::Group | ChatKind::Channel) {
-            rows.push(self.deed("copy-link-to", "link", "Copy the link", false, cx, move |this, _, _| if let Some(e) = &this.engine { e.copy_link(chat_id, id) }));
-        }
-        rows.push(self.deed("choose", "check-circle", "Choose more", false, cx, move |this, _, _| this.choose(id)));
+        rows.push(self.deed("choose", "check-circle", "Select", false, cx, move |this, _, _| this.choose(id)));
+        rows.extend(self.seen_line(m, cx));
         if !secret {
-            rows.push(self.line("about-message", "info", "About this message", false).on_click(self.to_card(format!("message/{chat_id}/{id}"), cx)).into_any_element());
+            let all = Sheet::MessageMore(Box::new(row));
+            rows.push(self.line("message-more", "dots-three", "More", false).on_click(cx.listener(move |this, _, window, cx| this.next_menu(all.clone(), window, cx))).into_any_element());
         }
         if !secret && !m.outgoing {
             let report = Sheet::Report(chat_id, vec![id], None);

@@ -708,6 +708,7 @@ impl TeleLink {
                     self.jump(message_id, cx);
                 }
             }
+            Change::Seen { .. } => self.x.asks_seen = false,
             Change::Effect { chat_id, message_id, key, sticker, full } if self.open == Some(chat_id) && !self.locked() => self.show_effect(message_id, key, sticker, full),
             Change::Card { page } => self.card(page, cx),
             Change::Go { page } if matches!(self.sheet, Some(Sheet::Page | Sheet::Setting(..))) => {
@@ -1879,8 +1880,6 @@ impl TeleLink {
             .text_color(ink)
             .child(match now {
                 None if begun.is_some() => SharedString::from(format!("Draft: {}", begun.map(|b| b.replace('\n', " ")).unwrap_or_default())).into_any_element(),
-                // It stands still here: dots that jump in every line would redraw the window all the time.
-                Some("typing") => "typing\u{2026}".into_any_element(),
                 _ => self.hushed(&now.unwrap_or(&c.preview).replace('\n', " "), ink),
             });
         self.row(("chat", id as u64), c.title.clone(), self.open == Some(id))
@@ -1899,12 +1898,23 @@ impl TeleLink {
                             .child(div().min_w_0().truncate().text_size(self.t(15.)).font_weight(FontWeight::SEMIBOLD).child(c.title.clone()))
                             .children(self.badges(c.verified, c.premium, c.status, 15.))
                             .children(self.tag_marks(&c.tags))
-                            .when(c.pinned, |d| d.child(icon("push-pin", p.muted, 13.)))
                             .when(c.muted, |d| d.child(icon("bell-slash", p.muted, 13.)))
                             .child(div().flex_1())
-                            .child(div().flex_none().text_size(self.t(12.)).text_color(p.muted).child(short_time(c.time))),
+                            .children(self.sent_mark(c.sent.filter(|_| begun.is_none())))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(3.))
+                                    .text_size(self.t(12.))
+                                    .text_color(p.muted)
+                                    // The pin and the time share a small plate.
+                                    .when(c.pinned, |d| d.px(px(7.)).py(px(1.)).rounded_full().bg(alpha(p.muted, 0.17)).child(icon("push-pin-fill", p.muted, 11.)))
+                                    .child(short_time(c.time)),
+                            ),
                     )
-                    .child(div().flex().gap(px(8.)).items_center().text_size(self.t(14.)).child(words)
+                    .child(div().flex().gap(px(8.)).items_center().text_size(self.t(14.)).children(c.act.map(|a| self.acting(a, p.accent, 0.95))).child(words)
                         .when(c.mentions > 0, |d| d.child(icon("at", p.accent, 15.)))
                         .when(c.hearts > 0, |d| d.child(icon("heart-fill", p.accent, 14.)))
                         .when(c.unread > 0, |d| d.child(self.count(c.unread, c.muted)))),

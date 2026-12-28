@@ -452,9 +452,9 @@ impl TeleLink {
             Some(Login::Unsupported { reason }) => (7, page.child(self.alive("art_empty", 200.)).child(self.words("One more step elsewhere", reason.clone()))),
             Some(Login::LoggedOut) => (
                 8,
-                page.child(self.alive("art_empty", 200.)).child(self.words("You are logged out", "Your chats are safe on Telegram.")).child(dots(self.motion, "again", self.p.accent)),
+                page.child(self.alive("art_empty", 200.)).child(self.words("You are logged out", "Your chats are safe on Telegram.")).child(self.dots(self.p.accent)),
             ),
-            _ => (9, page.child(brand()).child(self.words("Opening", "This only takes a moment.")).child(dots(self.motion, "opening", self.p.accent))),
+            _ => (9, page.child(brand()).child(self.words("Opening", "This only takes a moment.")).child(self.dots(self.p.accent))),
         };
         // One set of details serves every account, so it stays once one of them is logged in.
         let page = if !several && matches!(step, Some(Login::Phone | Login::Qr { .. })) {
