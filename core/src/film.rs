@@ -1,6 +1,7 @@
 //! Turns Telegram's moving stickers and emoji into pictures: ".tgs" (drawn from curves) and ".webm" (video with
 //! see-through parts). Both come from strangers, so everything here has a limit and nothing here can bring the app down.
 
+use crate::drawing::Drawing;
 use rusty_vp9::Vp9Decoder;
 use std::io::Read;
 use std::time::{Duration, Instant};
@@ -73,38 +74,29 @@ fn recolour(v: &mut serde_json::Value, to: &[u32; 4]) {
 }
 
 fn tgs(file: std::fs::File, edge: u32, rate: f32, tone: u8) -> Option<Film> {
-    let mut json = String::new();
-    flate2::read::GzDecoder::new(file).take(MOST_JSON).read_to_string(&mut json).ok()?;
+    let mut json = Vec::new();
+    flate2::read::GzDecoder::new(file).take(MOST_JSON).read_to_end(&mut json).ok()?;
+    let mut json = serde_json::from_slice(&json).ok()?;
     // Telegram counts the tones from 2, as the lightest one stands for the first two.
     if let Some(to) = TONES.get(usize::from(tone.saturating_sub(2))).filter(|_| tone > 0) {
-        let mut v = serde_json::from_str(&json).ok()?;
-        recolour(&mut v, to);
-        json = v.to_string();
+        recolour(&mut json, to);
     }
-    let animation = rasterlottie::Animation::from_json_str(&json).ok()?;
-    let (own_rate, length, side) = (animation.frame_rate, animation.duration_frames(), animation.width.max(animation.height) as f32);
+    let drawing = Drawing::read(&json)?;
+    drop(json);
+    let (own_rate, length, side) = (drawing.rate, drawing.length, drawing.width.max(drawing.height));
     if !(1. ..=240.).contains(&own_rate) || !(1. ..=2000.).contains(&length) || !(1. ..=4096.).contains(&side) {
         return None;
     }
     let step = (own_rate / rate).max(1.);
     let count = ((length / step) as usize).clamp(1, MOST_FRAMES);
-    let mut how = rasterlottie::RenderConfig::default();
-    how.scale = edge as f32 / side;
-    (how.background.r, how.background.g, how.background.b, how.background.a) = (0, 0, 0, 0);
+    let scale = edge as f32 / side;
     let helpers = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(1, 4).min(count);
-    let started = Instant::now();
-    let first = animation.in_point;
-    let parts: Vec<Option<Vec<rasterlottie::RasterFrame>>> = std::thread::scope(|s| {
+    let until = Instant::now() + PATIENCE;
+    let parts: Vec<Option<Vec<tiny_skia::Pixmap>>> = std::thread::scope(|s| {
         let all: Vec<_> = (0..helpers)
             .map(|h| {
-                let (animation, how) = (&animation, &how);
-                s.spawn(move || {
-                    let ready = rasterlottie::Renderer::default().prepare(animation).ok()?;
-                    (h..count)
-                        .step_by(helpers)
-                        .map(|i| if started.elapsed() > PATIENCE { None } else { ready.render_frame(first + i as f32 * step, *how).ok() })
-                        .collect()
-                })
+                let drawing = &drawing;
+                s.spawn(move || (h..count).step_by(helpers).map(|i| drawing.picture(drawing.first + i as f32 * step, scale, until)).collect())
             })
             .collect();
         all.into_iter().map(|t| t.join().ok().flatten()).collect()
@@ -113,11 +105,12 @@ fn tgs(file: std::fs::File, edge: u32, rate: f32, tone: u8) -> Option<Film> {
     let mut film = Film { delay: (1000. * step / own_rate) as u32, ..Default::default() };
     for i in 0..count {
         let f = parts[i % helpers].next()?;
-        (film.width, film.height) = (f.width, f.height);
-        if film.frames.len() * f.pixels.len() > MOST_BYTES {
+        (film.width, film.height) = (f.width(), f.height());
+        let bytes = f.take();
+        if film.frames.len() * bytes.len() > MOST_BYTES {
             break;
         }
-        film.frames.push(f.pixels);
+        film.frames.push(bytes);
     }
     Some(film)
 }
