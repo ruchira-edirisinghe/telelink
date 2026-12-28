@@ -321,8 +321,9 @@ impl TeleLink {
             InputEvent::Change => {
                 this.command_at = 0;
                 this.hint_typed(cx);
-                let empty = this.draft.read(cx).value().is_empty();
-                if !empty && this.typed.is_none_or(|t| t.elapsed() > Duration::from_secs(4)) {
+                // What is for the assistant is not typed to the other person.
+                let quiet = { let d = this.draft.read(cx).value(); d.is_empty() || crate::assist::wish_in(&d).is_some() };
+                if !quiet && this.typed.is_none_or(|t| t.elapsed() > Duration::from_secs(4)) {
                     this.typed = Some(Instant::now());
                     this.with_chat(|e, id| e.typing(id));
                 }
