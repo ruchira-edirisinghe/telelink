@@ -150,7 +150,7 @@ fun Field(
     keyboard: KeyboardOptions = KeyboardOptions.Default, hide: VisualTransformation = VisualTransformation.None, change: (String) -> Unit,
 ) {
     Row(
-        modifier.heightIn(min = 50.dp).padding(horizontal = 18.dp, vertical = 8.dp),
+        modifier.keepsKeys().heightIn(min = 50.dp).padding(horizontal = 18.dp, vertical = 8.dp),
         Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
     ) {
         if (icon != null) Icon(icon, null, look.muted, 20.dp)
@@ -176,7 +176,7 @@ fun Field(
     keyboard: KeyboardOptions = KeyboardOptions.Default, send: () -> Unit = {}, change: (TextFieldValue) -> Unit,
 ) {
     Row(
-        modifier.heightIn(min = 50.dp).padding(horizontal = 18.dp, vertical = 8.dp),
+        modifier.keepsKeys().heightIn(min = 50.dp).padding(horizontal = 18.dp, vertical = 8.dp),
         Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
     ) {
         if (icon != null) Icon(icon, null, look.muted, 20.dp)

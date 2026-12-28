@@ -59,9 +59,38 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import uniffi.telelink_core.artParts
 import kotlin.math.PI
 import kotlin.math.sin
+
+/** Whether the finger went down where people type, so the keyboard is still needed. */
+private var stays = false
+
+/** Around fields and what belongs to them: a tap here leaves the keyboard open. */
+fun Modifier.keepsKeys() = pointerInput(Unit) { awaitEachGesture { awaitFirstDown(false, PointerEventPass.Initial); stays = true } }
+
+/** Around the whole app: a tap on anything that needs no keyboard puts it away. */
+@Composable
+fun Modifier.putsKeysAway(): Modifier {
+    val focus = LocalFocusManager.current
+    return pointerInput(focus) {
+        awaitEachGesture {
+            val down = awaitFirstDown(false, PointerEventPass.Initial)
+            // Whoever is touched further in says so after this.
+            stays = false
+            while (true) {
+                val now = awaitPointerEvent(PointerEventPass.Final).changes.find { it.id == down.id } ?: break
+                if ((now.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+                if (!now.pressed) { if (!stays) focus.clearFocus(); break }
+            }
+        }
+    }
+}
 
 /** How many panels are open. The bars floating over the first screen make room for them. */
 object Panels { var open by androidx.compose.runtime.mutableIntStateOf(0) }
