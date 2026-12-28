@@ -321,8 +321,10 @@ private fun DeleteSheet(store: Store, chat: uniffi.telelink_core.ChatRow, ids: L
     Sheet(ids != null, close) {
         val all = last ?: return@Sheet
         SheetTitle(if (all.size == 1) "Delete this message?" else "Delete ${all.size} messages?")
-        SheetRow(R.drawable.ic_trash, "Delete for me", true) { store.delete(all, false); done(); close() }
-        if (chat.kind == ChatKind.PERSON || chat.manages || store.messages.filter { it.id in all }.all { it.outgoing }) SheetRow(R.drawable.ic_trash, "Delete for everyone", true) { store.delete(all, true); done(); close() }
+        val may = remember(all) { store.deletable(all) }
+        if (may?.forMe == false && !may.forAll) Txt("Here you can only delete your own messages.", Modifier.padding(6.dp), color = look.muted)
+        if (may?.forMe != false) SheetRow(R.drawable.ic_trash, "Delete for me", true) { store.delete(all, false); done(); close() }
+        if (may?.forAll == true) SheetRow(R.drawable.ic_trash, "Delete for everyone", true) { store.delete(all, true); done(); close() }
         SheetRow(R.drawable.ic_x, "Cancel", tap = close)
     }
 }
