@@ -561,7 +561,11 @@ mod phone {
     #[test]
     fn the_key_is_checked_and_never_shown() {
         let r = Rig::new("mind-key");
-        assert!(r.try_set("ai-key", &["hello"]).is_err());
+        for (wrong, why) in [("hello", "begins with sk-ant-"), ("sk-proj-abcdefghijklmnopqrst", "another AI"), ("AIzaabcdefghijklmnopqrst", "another AI"), ("sk-ant-admin01-abcdefghijklmnop", "admin"), ("sk-ant-api03", "not complete")] {
+            assert!(r.try_set("ai-key", &[wrong]).unwrap_err().contains(why), "{wrong}");
+        }
+        let help = r.s.page("ai-key-help", &around());
+        assert!(help.sections.iter().flat_map(|s| &s.rows).all(|r| !matches!(&r.kind, RowKind::Link { page } if !page.starts_with("open:https://platform.claude.com/"))));
         let key = "sk-ant-api03-abcdefghijklmnop-WXYZ";
         r.set("ai-key", &[key]);
         assert!(r.kept.lock().unwrap().is_some());

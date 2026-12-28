@@ -175,6 +175,7 @@ impl Service {
         let known = |id: i64| c.name_of(id).map(field).or_else(|| (a.names)(id)).unwrap_or_else(|| format!("chat {id}"));
         let (title, sections) = match id.split_once('/').unwrap_or((id, "")) {
             ("ai-connect", _) => ("Connect an assistant".to_owned(), self.connect(a, None)),
+            ("ai-key-help", _) => ("How to get a key".into(), key_help()),
             ("ai-waiting", _) => {
                 let rows: Vec<Row> = self.waiting().into_iter().map(|w| action(format!("ai-decide/{}", w.id), format!("{} to {}", w.title, w.to), cut(&one_line(&w.text), 90), "hourglass", "", false)).collect();
                 let note = if rows.is_empty() { "Nothing waits for you. When an assistant wants to write somewhere it may not write freely, it shows up here and in a window." } else { "Whatever you don't answer is dropped after 20 minutes." };
@@ -332,9 +333,10 @@ impl Service {
                 (l.saved.key.clone(), model(&l.saved.model))
             };
             let end: String = key.chars().skip(key.chars().count().saturating_sub(4)).collect();
-            let field = Field { label: "The key, or empty to remove it".into(), value: String::new(), secret: true };
-            out.push(section("Your key", "Claude needs a key of your own from platform.claude.com, and every answer costs a little there. A Claude subscription does not cover it. The key stays on this phone, encrypted.", vec![
-                row("ai-key", "Key", if key.is_empty() { "Not set. The assistant can't work without it".into() } else { format!("Saved, ends in {end}") }, "key", RowKind::Form { fields: vec![field], submit: "Save".into() }),
+            let field = Field { label: "sk-ant-… or empty to remove it".into(), value: String::new(), secret: true };
+            out.push(section("Your key", "The assistant here is Claude, so it takes an API key for Claude, made at platform.claude.com. It begins with sk-ant-. Every answer costs a little there, and a Claude subscription does not cover it. The key stays on this phone, encrypted.", vec![
+                row("ai-key", "Claude API key", if key.is_empty() { "Not set. The assistant can't work without it".into() } else { format!("Saved, ends in {end}") }, "key", RowKind::Form { fields: vec![field], submit: "Save".into() }),
+                link("ai-key-help", "How to get a key", "Step by step, with links", "question"),
                 row("ai-model", "Model", MODELS.iter().find(|m| m.0 == chosen).map_or("", |m| m.1), "robot", RowKind::Choice { options: MODELS.iter().map(|m| Pick { value: m.0.into(), label: m.1.into() }).collect(), selected: chosen.into() }),
             ]));
         }
@@ -418,7 +420,7 @@ impl Service {
 
     fn connect(&self, a: &Around, desk: Option<&str>) -> Vec<Section> {
         let tail = desk.map(|d| format!("/{d}")).unwrap_or_default();
-        vec![section(if desk.is_some() { "Connect" } else { "" }, concat!("Add TeleLink to your assistant as an MCP server that runs on this ", pc!(), " (the kind is called stdio). TeleLink has to be open. Nothing listens on the internet, and other people on your network can't reach it."), vec![
+        vec![section(if desk.is_some() { "Connect" } else { "" }, concat!("Add TeleLink to your assistant as an MCP server that runs on this ", pc!(), " (the kind is called stdio). TeleLink has to be open. Nothing listens on the internet, and other people on your network can't reach it. TeleLink needs no key for this: Claude, ChatGPT, Gemini or any other assistant with MCP uses the account you have in its own app."), vec![
             action(format!("ai-copy-command{tail}"), "Copy the command", format!("\"{}\" {}", a.program, args(desk).join(" ")), "copy", "", false),
             action(format!("ai-copy-json{tail}"), "Copy the settings", "For assistants with a settings file (JSON)", "code", "", false),
         ])]
@@ -458,8 +460,13 @@ impl Service {
             "ai-locked" => s.while_locked = on,
             "ai-key" => {
                 let key = v(0);
-                if !key.is_empty() && (key.len() < 20 || !key.starts_with("sk-ant-") || !key.chars().all(|c| c.is_ascii_graphic())) {
-                    return Err("This does not look like a key. It begins with sk-ant-.".into());
+                if !key.is_empty() && (key.len() < 20 || !key.starts_with("sk-ant-") || key.starts_with("sk-ant-admin") || !key.chars().all(|c| c.is_ascii_graphic())) {
+                    return Err(match key {
+                        k if k.starts_with("sk-ant-admin") => "This is an admin key, which can't write answers. Make one under API keys instead.",
+                        k if k.starts_with("sk-ant-") => "This key is not complete. Copy it again.",
+                        k if k.starts_with("sk-") || k.starts_with("AIza") => "This is a key for another AI. The assistant here is Claude, whose keys begin with sk-ant-.",
+                        _ => "This does not look like a key for Claude. It begins with sk-ant-.",
+                    }.into());
                 }
                 s.key = key.into();
             }
@@ -641,4 +648,28 @@ fn edit(all: &mut Vec<String>, at: &str, new: String) {
         (None, false) if at == "new" => all.push(new),
         _ => {}
     }
+}
+
+/// Where the key for the assistant on the phone comes from. The names are those on the pages of the Claude Console.
+fn key_help() -> Vec<Section> {
+    let step = |title: &str, detail: &str, icon: &str| row("", title, detail, icon, RowKind::Info);
+    let site = |to: &str, title: &str, detail: &str| link(format!("open:https://platform.claude.com{to}"), title, detail, "arrow-square-out");
+    vec![
+        section("1. An account", "This is not the same account as in the Claude app, and has a bill of its own.", vec![
+            step("Sign in to the Claude Console", "Or sign up there. It is the page for people who use Claude in other apps", "user-circle"),
+            site("/", "Open the Claude Console", "platform.claude.com"),
+        ]),
+        section("2. Some credit", "Answers are paid from it. When it is used up they stop, unless you switch on auto-reload there. It is good for one year.", vec![
+            step("Press \"Buy credits\"", "A small amount lasts for many answers", "wallet"),
+            site("/spending/billing", "Open Billing", "platform.claude.com/spending/billing"),
+        ]),
+        section("3. The key", "The key is shown only once. If you lose it, make a new one.", vec![
+            step("Press \"Create key\"", "If it first offers other ways to connect, choose \"Somewhere else\"", "key"),
+            step("Give it a name, like TeleLink", "At \"Scope\" choose a workspace, not \"Organization\", or it won't work here", "tag"),
+            step("Copy it and come back", "It begins with sk-ant-. Put it in at \"Claude API key\", one page back", "copy"),
+            site("/keys/api-keys", "Open API keys", "platform.claude.com/keys/api-keys"),
+        ]),
+        section("Keep it to yourself", "Whoever has this key can spend your credit. Never send it to anybody. If it got out, delete it on the page API keys.", vec![]),
+        section("Other AIs", "On the phone only Claude works so far, so keys for ChatGPT or Gemini do nothing here. On a computer, TeleLink works with every assistant that speaks MCP, and needs no key at all.", vec![]),
+    ]
 }
