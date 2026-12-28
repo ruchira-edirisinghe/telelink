@@ -5,7 +5,12 @@ import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.IndicationNodeFactory
@@ -150,23 +155,13 @@ fun Modifier.grow(on: Boolean, right: Boolean): Modifier {
     }
 }
 
-/** Three dots that take turns, while someone is typing. */
-@Composable
-fun Dots(ink: Color, size: Dp = 5.dp) {
-    val t = drift(1)
-    Row(horizontalArrangement = Arrangement.spacedBy(size * .6f), verticalAlignment = Alignment.CenterVertically) {
-        repeat(3) { i ->
-            val up = if (Pace.on) maxOf(0f, sin((t - i * .16f) * 2 * PI.toFloat())) else 0f
-            Box(Modifier.graphicsLayer { translationY = -up * size.toPx() * .7f; alpha = .55f + .45f * up }.size(size).clip(CircleShape).background(ink))
-        }
-    }
-}
-
 /** Slow breathing, for things that are going on right now. */
 @Composable
 fun Modifier.breathe(by: Float = .25f): Modifier {
-    val t = drift(2)
-    return graphicsLayer { val s = 1f + by * sin(t * 4 * PI.toFloat()); scaleX = s; scaleY = s }
+    if (!LocalMotion.current) return this
+    // Read while drawing, so that nothing else has to be made again.
+    val t = rememberInfiniteTransition().animateFloat(0f, 1f, infiniteRepeatable(tween(2000, easing = LinearEasing), RepeatMode.Restart))
+    return graphicsLayer { val s = 1f + by * sin(t.value * 4 * PI.toFloat()); scaleX = s; scaleY = s }
 }
 
 /** A handful of the emoji flies out of a reaction that was just given. */

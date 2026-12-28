@@ -385,14 +385,23 @@ fun ChatLine(store: Store, c: ChatRow, modifier: Modifier, menu: () -> Unit, fir
                 Badges(store, c.verified, c.premium, c.status)
                 TagMarks(c.tags)
                 if (c.muted) Icon(R.drawable.ic_bell_slash, "Muted", look.muted, 14.dp)
-                if (c.pinned) Icon(R.drawable.ic_push_pin, "Pinned", look.muted, 15.dp)
             }
-            if (c.activity == "typing") Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) { Txt("typing", size = 15, color = look.accent, lines = 1); Dots(look.accent) }
+            if (c.activity != null) Activity(c, 15)
             else if (!draft.isNullOrBlank()) Txt("Draft: $draft", size = 15, color = look.accent, lines = 1)
-            else Hushed(c.activity ?: c.preview, size = 15, color = if (c.activity != null) look.accent else if (c.unread > 0u) look.text else look.muted)
+            else Hushed(c.preview, size = 15, color = if (c.unread > 0u) look.text else look.muted)
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Txt(shortTime(c.time), size = 13, color = look.muted)
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (draft.isNullOrBlank()) SentMark(c.sent)
+                // The pin and the time share a small plate.
+                Row(
+                    if (c.pinned) Modifier.clip(CircleShape).background(look.muted.copy(alpha = .17f)).padding(horizontal = 7.dp, vertical = 1.dp) else Modifier,
+                    Arrangement.spacedBy(3.dp), Alignment.CenterVertically,
+                ) {
+                    if (c.pinned) Icon(R.drawable.ic_push_pin_fill, "Pinned", look.muted, 12.dp)
+                    Txt(shortTime(c.time), size = 13, color = look.muted, lines = 1)
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (c.mentions > 0u) Mark(R.drawable.ic_at, "You are mentioned")
             if (c.hearts > 0u) Mark(R.drawable.ic_heart_fill, "Somebody reacted to your message")

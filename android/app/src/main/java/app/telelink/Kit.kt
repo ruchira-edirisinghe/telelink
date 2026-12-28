@@ -68,19 +68,23 @@ object Panels { var open by androidx.compose.runtime.mutableIntStateOf(0) }
 
 /** A panel from the bottom edge, with everything behind it darkened. A tap beside it or Back closes it. */
 @Composable
-fun Sheet(on: Boolean, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+fun Sheet(on: Boolean, close: () -> Unit, above: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     if (on) androidx.compose.runtime.DisposableEffect(Unit) { Panels.open++; onDispose { Panels.open-- } }
     AnimatedVisibility(on, enter = fadeIn(), exit = fadeOut()) {
         Box(Modifier.fillMaxSize().background(Color(0xA6000000)).clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Close", onClick = close))
     }
     AnimatedVisibility(on, enter = slideInVertically(spring(.82f, Spring.StiffnessMediumLow)) { it }, exit = slideOutVertically(tween(210)) { it }) { Together {
         Box(Modifier.fillMaxSize().statusBarsPadding().imePadding(), Alignment.BottomCenter) {
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)).background(look.solid)
-                    .clickable(remember { MutableInteractionSource() }, null) {}
-                    .verticalScroll(rememberScrollState()).navigationBarsPadding().padding(16.dp),
-                Arrangement.spacedBy(6.dp), content = content,
-            )
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                // Something that stands on its own over the sheet.
+                above?.let { Box(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) { it() } }
+                Column(
+                    Modifier.weight(1f, false).fillMaxWidth().clip(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)).background(look.solid)
+                        .clickable(remember { MutableInteractionSource() }, null) {}
+                        .verticalScroll(rememberScrollState()).navigationBarsPadding().padding(16.dp),
+                    Arrangement.spacedBy(6.dp), content = content,
+                )
+            }
         }
     } }
     BackHandler(on, close)
@@ -90,7 +94,7 @@ fun Sheet(on: Boolean, close: () -> Unit, content: @Composable ColumnScope.() ->
 fun SheetTitle(text: String) = Txt(text, Modifier.arrive().padding(6.dp, 4.dp, 6.dp, 8.dp), 22, FontWeight.SemiBold)
 
 @Composable
-fun SheetRow(icon: Int?, text: String, danger: Boolean = false, mark: Boolean = false, tap: () -> Unit) = Row(
+fun SheetRow(icon: Int?, text: String, danger: Boolean = false, mark: Boolean = false, end: (@Composable () -> Unit)? = null, tap: () -> Unit) = Row(
     Modifier.arrive().fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable(role = Role.Button, onClick = tap).heightIn(min = 52.dp).padding(horizontal = 14.dp),
     Arrangement.spacedBy(15.dp), Alignment.CenterVertically,
 ) {
@@ -98,6 +102,7 @@ fun SheetRow(icon: Int?, text: String, danger: Boolean = false, mark: Boolean = 
     if (icon != null) Icon(icon, null, ink, 22.dp)
     Txt(text, Modifier.weight(1f), 16, FontWeight.Medium, ink)
     if (mark) Icon(R.drawable.ic_check_bold, "Chosen", look.accent, 18.dp)
+    end?.invoke()
 }
 
 @Composable

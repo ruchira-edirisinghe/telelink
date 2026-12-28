@@ -454,6 +454,7 @@ class Store(private val app: Application) {
             is Change.Update -> { alerts.newVersion(change.version); changed() }
             is Change.Effect -> if (change.chatId == open?.id && !locked && front) play(change)
             is Change.Choices -> chosen++
+            is Change.Seen -> { asksSeen = false; watched++ }
             is Change.Folders -> { folders = e.folders(); changed() }
             is Change.Wallpapers -> { wallpapers = e.wallpapers(); changed() }
             is Change.Settings -> { changed(); list(); Launcher.use(app, e.pref("icon")) }
@@ -681,7 +682,19 @@ class Store(private val app: Application) {
     fun loadEffects() = engine?.loadMessageEffects()
     fun tryEffect(id: Long) = open?.let { engine?.tryEffect(it.id, id) }
     fun vote(m: MessageRow, options: List<Int>) = engine?.vote(m.chatId, m.id, options)
-    fun typing() = open?.let { engine?.typing(it.id) }
+    /** Tells the others what the user does here, or that they stopped. */
+    fun doing(what: uniffi.telelink_core.Act?) = open?.let { engine?.doing(it.id, what) }
+    fun busy(chat: Long) = engine?.busy(chat).orEmpty()
+    private var watched by mutableIntStateOf(0)
+    var asksSeen by mutableStateOf(false)
+        private set
+    fun seen(m: MessageRow): uniffi.telelink_core.Seen? { watched; return engine?.seen(m.chatId, m.id) }
+    /** Who has read an own message. Channels and secret chats do not say, and nobody else reads the notes to oneself. */
+    fun askSeen(m: MessageRow, chat: ChatRow) {
+        asksSeen = m.outgoing && chat.secret == null && (chat.kind == uniffi.telelink_core.ChatKind.GROUP || chat.kind == uniffi.telelink_core.ChatKind.PERSON) &&
+            m.delivery != uniffi.telelink_core.Delivery.SENDING && m.delivery != uniffi.telelink_core.Delivery.FAILED
+        if (asksSeen) engine?.loadSeen(m.chatId, m.id)
+    }
     fun download(file: Long) = engine?.download(file)
     fun want(files: List<Long>) = engine?.wantFiles(files)
     fun loadShared(what: Shared, more: Boolean = false) = open?.let { if (!more) shared = emptyList(); engine?.loadShared(it.id, what, more) }

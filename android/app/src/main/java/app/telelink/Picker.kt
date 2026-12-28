@@ -185,6 +185,14 @@ private fun StickerShelfView(store: Store, send: (Sticker) -> Unit) {
         if (set != RECENT && set != EVERY && set != FAVOURITES) store.loadSet(set)
     }
     val grid = rememberLazyGridState()
+    // The others see that a sticker is being chosen, as long as somebody goes on looking.
+    LaunchedEffect(Unit) {
+        var told = 0L
+        androidx.compose.runtime.snapshotFlow { Triple(words, set, grid.firstVisibleItemIndex) }.collect {
+            val now = System.currentTimeMillis()
+            if (now - told > 4000) { told = now; store.doing(uniffi.telelink_core.Act.STICKER) }
+        }
+    }
     LaunchedEffect(set, words) { grid.scrollToItem(0) }
     // Only what is near the screen is fetched; a library can hold thousands.
     val near by remember { derivedStateOf { grid.firstVisibleItemIndex / 30 } }
