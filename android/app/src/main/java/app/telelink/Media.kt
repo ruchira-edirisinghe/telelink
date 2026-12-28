@@ -166,7 +166,8 @@ object Player {
     fun toggle(file: String) {
         val p = player
         if (file == path && p != null) {
-            if (playing) p.pause() else p.start()
+            // The speed may have changed while it was paused.
+            if (playing) p.pause() else { p.playbackParams = p.playbackParams.setSpeed(speed); p.start() }
             playing = !playing
             main.post(follow)
             return
