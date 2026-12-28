@@ -117,6 +117,12 @@ fun StickerView(path: String?, thumb: String?, format: String, label: String, mo
 fun Clip(path: String, modifier: Modifier = Modifier, sound: Boolean = false, done: () -> Unit = {}) {
     val player = remember(path) { MediaPlayer() }
     DisposableEffect(path) { onDispose { player.release() } }
+    // It has a clock of its own and would go on in the background.
+    var ready by remember(path) { mutableStateOf(false) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(path) {
+        if (ready) runCatching { player.start() }
+        onPauseOrDispose { if (ready) runCatching { player.pause() } }
+    }
     AndroidView({ context ->
         TextureView(context).apply {
             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
@@ -126,7 +132,7 @@ fun Clip(path: String, modifier: Modifier = Modifier, sound: Boolean = false, do
                         player.setDataSource(path)
                         player.isLooping = !sound
                         if (!sound) player.setVolume(0f, 0f)
-                        player.setOnPreparedListener { it.start() }
+                        player.setOnPreparedListener { ready = true; it.start() }
                         player.setOnCompletionListener { done() }
                         player.prepareAsync()
                     }
