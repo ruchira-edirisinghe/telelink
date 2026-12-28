@@ -13,7 +13,7 @@ Who might want the user's data, what stops them, and where in the code that happ
 
 ```
  other people's messages, files, links, bots, ads      not trusted
- AI assistants, if the user connects one               trusted only as far as the rules go
+ AI assistants, if the user switches one on            trusted only as far as the rules go
                       |
  Telegram's servers --+-- TDLib -- core -- app -- user's device
                       |                     |
@@ -46,6 +46,8 @@ Telegram's servers are trusted with ordinary chats, because that is how Telegram
 | An assistant reads what it should not | Off by default. Secret chats, login codes and hidden chats are treated as if they did not exist, and while the app is locked every call is refused. | `mcp/src/service.rs`, `tooling.rs` |
 | An assistant sends or swaps a private file | Hidden folders, keys, passwords, browser data and the app's own folder are refused, links between files are followed first, and the file must be the same when the user says yes. | `mcp/src/files.rs`, `sending.rs` |
 | Another program or a website talks to the assistants' door | It listens on this computer only, on a random port. Both sides prove that they know a secret made at every start, which lies in the user's own folder and never crosses the connection. | `mcp/src/link.rs` |
+| The key for the assistant on a phone is stolen, or sent elsewhere | It is encrypted with the other rules, never shown again and never exported. The app sends it to one fixed address over HTTPS, and follows no redirects. | `mcp/src/phone.rs`, `Helper.kt` |
+| People in a chat make the assistant on a phone answer without end | It stops by itself after two hours, and after 40 rounds in an hour. Each round has a limited number of steps. | `mcp/src/phone.rs`, `mind.rs` |
 | Private text ends up in logs | TDLib's log is set to fatal errors only. | `tdjson.rs` |
 | A dependency has a known hole or is swapped | Fixed versions with checksums, a check against the RustSec database for every change and every week, and pinned build steps. | `Cargo.lock`, `deny.toml`, `.github/` |
 | A forged answer to the search for updates | It travels over HTTPS. Only the version and the name of a file are read from it, and only plain ones; the address is always our own page at GitHub. It opens in the browser: TeleLink never downloads or installs anything itself. | `updates.rs` |

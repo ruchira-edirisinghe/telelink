@@ -1,6 +1,6 @@
 # TeleLink privacy policy
 
-**Effective 26 December 2026**
+**Effective 28 December 2026**
 
 TeleLink is an independent app for using your Telegram account on Android, Windows, macOS and Linux, made by **Ruchira Edirisinghe**. It is not made by Telegram. This policy covers all of them.
 
@@ -8,7 +8,7 @@ TeleLink is an independent app for using your Telegram account on Android, Windo
 
 - The developer runs no server and receives none of your data.
 - There are no trackers, no analytics and no ads of our own. Telegram shows sponsored messages in some channels, and its terms require every app to show them.
-- The app talks to Telegram, and during a call to the person you are calling. Once a day it also asks GitHub for the newest version, which you can switch off. Nobody else, unless you connect an AI assistant on your computer yourself.
+- The app talks to Telegram, and during a call to the person you are calling. Once a day it also asks GitHub for the newest version, which you can switch off. Nobody else, unless you switch on an AI assistant yourself.
 - The developer never uses your messages to train AI.
 
 ## What goes to Telegram
@@ -53,6 +53,16 @@ TeleLink on a computer can let an AI assistant on your computer, one that speaks
 - Your rules, saved names, guides, away replies and who got one are kept on your computer, encrypted.
 - Files an assistant saves for you go to the TeleLink folder in your Downloads, not encrypted.
 - Away replies and urgent alarms are made on your computer, without any assistant.
+
+## The AI assistant on a phone
+
+TeleLink on Android can let an assistant answer for you without a computer. **This is off until you switch it on** in **Settings, AI assistants** and enter a key of your own. The page names the company behind the assistant.
+
+- It works only when you ask for an answer with the robot button, or in a chat where you let it keep answering, for two hours at most.
+- Your phone then sends that company, directly and encrypted, your key, your wish, and what the assistant reads: mostly the latest messages of that chat with the names of the people in it. It can also look up other chats if your wish needs it, but not those you hide from it. The developer of TeleLink receives nothing.
+- That company's terms and privacy policy apply to what it receives, and say how long it keeps it. Hide chats if the people in them would not want this.
+- Secret chats, Telegram's login codes and the chats you hide are never handed over.
+- Your key and your rules are kept on your phone, encrypted. Leave the key empty and save to remove it.
 
 ## New versions
 

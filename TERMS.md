@@ -30,7 +30,7 @@ There is no tolerance for abusive content or abusive people. You can **report** 
 
 ## AI assistants
 
-If you let an AI assistant use your account in TeleLink on a computer, you are responsible for what it reads and sends, as if you did it yourself. Telegram's API terms forbid using data from Telegram to train AI, so only connect an assistant that does not do that. Do not use one to send unwanted messages.
+If you let an AI assistant use your account in TeleLink, on a computer or on a phone, you are responsible for what it reads and sends, as if you did it yourself. On a phone it works with your own key, and what it costs is between you and the company the key is from. Telegram's API terms forbid using data from Telegram to train AI, so only connect an assistant that does not do that. Do not use one to send unwanted messages.
 
 ## Calls
 

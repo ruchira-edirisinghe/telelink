@@ -136,8 +136,12 @@ app already has. No second login is needed. This is off until you switch it on.
 
 **`/tgmcp` in any chat.** Tap the robot beside the message field and say what you want, such as *"tell them I will be ten
 minutes late"*. An assistant program on your computer reads that chat and
-writes the reply; the app says which one it needs. From the phone, the wish travels through your own
-Saved Messages, and TeleLink has to be open on the computer.
+writes the reply; the app says which one it needs. While it works, colours of your theme
+flow around the message field.
+
+**On Android it works without a computer too.** Switch it on in **Settings, AI assistants** and enter an API key of your
+own; **How to get a key** there leads you through it step by step. Then the robot answers once, or keeps answering in a
+chat for up to two hours. The chats it answers in go to the company the key is from, and each answer costs a little there.
 
 By default every message waits until you say yes. Files always do. The same page has saved names, guides, a line under
 each message, away replies, urgent alarms, and desks for several assistants. The rules and tools follow
@@ -146,7 +150,7 @@ each message, away replies, urgent alarms, and desks for several assistants. The
 ## Your data
 
 There is no server of our own, no tracking and no ads of our own. The app talks to Telegram, and to nobody else unless you
-connect an AI assistant yourself.
+switch on an AI assistant yourself.
 
 [Privacy policy](PRIVACY.md) · [Terms of use](TERMS.md) · [Security, and how to report a problem](SECURITY.md) · [Threat model](docs/THREAT-MODEL.md)
 
