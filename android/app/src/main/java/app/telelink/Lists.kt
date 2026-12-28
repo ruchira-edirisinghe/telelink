@@ -319,8 +319,6 @@ private fun ChatMenu(store: Store, c: ChatRow?, tag: (ChatRow) -> Unit, peek: (C
             SheetRow(R.drawable.ic_lightning, if (caught) "Leave out of the catch-up message" else "Include in the catch-up message") { act { store.setCatches(chat.id, !caught) } }
         }
         if (chat.unread == 0u) SheetRow(R.drawable.ic_envelope_simple_open, "Mark as unread") { act { store.markUnread(chat) } }
-        else SheetRow(R.drawable.ic_check_bold, "Mark as read") { act { store.markUnread(chat) } }
-        if (store.chats.count { it.unread > 0u } > 1) SheetRow(R.drawable.ic_checks_bold, "Mark all chats as read") { act { store.readAll() } }
         SheetRow(R.drawable.ic_archive, if (chat.archived) "Take out of the archive" else "Archive") { act { store.archive(chat) } }
         SheetRow(if (chat.locked) R.drawable.ic_lock_open else R.drawable.ic_lock, if (chat.locked) "Unlock this chat" else "Lock this chat") { act { store.lockChat(chat) } }
         SheetRow(R.drawable.ic_trash, if (group) "Leave" else "Delete", true) { asking = true }

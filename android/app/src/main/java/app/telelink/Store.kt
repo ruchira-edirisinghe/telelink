@@ -747,7 +747,6 @@ class Store(private val app: Application) {
     fun keepGif(file: Long, on: Boolean) = engine?.keepGif(file, on)
     fun recentEmoji() = engine?.recentEmoji().orEmpty()
     fun usedEmoji(emoji: String) = engine?.usedEmoji(emoji)
-    fun readAll() = engine?.readAll()
     fun skipSetup() = engine?.skipSetup()
     fun peek(chat: Long): List<MessageRow> { engine?.peek(chat); return engine?.messages(chat).orEmpty() }
     fun peeked(chat: Long) = engine?.messages(chat).orEmpty()

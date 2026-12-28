@@ -1477,11 +1477,6 @@ impl TeleLink {
         }
         if c.unread == 0 {
             rows.push(self.deed("unread", "envelope-simple-open", "Mark as unread", false, cx, tell(|e, c| e.mark_unread(c.id, true))));
-        } else {
-            rows.push(self.deed("read", "check-bold", "Mark as read", false, cx, tell(|e, c| e.mark_unread(c.id, false))));
-        }
-        if self.chats.iter().filter(|c| c.unread > 0).count() > 1 {
-            rows.push(self.deed("read-all", "checks-bold", "Mark all chats as read", false, cx, tell(|e, _| e.read_all())));
         }
         rows.push(self.deed("archive", "archive", if c.archived { "Take out of the archive" } else { "Archive" }, false, cx, {
             let on = !c.archived;
