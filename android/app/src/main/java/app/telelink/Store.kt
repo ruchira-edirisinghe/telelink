@@ -365,10 +365,11 @@ class Store(private val app: Application) {
 
     fun leaveDemo() {
         stop()
+        // Still the samples here, so the user's own accounts stay saved as they are.
+        remember(listOf(0), 0)
         demo = false
         open = null
         pages.clear()
-        remember(listOf(0), 0)
         prefs.edit { putBoolean("demo", false) }
         if (api != null) start(false)
     }

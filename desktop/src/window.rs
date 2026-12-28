@@ -518,10 +518,7 @@ impl TeleLink {
     /// Closes every connection and opens the saved accounts, or one with samples.
     pub fn start(&mut self, demo: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.shut();
-        self.choices.demo = demo;
-        if demo {
-            (self.choices.accounts, self.choices.now) = (vec![0], 0);
-        }
+        self.choices.sample(demo);
         self.choices.save();
         for slot in self.choices.accounts.clone() {
             self.engine_for(slot, cx);
@@ -620,7 +617,7 @@ impl TeleLink {
 
     pub fn leave_demo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.shut();
-        (self.choices.accounts, self.choices.now, self.choices.demo) = (vec![0], 0, false);
+        self.choices.sample(false);
         self.choices.save();
         self.leave_chat(cx);
         self.pages.clear();

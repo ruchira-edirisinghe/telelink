@@ -133,6 +133,8 @@ pub struct Choices {
     pub agreed: bool,
     pub accounts: Vec<u8>,
     pub now: u8,
+    /// The user's own accounts while the samples are shown.
+    kept: Option<(Vec<u8>, u8)>,
 }
 
 impl Choices {
@@ -147,13 +149,26 @@ impl Choices {
             accounts.push(0);
         }
         let now = value("now").parse().ok().filter(|n| accounts.contains(n)).unwrap_or(accounts[0]);
-        Self { demo: value("demo") == "yes", welcomed: value("welcomed") == "yes", agreed: value("agreed") == "yes", accounts, now }
+        let demo = value("demo") == "yes";
+        let (accounts, now, kept) = if demo { (vec![0], 0, Some((accounts, now))) } else { (accounts, now, None) };
+        Self { demo, welcomed: value("welcomed") == "yes", agreed: value("agreed") == "yes", accounts, now, kept }
+    }
+
+    /// Shows the samples, or the user's own accounts again.
+    pub fn sample(&mut self, on: bool) {
+        self.demo = on;
+        if on && self.kept.is_none() {
+            self.kept = Some((std::mem::replace(&mut self.accounts, vec![0]), std::mem::take(&mut self.now)));
+        } else if !on && let Some(own) = self.kept.take() {
+            (self.accounts, self.now) = own;
+        }
     }
 
     fn text(&self) -> String {
         let yes = |on| if on { "yes" } else { "no" };
-        let accounts = self.accounts.iter().map(u8::to_string).collect::<Vec<_>>().join(",");
-        format!("demo={}\nwelcomed={}\nagreed={}\naccounts={accounts}\nnow={}\n", yes(self.demo), yes(self.welcomed), yes(self.agreed), self.now)
+        let (accounts, now) = self.kept.as_ref().map_or((&self.accounts, self.now), |k| (&k.0, k.1));
+        let accounts = accounts.iter().map(u8::to_string).collect::<Vec<_>>().join(",");
+        format!("demo={}\nwelcomed={}\nagreed={}\naccounts={accounts}\nnow={now}\n", yes(self.demo), yes(self.welcomed), yes(self.agreed))
     }
 
     pub fn save(&self) {
@@ -173,10 +188,24 @@ mod tests {
 
     #[test]
     fn remembers_accounts() {
-        let c = Choices { demo: true, welcomed: true, agreed: true, accounts: vec![0, 2], now: 2 };
+        let c = Choices { demo: false, welcomed: true, agreed: true, accounts: vec![0, 2], now: 2, kept: None };
         assert_eq!(Choices::read(&c.text()), c);
         // Files of older versions, and an account that is gone.
-        assert_eq!(Choices::read("look=dark\ndemo=no\n"), Choices { demo: false, welcomed: false, agreed: false, accounts: vec![0], now: 0 });
+        assert_eq!(Choices::read("look=dark\ndemo=no\n"), Choices { demo: false, welcomed: false, agreed: false, accounts: vec![0], now: 0, kept: None });
         assert_eq!(Choices::read("accounts=1,9\nnow=5").now, 1);
+    }
+
+    #[test]
+    fn samples_leave_the_accounts_alone() {
+        let own = Choices { demo: false, welcomed: true, agreed: true, accounts: vec![0, 2], now: 2, kept: None };
+        let mut c = own.clone();
+        c.sample(true);
+        c.sample(true);
+        assert_eq!((c.accounts.as_slice(), c.now), (&[0][..], 0));
+        // Also when the app starts again in between.
+        c = Choices::read(&c.text());
+        assert_eq!((c.accounts.as_slice(), c.now), (&[0][..], 0));
+        c.sample(false);
+        assert_eq!(c, own);
     }
 }
