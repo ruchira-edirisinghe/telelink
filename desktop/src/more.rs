@@ -45,6 +45,8 @@ pub struct Extras {
     pub told: Option<Instant>,
     /// A sticker that waits for its time, while the sheet for that is open.
     pub later: Option<Outgoing>,
+    /// What was in the message field when a change of an old message began.
+    pub begun: String,
 }
 
 /// What a part of a text does when it is clicked.

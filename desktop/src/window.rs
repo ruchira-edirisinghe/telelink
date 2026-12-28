@@ -957,10 +957,7 @@ impl TeleLink {
         } else if self.finding.is_some() {
             self.stop_finding();
         } else if self.edit.is_some() || self.reply.is_some() {
-            if self.edit.is_some() {
-                self.draft.update(cx, |d, cx| d.set_value("", window, cx));
-            }
-            (self.edit, self.reply) = (None, None);
+            self.stop_editing(window, cx);
         } else if self.profile {
             self.close_profile();
         } else if self.open.is_some() {
@@ -976,6 +973,15 @@ impl TeleLink {
             self.pages.pop();
         }
         cx.notify();
+    }
+
+    /// Drops the answer or the change that was begun. What was written before the change is there again.
+    pub fn stop_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.edit.is_some() {
+            let begun = std::mem::take(&mut self.x.begun);
+            self.draft.update(cx, |d, cx| d.set_value(begun, window, cx));
+        }
+        (self.edit, self.reply) = (None, None);
     }
 
     /// Empties a search field and shows everything again.
@@ -1100,16 +1106,15 @@ impl TeleLink {
 
     pub fn leave_chat(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.open {
-            let begun = self.draft.read(cx).value().to_string();
-            if self.edit.is_none()
-                && let Some(e) = &self.engine
+            let begun = if self.edit.is_some() { std::mem::take(&mut self.x.begun) } else { self.draft.read(cx).value().to_string() };
+            if let Some(e) = &self.engine
                 && e.draft(id).trim() != begun.trim()
                 && e.chat(id).is_some_and(|c| c.can_send)
             {
                 // The other devices get it too.
                 e.keep_draft(id, begun.clone());
             }
-            if self.edit.is_none() && !begun.trim().is_empty() {
+            if !begun.trim().is_empty() {
                 self.drafts.insert(id, begun);
             } else {
                 self.drafts.remove(&id);
@@ -1156,7 +1161,8 @@ impl TeleLink {
             Some(m) => self.with_chat(|e, id| e.edit_text(id, m.id, text, emoji)),
             None => self.give(Outgoing::Text { text }, SendOptions { emoji, ..how }),
         }
-        self.draft.update(cx, |d, cx| d.set_value("", window, cx));
+        let begun = std::mem::take(&mut self.x.begun);
+        self.draft.update(cx, |d, cx| d.set_value(begun, window, cx));
         cx.notify();
     }
 

@@ -1357,10 +1357,7 @@ impl TeleLink {
                                     .child(div().text_size(self.t(14.)).truncate().child(self.hushed(&text, p.text))),
                             )
                             .child(self.round("about-close", "x", "Cancel", 34.).on_click(cx.listener(|this, _, window, cx| {
-                                if this.edit.is_some() {
-                                    this.draft.update(cx, |d, cx| d.set_value("", window, cx));
-                                }
-                                (this.edit, this.reply) = (None, None);
+                                this.stop_editing(window, cx);
                                 cx.notify();
                             }))),
                     ))

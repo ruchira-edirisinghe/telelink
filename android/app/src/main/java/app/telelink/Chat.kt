@@ -448,8 +448,10 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
     }
     /** The assistant on the user's computer writes the next answer. */
     var wishing by remember(chat) { mutableStateOf(false) }
+    /** What was being written when a change of an old message began. It comes back afterwards. */
+    var begun by rememberSaveable(chat) { mutableStateOf<String?>(null) }
     // A draft shows in the list, and is there when the chat is opened again.
-    androidx.compose.runtime.DisposableEffect(chat) { onDispose { if (!wishing && edit == null) store.keepDraft(chat, field.text); store.lookFor(chat, "") } }
+    androidx.compose.runtime.DisposableEffect(chat) { onDispose { if (!wishing) store.keepDraft(chat, begun ?: field.text); store.lookFor(chat, "") } }
     val word = if (wishing || !field.selection.collapsed) null else wordAt(text, field.selection.min)
     LaunchedEffect(word?.second) { store.lookFor(chat, word?.second.orEmpty()) }
     var attach by remember { mutableStateOf(false) }
@@ -468,7 +470,10 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
     val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) { if (recorder.start()) recording = true } else store.problem = "Voice messages need the microphone." }
     LaunchedEffect(recording) { if (recording) recorder.listen() }
     LaunchedEffect(recording) { while (recording) { store.doing(uniffi.telelink_core.Act.SPEAK); kotlinx.coroutines.delay(4000) } }
-    LaunchedEffect(edit?.id) { if (edit != null) { wishing = false; custom.clear(); write(store.editable(edit)) } }
+    LaunchedEffect(edit?.id) {
+        if (edit != null) { wishing = false; custom.clear(); if (begun == null) begun = text; write(store.editable(edit)) }
+        else begun?.let { write(it); begun = null }
+    }
     androidx.compose.runtime.DisposableEffect(chat) { onDispose { recorder.stop(false) } }
 
     fun options(silent: Boolean = false, at: Long = 0) = SendOptions(reply?.id ?: 0, silent, at)
