@@ -130,7 +130,7 @@ class MainActivity : ComponentActivity() {
                 LocalIndication provides Springy,
                 LocalTextScale provides (store.pref("text").toIntOrNull() ?: 100) / 100f,
             ) {
-                Box(Modifier.fillMaxSize().background(look.base)) {
+                Box(Modifier.fillMaxSize().putsKeysAway().background(look.base)) {
                     var leaving by remember { mutableStateOf(!launching) }
                     val near by animateFloatAsState(if (leaving) 1f else .9f, spring(.8f, Spring.StiffnessMediumLow))
                     // The first screen is made while the launch animation still covers it.

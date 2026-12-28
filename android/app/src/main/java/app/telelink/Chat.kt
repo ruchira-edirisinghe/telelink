@@ -488,7 +488,7 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
         done()
     }
 
-    Column(modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+    Column(modifier.keepsKeys().fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
         val fits = if (edit == null) fitting(commands, text) else emptyList()
         if (fits.isNotEmpty()) Commands(fits, Modifier.arrive(), { write(it.text + " ") }) { store.send(Outgoing.Text(it.text), options()); write(""); done() }
         if (word != null && store.hints.isNotEmpty()) Hints(store, Modifier.arrive()) { new ->
@@ -560,6 +560,7 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
             }
             AnimatedContent(text.isBlank() && !wishing, transitionSpec = { (scaleIn(spring(.55f, Spring.StiffnessMediumLow), .4f) + fadeIn()) togetherWith (scaleOut(targetScale = .4f) + fadeOut()) }) { empty -> if (empty) Round(R.drawable.ic_microphone_fill, "Record a voice message", size = 52.dp, tint = look.onAccent, fill = look.accent) {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                focus.clearFocus()
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) mic.launch(Manifest.permission.RECORD_AUDIO)
                 else if (recorder.start()) recording = true else store.problem = "The microphone is busy."
             } else Box(
