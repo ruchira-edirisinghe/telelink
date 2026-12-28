@@ -561,7 +561,7 @@ fun PeopleScreen(store: Store, call: (Talk) -> Unit) {
             "secret" -> {
                 SheetTitle("Secret chat with")
                 Txt("End-to-end encrypted, and kept on this phone only.", Modifier.padding(horizontal = 6.dp), color = look.muted)
-                store.contacts.forEach { p -> SheetRow(null, p.name) { making = null; store.startSecret(p.userId) } }
+                LazyColumn(Modifier.heightIn(max = 420.dp)) { items(store.contacts, { it.userId }) { p -> SheetRow(null, p.name) { making = null; store.startSecret(p.userId) } } }
             }
             "channel" -> Form("New channel", listOf(Triple("Name", "", false), Triple("What it is about", "", false)), "Create") {
                 if (it[0].isNotBlank()) { store.newChannel(it[0].trim(), it[1].trim()); making = null }
@@ -571,7 +571,7 @@ fun PeopleScreen(store: Store, call: (Talk) -> Unit) {
                 val chosen = remember { androidx.compose.runtime.mutableStateListOf<Long>() }
                 SheetTitle("New group")
                 FormField("Group name", name) { name = it }
-                store.contacts.forEach { p -> SheetRow(null, p.name, mark = p.userId in chosen) { if (!chosen.remove(p.userId)) chosen += p.userId } }
+                LazyColumn(Modifier.heightIn(max = 380.dp)) { items(store.contacts, { it.userId }) { p -> SheetRow(null, p.name, mark = p.userId in chosen) { if (!chosen.remove(p.userId)) chosen += p.userId } } }
                 Pill("Create", Modifier.fillMaxWidth()) {
                     if (name.isBlank() || chosen.isEmpty()) store.problem = "Give it a name and choose someone." else { store.newGroup(name.trim(), chosen.toList()); making = null }
                 }
