@@ -31,6 +31,8 @@ pub struct Assist {
     ring: Option<Ring>,
     rang: usize,
     locked: bool,
+    /// Since when the message field glows.
+    pub glows: std::cell::Cell<Option<Instant>>,
 }
 
 impl Assist {
@@ -44,7 +46,7 @@ impl Assist {
             }
         })
         .detach();
-        Self { to, service: None, host: None, later: vec![], shown: Instant::now(), ring: None, rang: 0, locked: false }
+        Self { to, service: None, host: None, later: vec![], shown: Instant::now(), ring: None, rang: 0, locked: false, glows: Default::default() }
     }
 
     pub fn end(&mut self) {
@@ -166,6 +168,7 @@ impl TeleLink {
             home: dirs::home_dir().unwrap_or_else(store::folder),
             own: store::folder(),
             downloads: dirs::download_dir().unwrap_or_else(store::folder).join("TeleLink"),
+            phone: false,
             clock: Box::new(|| chrono::Utc::now().timestamp_millis()),
         });
         service.set_locked(self.assist.locked);
@@ -300,6 +303,20 @@ impl TeleLink {
     pub fn wishing(&self, cx: &App) -> Option<bool> {
         wish_in(&self.draft.read(cx).value())?;
         Some(self.assist.service.as_ref().is_some_and(|s| s.is_on()))
+    }
+
+    /// Whether an assistant writes in this chat right now, and whether one answers here by itself.
+    pub fn helped(&self, chat: i64) -> (bool, bool) {
+        let s = self.assist.service.as_ref().filter(|s| s.account() == self.choices.now);
+        s.map_or((false, false), |s| (s.at_work(chat), s.answers(chat)))
+    }
+
+    /// The user answers in this chat again.
+    pub fn answer_myself(&mut self, chat: i64) {
+        if let Some(s) = self.assist.service.clone() {
+            // It tells the assistant, and Telegram may be slow.
+            std::thread::spawn(move || s.let_go(chat));
+        }
     }
 
     fn start_helper(&mut self, session: String, text: String, cx: &mut Context<Self>) {

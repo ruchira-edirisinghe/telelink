@@ -21,6 +21,7 @@ macro_rules! pc {
 mod alert;
 mod api;
 mod assist;
+mod aura;
 mod call;
 mod chat;
 mod doing;

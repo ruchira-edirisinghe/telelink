@@ -27,6 +27,8 @@ pub struct Colors {
     /// The ticks of a read message.
     pub read: u32,
     pub danger: u32,
+    /// What flows around the message field while an assistant writes. It begins with the theme's own colours.
+    pub aura: Vec<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -120,6 +122,29 @@ fn readable(c: u32, on: &[u32]) -> u32 {
     (0..=20).map(|i| mix(c, to, i as f32 / 20.)).find(|c| worst(*c) >= ENOUGH).unwrap_or(to)
 }
 
+/// The same colour with another hue, strong enough to glow.
+fn turned(c: u32, by: f32, dark: bool) -> u32 {
+    let [r, g, b] = parts(c).map(|v| v / 255.);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let d = max - min;
+    let hue = if d < 0.02 {
+        // Grey has none. Blue goes with everything.
+        215.
+    } else if max == r {
+        60. * ((g - b) / d)
+    } else if max == g {
+        60. * ((b - r) / d + 2.)
+    } else {
+        60. * ((r - g) / d + 4.)
+    };
+    let l = if dark { 0.64 } else { 0.56 };
+    let a = 0.82 * f32::min(l, 1. - l);
+    [0., 8., 4.].into_iter().fold(0, |out, n: f32| {
+        let k = (n + (hue + by).rem_euclid(360.) / 30.) % 12.;
+        out << 8 | ((l - a * (k - 3.).min(9. - k).clamp(-1., 1.)) * 255.).round() as u32
+    })
+}
+
 fn finish(s: &Seed) -> Colors {
     let (dark, base) = (s.dark, s.base);
     let solid = if dark { mix(base, WHITE, 0.11) } else { mix(WHITE, base, 0.3) };
@@ -160,6 +185,7 @@ fn finish(s: &Seed) -> Colors {
         mine_muted: readable(if white { mix(WHITE, mine, 0.25) } else { mix(on_mine, mine, 0.35) }, &both),
         read: readable(if white { 0x7FDDD1 } else { 0x2E9E4B }, &both),
         danger: readable(if dark { 0xFF9385 } else { 0xBC2F20 }, &[solid, theirs]),
+        aura: [(s.accent, 0.), (s.mine_to, 42.), (s.accent, 96.), (s.accent, -84.), (s.accent, -38.)].map(|(c, by)| turned(c, by, dark)).into(),
     }
 }
 
