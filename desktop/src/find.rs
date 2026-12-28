@@ -292,10 +292,8 @@ impl TeleLink {
                         .child(self.round(("fill", i), "pencil-simple-bold", format!("Write more after /{}", c.command), 32.).on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             let text = format!("{fill} ");
-                            this.draft.update(cx, |d, cx| {
-                                d.set_value(text, window, cx);
-                                d.focus(window, cx);
-                            });
+                            this.write(text, window, cx);
+                            this.draft.update(cx, |d, cx| d.focus(window, cx));
                         })))
                         .on_click(cx.listener(move |this, _, window, cx| this.say(send.clone(), window, cx)))
                 })),
@@ -320,7 +318,7 @@ impl TeleLink {
             }
             "tab" => {
                 let text = format!("{} ", fits[at]);
-                self.draft.update(cx, |d, cx| d.set_value(text, window, cx));
+                self.write(text, window, cx);
             }
             "escape" => self.draft.update(cx, |d, cx| d.set_value("", window, cx)),
             _ => return false,

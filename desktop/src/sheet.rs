@@ -1357,10 +1357,8 @@ impl TeleLink {
                     }
                     (this.edit, this.reply) = (Some(row.clone()), None);
                     let text = this.engine.as_ref().map(|e| e.editable(row.chat_id, row.id)).unwrap_or_default();
-                    this.draft.update(cx, |d, cx| {
-                        d.set_value(text, window, cx);
-                        d.focus(window, cx);
-                    });
+                    this.write(text, window, cx);
+                    this.draft.update(cx, |d, cx| d.focus(window, cx));
                 }
             }));
         }
