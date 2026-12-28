@@ -1172,21 +1172,22 @@ impl TeleLink {
     }
 
     /// Files that go together: as albums, or one by one.
-    pub fn give_all(&mut self, all: Vec<Outgoing>, mut how: SendOptions, together: bool) {
-        how.reply_to = self.reply.take().map_or(0, |m| m.id);
+    pub fn give_all(&mut self, id: i64, all: Vec<Outgoing>, mut how: SendOptions, together: bool) {
         let picture = |o: &Outgoing| matches!(o, Outgoing::Photo { .. } | Outgoing::Video { .. });
         // Pictures and files can't stand in one album.
         let one_kind = all.iter().all(picture) || all.iter().all(|o| matches!(o, Outgoing::File { .. })) || all.iter().all(|o| matches!(o, Outgoing::Audio { .. }));
-        self.with_chat(|e, id| {
-            if together && one_kind && all.len() > 1 {
-                return e.send_album(id, all, how);
-            }
+        let Some(e) = &self.engine else { return };
+        if together && one_kind && all.len() > 1 {
+            e.send_album(id, all, how);
+        } else {
             for o in all {
                 e.send(id, o, how.clone());
                 how.reply_to = 0;
             }
-        });
-        self.history.scroll_to_end();
+        }
+        if self.open == Some(id) {
+            self.history.scroll_to_end();
+        }
     }
 
     pub fn log_in(&mut self, _: &mut Window, cx: &mut Context<Self>) {
