@@ -325,7 +325,11 @@ impl TeleLink {
 
     /// What stands behind a name: checked by Telegram, a custom emoji, or the star of Premium.
     pub fn badges(&self, verified: bool, premium: bool, status: i64, wide: f32) -> Option<Div> {
-        let p = self.p;
+        self.badges_on(&self.p, verified, premium, status, wide)
+    }
+
+    pub fn badges_on(&self, p: &Palette, verified: bool, premium: bool, status: i64, wide: f32) -> Option<Div> {
+        let bright = p.chosen.filter(|c| c.1 == p.accent).map(|c| c.1);
         let own = (status != 0).then(|| self.art_of(&status.to_string())).flatten().and_then(|a| self.reel(&a, wide + 3., self.style.play, p.accent));
         (verified || premium || own.is_some()).then(|| {
             div()
@@ -333,7 +337,7 @@ impl TeleLink {
                 .flex()
                 .items_center()
                 .gap(px(3.))
-                .when(verified, |d| d.child(icon("seal-check-fill", if p.dark { rgb(0x9B8CFF) } else { rgb(0x6A55E0) }, wide)))
+                .when(verified, |d| d.child(icon("seal-check-fill", bright.unwrap_or(if p.dark { rgb(0x9B8CFF) } else { rgb(0x6A55E0) }), wide)))
                 .map(|d| match own {
                     Some(r) => d.child(self.film_view(&r, wide + 3., None)),
                     None if premium => d.child(icon("star-fill", if p.dark { rgb(0xC79BFF) } else { rgb(0x8A4FD8) }, wide)),

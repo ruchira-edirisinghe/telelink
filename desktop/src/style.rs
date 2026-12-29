@@ -29,9 +29,15 @@ pub struct Palette {
     pub read: Rgba,
     pub theirs: Rgba,
     pub danger: Rgba,
+    /// The open chat in the list, and its text. Most themes only tint it.
+    pub chosen: Option<(Rgba, Rgba)>,
+    pub unread: Rgba,
+    pub on_unread: Rgba,
+    /// The same in a muted chat, if the theme has a colour for it.
+    pub quiet: Option<Rgba>,
 }
 
-/// Amber means unread and nothing else.
+/// Amber means unread and nothing else. The themes that look just like Telegram have its own colour for that.
 pub const UNREAD: u32 = 0xFFB534;
 pub const ON_UNREAD: u32 = 0x2B1A00;
 /// Green next to a picture means online.
@@ -40,6 +46,7 @@ pub const ONLINE: u32 = 0x31B057;
 impl Palette {
     /// The core decides the colours, so every theme looks the same on the phone.
     pub fn of(c: &Colors, glass: bool) -> Self {
+        let more = c.official;
         let (white, base, solid) = (rgb(0xFFFFFF), rgb(c.base), rgb(c.solid));
         Self {
             dark: c.dark,
@@ -50,8 +57,8 @@ impl Palette {
             muted: rgb(c.muted),
             accent: rgb(c.accent),
             on_accent: rgb(c.on_accent),
-            panel: if !glass { mix(solid, base, if c.dark { 0.35 } else { 0.5 }) } else if c.dark { alpha(mix(base, white, 0.075), 0.9) } else { alpha(mix(base, white, 0.45), 0.88) },
-            card: if c.dark { mix(base, white, 0.15) } else { white },
+            panel: if let Some(o) = more { if glass { alpha(rgb(o.panel), 0.96) } else { rgb(o.panel) } } else if !glass { mix(solid, base, if c.dark { 0.35 } else { 0.5 }) } else if c.dark { alpha(mix(base, white, 0.075), 0.9) } else { alpha(mix(base, white, 0.45), 0.88) },
+            card: if let Some(o) = more { rgb(o.card) } else if c.dark { mix(base, white, 0.15) } else { white },
             solid,
             mine: rgb(c.mine),
             mine_to: rgb(c.mine_to),
@@ -61,7 +68,18 @@ impl Palette {
             read: rgb(c.read),
             theirs: rgb(c.theirs),
             danger: rgb(c.danger),
+            chosen: more.map(|o| (rgb(o.chosen), rgb(o.on_chosen))),
+            unread: rgb(more.map_or(UNREAD, |o| o.badge)),
+            on_unread: rgb(more.map_or(ON_UNREAD, |o| o.on_badge)),
+            quiet: more.map(|o| rgb(o.quiet)),
         }
+    }
+
+    /// For what is written on the open chat in the list.
+    pub fn on_chosen(self) -> Self {
+        let Some((fill, ink)) = self.chosen else { return self };
+        let soft = mix(ink, fill, 0.18);
+        Self { text: ink, muted: soft, accent: ink, danger: ink, unread: ink, on_unread: fill, quiet: Some(mix(fill, ink, 0.3)), ..self }
     }
 
     /// What the user's own bubbles are filled with.

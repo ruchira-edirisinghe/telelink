@@ -78,13 +78,16 @@ data class Palette(
     val accent: Color, val onAccent: Color, val card: Color, val glass: Color, val solid: Color,
     val mine: Color, val mineTo: Color, val onMine: Color, val mineMuted: Color, val read: Color, val theirs: Color, val aura: List<Color>,
     val unread: Color = Color(0xFFFFB534), val onUnread: Color = Color(0xFF2B1A00), val danger: Color,
+    /** The number in a muted chat, if the theme has a colour for it. */
+    val quiet: Color? = null,
 )
 
 private fun rgb(c: UInt) = Color(0xFF000000 or c.toLong())
 val Colors.palette: Palette get() = rgb(solid).let { solid ->
     Palette(
-        dark, rgb(base), rgb(sea), rgb(sand), rgb(text), rgb(muted), rgb(accent), rgb(onAccent), solid, solid.copy(alpha = .66f), solid,
+        dark, rgb(base), rgb(sea), rgb(sand), rgb(text), rgb(muted), rgb(accent), rgb(onAccent), official?.let { rgb(it.card) } ?: solid, (official?.let { rgb(it.panel) } ?: solid).copy(alpha = if (official != null) .86f else .66f), solid,
         rgb(mine), rgb(mineTo), rgb(onMine), rgb(mineMuted), rgb(read), rgb(theirs), aura.map(::rgb), danger = rgb(danger),
+        unread = official?.let { rgb(it.badge) } ?: Color(0xFFFFB534), onUnread = official?.let { rgb(it.onBadge) } ?: Color(0xFF2B1A00), quiet = official?.let { rgb(it.quiet) },
     )
 }
 

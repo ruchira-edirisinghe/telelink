@@ -453,9 +453,9 @@ fun ChatLine(store: Store, c: ChatRow, modifier: Modifier, menu: () -> Unit, fir
                 val quiet = c.muted
                 Box(
                     Modifier.bump(c.unread).heightIn(min = 22.dp).widthIn(min = 22.dp).clip(CircleShape)
-                        .background(if (quiet) look.muted.copy(alpha = .3f) else look.unread).padding(horizontal = 7.dp),
+                        .background(if (quiet) look.quiet ?: look.muted.copy(alpha = .3f) else look.unread).padding(horizontal = 7.dp),
                     Alignment.Center,
-                ) { Txt("${c.unread}", size = 13, weight = FontWeight.Bold, color = if (quiet) look.text else look.onUnread) }
+                ) { Txt("${c.unread}", size = 13, weight = FontWeight.Bold, color = if (quiet && look.quiet == null) look.text else look.onUnread) }
             } else Spacer(Modifier.height(22.dp))
             }
         }

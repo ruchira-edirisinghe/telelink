@@ -1308,6 +1308,11 @@ impl TeleLink {
     }
 
     pub fn row(&self, id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool) -> Tap {
+        self.row_on(id, label, on, None)
+    }
+
+    /// `fill` is for themes that have a colour of their own for what is open, and one for its text.
+    fn row_on(&self, id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool, fill: Option<(Rgba, Rgba)>) -> Tap {
         let p = self.p;
         self.tap(id, label)
             .flex()
@@ -1316,7 +1321,8 @@ impl TeleLink {
             .p(px(9.))
             .rounded(px(20.))
             .when(on, |d| d.bg(alpha(p.accent, 0.2)))
-            .hover(|s| s.bg(alpha(p.accent, if on { 0.24 } else { 0.1 })))
+            .when_some(fill, |d, (fill, ink)| d.bg(fill).text_color(ink))
+            .hover(|s| s.bg(fill.map_or(alpha(p.accent, if on { 0.24 } else { 0.1 }), |f| f.0)))
     }
 
     pub fn section(&self, text: impl Into<SharedString>) -> AnyElement {
@@ -1453,7 +1459,7 @@ impl TeleLink {
             .relative()
             .rounded_full()
             .child(face(&p, me, &name, photo.as_deref(), 40., false))
-            .when(waiting > 0, |d| d.child(div().absolute().top(px(-2.)).right(px(-2.)).size(px(13.)).rounded_full().border_2().border_color(p.solid).bg(rgb(UNREAD))))
+            .when(waiting > 0, |d| d.child(div().absolute().top(px(-2.)).right(px(-2.)).size(px(13.)).rounded_full().border_2().border_color(p.solid).bg(p.unread)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
@@ -1699,9 +1705,10 @@ impl TeleLink {
         self.search.read(cx).value().trim().to_lowercase()
     }
 
-    pub fn tag_marks(&self, tags: &[Tag]) -> Option<Div> {
+    /// `on` is the colour of the text where the tag's own colour could not be read.
+    pub fn tag_marks(&self, tags: &[Tag], on: Option<Rgba>) -> Option<Div> {
         let first = tags.first()?;
-        let ink = tag_ink(&self.p, first.color);
+        let ink = on.unwrap_or_else(|| tag_ink(&self.p, first.color));
         Some(
             div()
                 .flex()
@@ -1714,7 +1721,10 @@ impl TeleLink {
     }
 
     pub fn count(&self, n: u32, quiet: bool) -> Div {
-        let p = self.p;
+        Self::count_on(&self.p, n, quiet)
+    }
+
+    fn count_on(p: &Palette, n: u32, quiet: bool) -> Div {
         div()
             .flex_none()
             .min_w(px(20.))
@@ -1726,7 +1736,11 @@ impl TeleLink {
             .justify_center()
             .text_size(px(12.))
             .font_weight(FontWeight::BOLD)
-            .map(|d| if quiet { d.bg(alpha(p.muted, 0.3)) } else { d.bg(rgb(UNREAD)).text_color(rgb(ON_UNREAD)) })
+            .map(|d| match p.quiet {
+                Some(c) if quiet => d.bg(c).text_color(rgb(0xFFFFFF)),
+                None if quiet => d.bg(alpha(p.muted, 0.3)),
+                _ => d.bg(p.unread).text_color(p.on_unread),
+            })
             .child(n.to_string())
     }
 
@@ -1907,8 +1921,10 @@ impl TeleLink {
     }
 
     pub fn chat_row(&self, c: &ChatRow, mine: bool, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.p;
         let id = c.id;
+        let here = self.open == Some(id);
+        let fill = self.p.chosen.filter(|_| here);
+        let p = if here { self.p.on_chosen() } else { self.p };
         let now = c.activity.as_deref();
         let begun = self.drafts.get(&id).filter(|_| now.is_none() && !c.locked && self.open != Some(id));
         let ink = if now.is_some() { p.accent } else if begun.is_some() { p.danger } else if c.unread > 0 { p.text } else { p.muted };
@@ -1921,7 +1937,7 @@ impl TeleLink {
                 None if begun.is_some() => SharedString::from(format!("Draft: {}", begun.map(|b| b.replace('\n', " ")).unwrap_or_default())).into_any_element(),
                 _ => self.hushed(&now.unwrap_or(&c.preview).replace('\n', " "), ink),
             });
-        self.row(("chat", id as u64), c.title.clone(), self.open == Some(id))
+        self.row_on(("chat", id as u64), c.title.clone(), here, fill)
             .child(face(&p, id, &c.title, c.avatar.as_deref(), 46., c.online))
             .child(
                 div()
@@ -1935,11 +1951,11 @@ impl TeleLink {
                             .when(c.spam, |d| d.child(spam_mark()))
                             .when(c.secret.is_some() || c.locked, |d| d.child(icon("lock-fill", p.accent, 13.)))
                             .child(div().min_w_0().truncate().text_size(self.t(15.)).font_weight(FontWeight::SEMIBOLD).child(c.title.clone()))
-                            .children(self.badges(c.verified, c.premium, c.status, 15.))
-                            .children(self.tag_marks(&c.tags))
+                            .children(self.badges_on(&p, c.verified, c.premium, c.status, 15.))
+                            .children(self.tag_marks(&c.tags, fill.map(|f| f.1)))
                             .when(c.muted, |d| d.child(icon("bell-slash", p.muted, 13.)))
                             .child(div().flex_1())
-                            .children(self.sent_mark(c.sent.filter(|_| begun.is_none())))
+                            .children(self.sent_mark(&p, c.sent.filter(|_| begun.is_none())))
                             .child(
                                 div()
                                     .flex_none()
@@ -1956,7 +1972,7 @@ impl TeleLink {
                     .child(div().flex().gap(px(8.)).items_center().text_size(self.t(14.)).children(c.act.map(|a| self.acting(a, p.accent, 0.95))).child(words)
                         .when(c.mentions > 0, |d| d.child(icon("at", p.accent, 15.)))
                         .when(c.hearts > 0, |d| d.child(icon("heart-fill", p.accent, 14.)))
-                        .when(c.unread > 0, |d| d.child(self.count(c.unread, c.muted)))),
+                        .when(c.unread > 0, |d| d.child(Self::count_on(&p, c.unread, c.muted)))),
             )
             .on_click(cx.listener(move |this, _, window, cx| this.open_chat(id, window, cx)))
             .when(mine, |d| {

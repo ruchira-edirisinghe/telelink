@@ -114,8 +114,7 @@ impl TeleLink {
     }
 
     /// The ticks of the last message in the list of chats.
-    pub fn sent_mark(&self, sent: Option<Delivery>) -> Option<AnyElement> {
-        let p = self.p;
+    pub fn sent_mark(&self, p: &Palette, sent: Option<Delivery>) -> Option<AnyElement> {
         let (picture, ink) = match sent? {
             Delivery::Sending => ("clock-bold", p.muted),
             Delivery::Sent => ("check-bold", p.accent),
