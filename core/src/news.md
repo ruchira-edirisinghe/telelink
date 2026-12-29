@@ -6,6 +6,7 @@
 - Mark a part of a message with the mouse and copy it
 - A right click on an open picture copies it, saves it or shows it in its folder
 - The window can be made as narrow as a single chat
+- The paperclip opens your gallery and your files right in TeleLink, on the phone with the camera in it. Several can be chosen at once
 
 ## Fixed
 
