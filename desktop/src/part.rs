@@ -92,7 +92,8 @@ impl TeleLink {
                 let shown = self.over_all(window);
                 let (viewer, large) = (self.viewer(window, cx), self.large_picture(window, cx));
                 let dialog = self.dialog(window, cx);
-                div().size_full().relative().children(viewer).children(large).children(dialog).children(shown).into_any_element()
+                let editor = self.editor_view(window, cx);
+                div().size_full().relative().children(viewer).children(large).children(dialog).children(editor).children(shown).into_any_element()
             }
         }
     }

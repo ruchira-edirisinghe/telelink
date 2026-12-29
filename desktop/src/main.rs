@@ -27,6 +27,7 @@ mod call;
 mod chat;
 mod doing;
 mod drop;
+mod editor;
 mod files;
 mod find;
 mod guard;
@@ -62,6 +63,11 @@ use std::borrow::Cow;
 #[include = "scenes/*.webp"]
 #[include = "doodles.svg"]
 struct Files;
+
+/// One of the fonts that come with TeleLink.
+pub fn font(name: &str) -> Cow<'static, [u8]> {
+    Files::get(&format!("fonts/{name}.ttf")).map(|f| f.data).unwrap_or_default()
+}
 
 /// The pattern behind the chats.
 pub fn doodles() -> Cow<'static, [u8]> {

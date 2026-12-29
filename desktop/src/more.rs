@@ -58,6 +58,8 @@ pub struct Extras {
     /// How the picture that is looked at lies in the window, and where the middle of its place is.
     pub zoom: crate::zoom::Zoom,
     pub zoom_middle: (f32, f32),
+    /// The picture that is being changed before it is sent.
+    pub editor: Option<crate::editor::Editor>,
 }
 
 /// Words of a message that are marked with the mouse.
