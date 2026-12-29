@@ -205,12 +205,9 @@ impl TeleLink {
                     .children(self.busy_row(&chat))
                     .children(self.foot(&chat, cx)),
             )
-            .on_drop(cx.listener(|this, dropped: &ExternalPaths, window, cx| {
-                let all: Vec<PathBuf> = dropped.paths().iter().filter(|p| p.is_file()).cloned().collect();
-                if this.chat().is_some_and(|c| c.can_send) && !all.is_empty() {
-                    this.open_sheet(Sheet::Files(all), window, cx);
-                }
-            }));
+            .children(self.drop_places(cx))
+            .on_drag_move::<ExternalPaths>(cx.listener(Self::dragged))
+            .on_drop(cx.listener(Self::dropped));
         div().flex_1().min_w_0().h_full().flex().gap(px(12.)).child(column).children(profile).into_any_element()
     }
 

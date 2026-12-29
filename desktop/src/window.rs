@@ -1199,6 +1199,12 @@ impl TeleLink {
         }
         // Test builds have no hands for the system's file window.
         #[cfg(feature = "driver")]
+        if let Some(how) = text.strip_prefix("//drop ") {
+            self.drop_sample(how);
+            self.draft.update(cx, |d, cx| d.set_value("", window, cx));
+            return cx.notify();
+        }
+        #[cfg(feature = "driver")]
         if let Some(files) = text.strip_prefix("//files ") {
             let all = files.split(' ').map(Into::into).collect();
             self.draft.update(cx, |d, cx| d.set_value("", window, cx));

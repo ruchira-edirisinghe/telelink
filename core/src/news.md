@@ -7,6 +7,8 @@
 - A right click on an open picture copies it, saves it or shows it in its folder
 - The window can be made as narrow as a single chat
 - The paperclip opens your gallery and your files right in TeleLink, on the phone with the camera in it. Several can be chosen at once
+- Mention people in the caption of a photo, video or file: type @ and choose
+- Drag files over a chat on a computer and it shows where to drop them: as files, or as photos and videos
 
 ## Fixed
 

@@ -53,6 +53,8 @@ pub struct Extras {
     pub picked: Option<Picked>,
     /// What is behind the paperclip.
     pub shelf: crate::attach::Shelf,
+    /// Files that are being dragged over the chat.
+    pub over: Option<crate::drop::Over>,
 }
 
 /// Words of a message that are marked with the mouse.
