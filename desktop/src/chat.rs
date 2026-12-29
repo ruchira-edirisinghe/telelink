@@ -1298,7 +1298,11 @@ impl TeleLink {
                     });
                     cx.notify();
                 }))))
-                .child(self.round("picker-open", "smiley", "Emoji, stickers and GIFs", 44.).when(self.shelf.is_some(), |d| d.bg(alpha(p.accent, 0.2))).on_click(cx.listener(|this, _, window, cx| {
+                .child(self.round("picker-open", "smiley", "Emoji, stickers and GIFs", 44.).when(self.shelf.is_some(), |d| d.bg(alpha(p.accent, 0.2))).on_click(cx.listener(|this, e: &ClickEvent, window, cx| {
+                    // The press of this same click has closed it already.
+                    if this.x.shut_at.take().is_some_and(|at| matches!(e, ClickEvent::Mouse(m) if m.down.position == at)) {
+                        return;
+                    }
                     match this.shelf.take() {
                         Some(_) => cx.notify(),
                         None => {

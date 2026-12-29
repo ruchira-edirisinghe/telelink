@@ -171,7 +171,14 @@ impl TeleLink {
             self.motion,
             "picker",
             0.,
-            div().relative().w(px(WIDE)).h(px(400.)).rounded(px(26.)).bg(p.solid).shadow(lifted(&p)).overflow_hidden().occlude().flex().flex_col().child(tabs).child(inside),
+            div().relative().w(px(WIDE)).h(px(400.)).rounded(px(26.)).bg(p.solid).shadow(lifted(&p)).overflow_hidden().occlude().flex().flex_col().child(tabs).child(inside)
+                .on_mouse_down_out(cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                    // What is done with a sticker of it stands beside it, and it stays for the next one.
+                    if this.sheet.is_none() {
+                        (this.shelf, this.x.shut_at) = (None, Some(e.position));
+                        cx.notify();
+                    }
+                })),
         ))
     }
 

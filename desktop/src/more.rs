@@ -47,6 +47,8 @@ pub struct Extras {
     pub later: Option<Outgoing>,
     /// What was in the message field when a change of an old message began.
     pub begun: String,
+    /// Where the press was that closed the panel with the emoji.
+    pub shut_at: Option<Point<gpui_kit::Pixels>>,
 }
 
 /// What a part of a text does when it is clicked.
