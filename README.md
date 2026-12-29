@@ -32,6 +32,7 @@ you can read without a manual.
 - Spoilers in words and pictures under moving dust, captions above, pictures that vanish
 - Stickers with search, favourites and whole packs, custom emoji, GIFs, replies by swiping, `/` commands
 - A paperclip that opens your gallery, the camera and your files right in the chat. On a computer you can also drag files in
+- Crop, turn, draw and write on a photo before you send it, mention people in its caption, and look at photos as large as you like
 - Send later, without a sound, or forward to several chats without the name of who wrote it
 - Tap a @name to see who it is, and a #tag to find it. Badges for verified and Premium accounts
 - Voice and video calls between two people
