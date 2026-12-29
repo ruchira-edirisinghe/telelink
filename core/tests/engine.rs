@@ -202,6 +202,36 @@ fn a_good_connection_is_left_alone() {
     assert!(!r.engine.link_is_slow());
 }
 
+/// TDLib often answers with the newest message alone, and it may lose the ones that came during an outage.
+#[test]
+fn a_chat_opens_with_more_than_its_newest_message() {
+    let r = Rig::new();
+    let said = |id: i64| json!({"@type": "message", "id": id, "chat_id": 1, "date": id, "sender_id": {"@type": "messageSenderUser", "user_id": 2}, "content": {"@type": "messageText", "text": {"text": "x"}}});
+    let asked = |from: i64| r.sent.lock().unwrap().iter().rfind(|(_, v)| v["@type"] == "getChatHistory" && v["from_message_id"] == from && v["only_local"] == false).map(|(_, v)| v.clone());
+    r.push(1, auth("authorizationStateReady"));
+    r.push(1, chat(1, "A", "1", 0, json!({"@type": "chatTypePrivate", "user_id": 2})));
+    r.push(1, json!({"@type": "updateConnectionState", "state": {"@type": "connectionStateReady"}}));
+    r.until(2, "ready", || r.engine.chats(Filter::All).len() == 1 && r.engine.link() == Link::Ready);
+    r.engine.open_chat(1);
+    r.until(2, "the first request", || asked(0).is_some());
+    let answer = |from: i64, ids: Vec<i64>| {
+        let messages: Vec<_> = ids.into_iter().map(said).collect();
+        r.push(1, json!({"@type": "messages", "@extra": asked(from).unwrap()["@extra"], "messages": messages}));
+    };
+    answer(0, vec![900]);
+    r.until(2, "older ones", || asked(900).is_some());
+    answer(900, (850..900).rev().collect());
+    r.until(2, "a full screen", || r.engine.messages(1).len() == 51);
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(asked(850).is_none(), "that is enough");
+
+    let before = r.count("getChatHistory");
+    for state in ["connectionStateConnecting", "connectionStateReady"] {
+        r.push(1, json!({"@type": "updateConnectionState", "state": {"@type": state}}));
+    }
+    r.until(2, "the gap to be filled", || r.count("getChatHistory") == before + 1);
+}
+
 /// TDLib numbers its files anew with every start, so 5 is one picture before a restart and another one after it.
 #[test]
 fn a_restart_never_swaps_pictures() {
