@@ -254,6 +254,12 @@ impl TeleLink {
             .flex()
             .items_center()
             .gap(px(6.))
+            .when(self.narrow, |d| {
+                d.child(self.round("to-chats", "caret-left", "Back to the chats", 38.).on_click(cx.listener(|this, _, _, cx| {
+                    this.leave_chat(cx);
+                    cx.notify();
+                })))
+            })
             .child(
                 self.tap("details", format!("About {}", chat.title))
                     .flex_1()

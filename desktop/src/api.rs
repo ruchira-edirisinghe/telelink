@@ -207,7 +207,7 @@ impl TeleLink {
             )
             .child(div().p(px(14.)).flex().gap(px(7.)).when(ready, |d| d.invisible()).children((0..=form).map(|i| div().h(px(8.)).w(px(if i == now { 26. } else { 8. })).rounded_full().bg(if i == now { p.accent } else { alpha(p.muted, 0.35) }))))
             .child(
-                div().pb(px(26.)).h(px(70.)).flex().gap(px(10.)).when(now == INTRO, |d| {
+                div().pb(px(26.)).min_h(px(70.)).px(px(16.)).flex().flex_wrap().justify_center().gap(px(10.)).when(now == INTRO, |d| {
                     d.child(self.pill("show-steps", "Show me how").w(px(220.)).on_click(cx.listener(|this, _, window, cx| this.guide_to(1, window, cx))))
                         .child(self.quiet_to("have-api", "I already have my API details", form, cx))
                 }).when(now > INTRO && !ready, |d| d.child(self.quiet_to("guide-back", "Back", now - 1, cx))).when(step, |d| {

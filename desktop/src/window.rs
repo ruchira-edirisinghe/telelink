@@ -204,6 +204,8 @@ pub struct TeleLink {
     pub assist: Assist,
 
     pub x: crate::more::Extras,
+    /// The window has room for the list or a chat, not for both.
+    pub narrow: bool,
     pub live: crate::lively::Lively,
     pub parts: crate::part::Parts,
     pub problem: Option<SharedString>,
@@ -452,6 +454,7 @@ impl TeleLink {
             people: vec![],
             seen: Seen::default(),
             lines: vec![],
+            narrow: false,
             far: false,
             side_list: ListState::new(0, ListAlignment::Top, px(300.)),
             side_key: usize::MAX,
@@ -1270,7 +1273,7 @@ impl TeleLink {
                     self.motion,
                     ("problem", self.problem_count),
                     0.,
-                    div().relative().max_w(px(560.)).px(px(18.)).py(px(11.)).rounded(px(22.)).bg(p.text).text_color(p.base).font_weight(FontWeight::MEDIUM).child(text),
+                    div().relative().min_w_0().max_w(px(560.)).px(px(18.)).py(px(11.)).rounded(px(22.)).bg(p.text).text_color(p.base).font_weight(FontWeight::MEDIUM).child(text),
                 ))
                 .into_any_element(),
         )
@@ -1536,8 +1539,8 @@ impl TeleLink {
         };
         glass(&p)
             .shadow(lifted(&p))
-            .w(px(crate::part::SIDE))
-            .flex_none()
+            .flex_1()
+            .min_w_0()
             .h_full()
             .rounded(px(28.))
             .flex()
@@ -2148,6 +2151,7 @@ impl Render for TeleLink {
         let locked = self.locked();
         self.assist_locked(locked);
         let ready = self.engine.clone().filter(|_| login == Some(Login::Ready) && self.choices.welcomed && self.choices.agreed && !locked);
+        self.narrow = window.viewport_size().width < px(crate::part::BOTH);
         // Dots instead of the typed password.
         let secret = matches!(login, Some(Login::Password { .. }));
         if ready.is_none() {
@@ -2162,7 +2166,11 @@ impl Render for TeleLink {
             _ if locked => self.lock_screen(cx),
             Some(e) if e.setup().running => self.setting_up(e.setup(), cx),
             Some(_) => {
-                div().flex_1().min_h_0().flex().gap(px(12.)).px(px(12.)).pb(px(12.)).child(self.parts.side()).child(self.parts.chat()).into_any_element()
+                div().flex_1().min_h_0().flex().gap(px(12.)).px(px(12.)).pb(px(12.))
+                    // The list and a chat need some room. In a small window there is one of them.
+                    .when(!self.narrow || self.open.is_none(), |d| d.child(self.parts.side(self.narrow)))
+                    .when(!self.narrow || self.open.is_some(), |d| d.child(self.parts.chat()))
+                    .into_any_element()
             }
             None if !self.choices.welcomed || !self.choices.agreed => self.welcome(cx),
             None if self.needs_guide() => self.api_guide(cx),
