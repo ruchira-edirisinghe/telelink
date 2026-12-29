@@ -1542,6 +1542,10 @@ impl TeleLink {
         if m.once && self.viewing.is_some() && media_ready(m) {
             self.opened(m);
         }
+        if self.viewing.is_some() {
+            // Keys are for the picture now, not for the message field behind it.
+            window.blur(cx);
+        }
         self.guard(window);
         cx.notify();
     }
@@ -1568,9 +1572,10 @@ impl TeleLink {
         let photos: Vec<&MessageRow> = from.iter().filter(|x| x.body == Body::Photo && !x.once && x.media.is_some()).collect();
         let at = photos.iter().position(|x| x.id == m.id);
         let step = |by: isize| at.and_then(|i| photos.get(i.checked_add_signed(by)?)).map(|x| (*x).clone());
-        let room = window.viewport_size();
-        let (path, thumb) = (media.path.clone(), media.thumb.clone());
-        let show = img(PathBuf::from(path.clone().or(thumb).unwrap_or_default())).max_w(room.width - px(180.)).max_h(room.height - px(170.)).rounded(px(14.)).object_fit(ObjectFit::ScaleDown);
+        let (before, after) = (step(-1), step(1));
+        let path = media.path.clone();
+        let shown = path.clone().or(media.thumb.clone()).unwrap_or_default();
+        let show = div().child(self.zoomable(&PathBuf::from(shown), window, cx));
         let show = if self.motion {
             show.with_animation(("view", m.id as u64), Animation::new(Duration::from_millis(220)), |d, t| d.opacity(out(t))).into_any_element()
         } else {
@@ -1617,6 +1622,7 @@ impl TeleLink {
                                 .child(div().font_weight(FontWeight::SEMIBOLD).child(if m.outgoing { "You".into() } else { m.sender.clone() }))
                                 .child(div().text_size(px(13.)).text_color(rgba(0xFFFFFFB3)).child(format!("{}, {}", day_name(m.time), clock(m.time)))),
                         )
+                        .child(self.zoom_buttons(cx))
                         .when(!protected && saved.is_some(), |d| {
                             d.child(button("save", "download-simple", "Save a copy").on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
@@ -1639,9 +1645,9 @@ impl TeleLink {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .child(go("before", "caret-left", "Previous photo", step(-1), cx))
+                        .child(go("before", "caret-left", "Previous photo", before, cx))
                         .child(if path.is_none() { div().relative().child(show).child(div().absolute().inset_0().flex().items_center().justify_center().child(self.moving(&media))).into_any_element() } else { show })
-                        .child(go("after", "caret-right", "Next photo", step(1), cx)),
+                        .child(go("after", "caret-right", "Next photo", after, cx)),
                 )
                 .child(div().h(px(60.)).px(px(30.)).flex().items_center().justify_center().child(m.text.clone()))
                 .into_any_element(),
@@ -1992,7 +1998,8 @@ impl TeleLink {
                                 .child(arrow("slide-after", "caret-right", "Next picture", next, cx)),
                         )
                 })
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    window.blur(cx);
                     this.large = Some(id);
                     cx.notify();
                 }))
@@ -2015,8 +2022,7 @@ impl TeleLink {
         };
         let now = self.slide.0.min(last);
         let shown = &all[now];
-        let room = window.viewport_size();
-        let picture = img(PathBuf::from(shown.path.clone().or(shown.thumb.clone()).unwrap_or_default())).max_w(room.width - px(180.)).max_h(room.height - px(150.)).rounded(px(18.)).object_fit(ObjectFit::ScaleDown);
+        let picture = div().child(self.zoomable(&PathBuf::from(shown.path.clone().or(shown.thumb.clone()).unwrap_or_default()), window, cx));
         let picture = if self.motion { picture.with_animation(("large", shown.id as u64), Animation::new(Duration::from_millis(220)), |d, t| d.opacity(out(t))).into_any_element() } else { picture.into_any_element() };
         let button = |key: &'static str, name: &str, label: &'static str| self.tap(key, label).size(px(48.)).flex_none().rounded_full().bg(rgba(0xFFFFFF26)).hover(|s| s.bg(rgba(0xFFFFFF45))).flex().items_center().justify_center().child(icon(name, white(), 22.));
         let go = |key: &'static str, name: &str, label: &'static str, by: usize, cx: &mut Context<Self>| {
@@ -2056,6 +2062,7 @@ impl TeleLink {
                         .items_center()
                         .gap(px(10.))
                         .child(div().flex_1().child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{} of {}", now + 1, last + 1))).child(div().text_size(px(13.)).text_color(rgba(0xFFFFFFB3)).child(if shown.date > 0 { day_name(shown.date) } else { String::new() })))
+                        .child(self.zoom_buttons(cx))
                         .when_some(saved, |d, from| {
                             d.child(button("large-save", "download-simple", "Save a copy").on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();

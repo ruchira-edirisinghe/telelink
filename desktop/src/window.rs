@@ -429,6 +429,7 @@ impl TeleLink {
                 "escape" | "up" | "down" | "tab" if (writing || caption) && this.hint_key(&e.keystroke.key, window, cx) => {}
                 "escape" if this.draft.focus_handle(cx).is_focused(window) && this.command_key("escape", window, cx) => {}
                 "escape" => this.back(window, cx),
+                key @ ("+" | "=" | "-" | "0") if this.zoom_key(key, window, cx) => {}
                 key @ ("up" | "down" | "tab") if this.draft.focus_handle(cx).is_focused(window) => drop(this.command_key(key, window, cx)),
                 _ => {}
             }
@@ -2165,7 +2166,7 @@ impl Render for TeleLink {
             self.answer.update(cx, |a, cx| a.set_masked(secret, window, cx));
         }
         // Whatever held the keyboard is gone, a sheet for example: go on writing.
-        if ready.is_some() && self.open.is_some() && self.sheet.is_none() && window.focused(cx).is_none() {
+        if ready.is_some() && self.open.is_some() && self.sheet.is_none() && self.viewing.is_none() && self.large.is_none() && window.focused(cx).is_none() {
             self.draft.update(cx, |d, cx| d.focus(window, cx));
         }
         let behind = if ready.is_some() || locked { self.behind("home", 0., cx) } else { self.scene() };

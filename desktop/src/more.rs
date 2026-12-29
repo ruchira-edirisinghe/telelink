@@ -55,6 +55,9 @@ pub struct Extras {
     pub shelf: crate::attach::Shelf,
     /// Files that are being dragged over the chat.
     pub over: Option<crate::drop::Over>,
+    /// How the picture that is looked at lies in the window, and where the middle of its place is.
+    pub zoom: crate::zoom::Zoom,
+    pub zoom_middle: (f32, f32),
 }
 
 /// Words of a message that are marked with the mouse.
