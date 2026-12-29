@@ -40,8 +40,11 @@ impl Parts {
         Self { side: part(Place::Side), chat: part(Place::Chat), over: part(Place::Over) }
     }
 
-    pub fn side(&self) -> AnyElement {
-        AnyView::from(self.side.clone()).cached(StyleRefinement::default().w(px(SIDE)).flex_none().h_full()).into_any_element()
+    /// The list of chats, or whatever is shown in its place. Alone it takes the whole window.
+    pub fn side(&self, alone: bool) -> AnyElement {
+        let room = StyleRefinement::default().h_full();
+        let room = if alone { room.flex_1().min_w_0() } else { room.w(px(SIDE)).flex_none() };
+        AnyView::from(self.side.clone()).cached(room).into_any_element()
     }
 
     pub fn chat(&self) -> AnyElement {
@@ -65,6 +68,10 @@ impl Parts {
 
 /// How wide the list of chats is.
 pub const SIDE: f32 = 362.;
+/// From this width on the list and a chat are shown next to each other.
+pub const BOTH: f32 = 760.;
+/// Room for the panel with the emoji, the widest thing in a chat.
+pub const LEAST: f32 = 460.;
 
 impl Render for Part {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

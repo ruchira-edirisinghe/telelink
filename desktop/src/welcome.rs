@@ -180,6 +180,7 @@ impl TeleLink {
             .flex_col()
             .items_center()
             .text_center()
+            .px(px(16.))
             .gap(px(6.))
             .child(div().text_size(self.t(31.)).line_height(self.t(40.)).font_weight(FontWeight::BOLD).child(title.into()))
             .child(div().max_w(px(460.)).text_size(self.t(16.)).text_color(self.p.muted).child(text.into()))
@@ -262,6 +263,7 @@ impl TeleLink {
             .flex_col()
             .items_center()
             .text_center()
+            .px(px(16.))
             .gap(px(8.))
             .child(div().text_size(self.t(40.)).line_height(self.t(48.)).font_weight(FontWeight::BOLD).child(title))
             .child(div().max_w(px(520.)).text_size(self.t(17.)).line_height(self.t(25.)).text_color(rgb(0xD5D8DE)).child(text));
@@ -313,10 +315,10 @@ impl TeleLink {
                     })),
             )
             .child(
-                div().h(px(74.)).pt(px(12.)).flex().flex_col().items_center().gap(px(3.)).map(|d| {
+                div().min_h(px(74.)).px(px(16.)).pt(px(12.)).pb(px(8.)).flex().flex_col().items_center().gap(px(3.)).map(|d| {
                     if !agreed {
                         // Telegram asks every independent app to say this up front.
-                        d.child(self.papers("continuing")).child(div().text_size(self.t(13.)).text_color(self.p.muted).child("An independent app that uses the Telegram API. It is not made by Telegram."))
+                        d.child(self.papers("continuing")).child(div().text_center().text_size(self.t(13.)).text_color(self.p.muted).child("An independent app that uses the Telegram API. It is not made by Telegram."))
                     } else if step > 0 {
                         d.child(self.quiet("before", "Back").text_color(white()).on_click(cx.listener(|this, _, _, cx| {
                             this.step = this.step.saturating_sub(1);
