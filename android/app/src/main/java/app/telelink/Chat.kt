@@ -553,7 +553,9 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
             }
         } else Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.Bottom) {
             Round(R.drawable.ic_paperclip, "Attach", size = 52.dp) { focus.clearFocus(); stickers = false; attach = true }
-            Row(Modifier.weight(1f).aura(edit == null && (wishing || busy || helped || wishes(text)), busy).glass(RoundedCornerShape(26.dp)), verticalAlignment = Alignment.Bottom) {
+            // Also next to the text, not only right on it.
+            val begin = { runCatching { typing.requestFocus() }; keys?.show(); Unit }
+            Row(Modifier.weight(1f).aura(edit == null && (wishing || busy || helped || wishes(text)), busy).glass(RoundedCornerShape(26.dp)).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClick = begin), verticalAlignment = Alignment.Bottom) {
                 Field(
                     field, if (wishing) "What to say?" else "Message", Modifier.weight(1f).focusRequester(typing), lines = 6,
                     keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = if (store.pref("enter") == "1") androidx.compose.ui.text.input.ImeAction.Send else androidx.compose.ui.text.input.ImeAction.Default, platformImeOptions = if (store.pref("private-keys") == "1" || row.secret != null) androidx.compose.ui.text.input.PlatformImeOptions("nm") else null),
@@ -564,13 +566,15 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
                     val now = System.currentTimeMillis()
                     if (new && !wishing && !wishes(it.text) && it.text.isNotEmpty() && now - typed > 4000) { typed = now; store.doing(uniffi.telelink_core.Act.TYPE) }
                 }
-                if (commands.isNotEmpty() && (text.isEmpty() || text == "/")) Box(
-                    Modifier.size(42.dp, 50.dp).clip(CircleShape).clickable(role = Role.Button) { write(if (text.isEmpty()) "/" else "") }.semantics { contentDescription = "Bot commands" }, Alignment.Center,
+                // One button at most next to the smiley, so there is room to write. In a group "/" is typed.
+                val slash = row.kind == ChatKind.BOT && commands.isNotEmpty()
+                if (slash && (text.isEmpty() || text == "/")) Box(
+                    Modifier.size(40.dp, 50.dp).clip(CircleShape).clickable(role = Role.Button) { write(if (text.isEmpty()) "/" else "") }.semantics { contentDescription = "Bot commands" }, Alignment.Center,
                 ) { Txt("/", size = 21, weight = FontWeight.Bold, color = if (text == "/") look.accent else look.muted) }
-                if (text.isEmpty() && edit == null) Box(Modifier.size(42.dp, 50.dp).clip(CircleShape).clickable(role = Role.Button) { wishing = !wishing; if (wishing) runCatching { typing.requestFocus() } }.semantics { contentDescription = "Let your AI assistant answer" }, Alignment.Center) {
+                if (!slash && text.isEmpty() && edit == null) Box(Modifier.size(40.dp, 50.dp).clip(CircleShape).clickable(role = Role.Button) { wishing = !wishing; if (wishing) runCatching { typing.requestFocus() } }.semantics { contentDescription = "Let your AI assistant answer" }, Alignment.Center) {
                     Icon(R.drawable.ic_robot, null, if (wishing) look.accent else look.muted, 23.dp)
                 }
-                Box(Modifier.size(46.dp, 50.dp).clip(CircleShape).clickable(role = Role.Button) { focus.clearFocus(); stickers = !stickers }.semantics { contentDescription = "Emoji, stickers and GIFs" }, Alignment.Center) {
+                Box(Modifier.size(44.dp, 50.dp).clip(CircleShape).clickable(role = Role.Button) { focus.clearFocus(); stickers = !stickers }.semantics { contentDescription = "Emoji, stickers and GIFs" }, Alignment.Center) {
                     Icon(R.drawable.ic_smiley, null, if (stickers) look.accent else look.muted)
                 }
             }
