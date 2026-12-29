@@ -451,6 +451,15 @@ impl Inner {
         }
     }
 
+    /// What is on this device can still be drawn. The rest is asked for again when it is needed.
+    pub(super) fn forget_art(&self) {
+        let mut a = lock(&self.art);
+        let (known, seen) = (std::mem::take(&mut a.known), std::mem::take(&mut a.seen));
+        let s = lock(&self.state);
+        let known = known.into_iter().filter(|(_, one)| s.files.get(&one.file).is_some_and(|f| f.path.is_some())).collect();
+        *a = Art { known, seen, ..Default::default() };
+    }
+
     pub(super) fn load_emoji_shelf(&self) {
         self.call(json!({"@type": "getInstalledStickerSets", "sticker_type": {"@type": "stickerTypeCustomEmoji"}}), |me, v| {
             if kind(v) == "error" {

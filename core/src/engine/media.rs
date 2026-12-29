@@ -132,7 +132,7 @@ impl Inner {
         });
     }
 
-    fn load_pictures(&self, chat_id: i64) {
+    pub(super) fn load_pictures(&self, chat_id: i64) {
         let user = {
             let mut s = lock(&self.state);
             if s.pictures.0 != chat_id {
