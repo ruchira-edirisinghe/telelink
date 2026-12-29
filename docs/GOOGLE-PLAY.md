@@ -64,6 +64,10 @@ The developer receives nothing. Data goes from the phone to Telegram, because th
 
 > Used only during a voice or video call, so that the call goes on when the user opens another app.
 
+**Photos and videos**
+
+> TeleLink is a messenger. Its paperclip shows the user's gallery next to the camera, and sending photos and videos from it is a core feature that people use many times a day. The user can allow only some pictures, or refuse, and then the system's photo picker is used.
+
 **Full screen intent**
 
 > Used only for incoming voice and video calls. Calling is a core feature of the app.

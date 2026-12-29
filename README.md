@@ -31,6 +31,7 @@ you can read without a manual.
 - Telegram's own emoji and their animations. Tap a big one and it bursts out of the message, for both of you. Reactions play at the message, and holding one plays it over the screen
 - Spoilers in words and pictures under moving dust, captions above, pictures that vanish
 - Stickers with search, favourites and whole packs, custom emoji, GIFs, replies by swiping, `/` commands
+- A paperclip that opens your gallery, the camera and your files right in the chat. On a computer you can also drag files in
 - Send later, without a sound, or forward to several chats without the name of who wrote it
 - Tap a @name to see who it is, and a #tag to find it. Badges for verified and Premium accounts
 - Voice and video calls between two people
@@ -41,7 +42,7 @@ you can read without a manual.
 
 **Keeping order**
 - Your own tags, a catch-up card for what you missed, and a red SPAM mark for likely spam
-- Tells you when there is a new version, with a button to download it
+- Tells you when there is a new version and what it brings, then loads, checks and installs it
 - Up to 8 pinned chats, an archive, folders, starred messages, reminders and quick replies
 - Search in everything. Hold a chat to read it without opening it
 - Up to three accounts
