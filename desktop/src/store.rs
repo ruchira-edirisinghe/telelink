@@ -105,7 +105,47 @@ pub fn start(slot: u8, demo: bool, api: Option<ApiKey>, run: u32, to: UnboundedS
         Arc::new(Forward(to, run, slot)),
     );
     engine.set_network(Network::Other);
+    if !demo {
+        watch_network(Arc::downgrade(&engine));
+    }
     Ok(engine)
+}
+
+/// The address this computer goes out from. It changes with the network, a cable or a VPN. Nothing is sent for it.
+fn way_out() -> Option<std::net::IpAddr> {
+    let from = |here: &str, there: &str| {
+        let socket = std::net::UdpSocket::bind(here).ok()?;
+        socket.connect(there).ok()?;
+        Some(socket.local_addr().ok()?.ip())
+    };
+    // Both belong to Telegram.
+    from("0.0.0.0:0", "149.154.167.51:443").or_else(|| from("[::]:0", "[2001:b28:f23d:f001::a]:443"))
+}
+
+/// What to tell after another look at the way out. One look does not count: a network comes up in steps.
+fn moved<T: PartialEq + Copy>(known: &mut Option<T>, before: Option<T>, now: Option<T>) -> Option<Network> {
+    if now != before || now == *known {
+        return None;
+    }
+    *known = now;
+    Some(if now.is_some() { Network::Other } else { Network::None })
+}
+
+/// Otherwise TDLib would wait for connections that went with the old network.
+fn watch_network(engine: std::sync::Weak<Engine>) {
+    let _ = std::thread::Builder::new().name("telelink-network".into()).spawn(move || {
+        let mut before = way_out();
+        let mut known = before;
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            let now = way_out();
+            let Some(engine) = engine.upgrade() else { return };
+            if let Some(network) = moved(&mut known, before, now) {
+                engine.set_network(network);
+            }
+            before = now;
+        }
+    });
 }
 
 /// The database password lives in Windows Credential Manager, the macOS Keychain or the Linux secret service.
@@ -207,5 +247,16 @@ mod tests {
         assert_eq!((c.accounts.as_slice(), c.now), (&[0][..], 0));
         c.sample(false);
         assert_eq!(c, own);
+    }
+
+    #[test]
+    fn a_network_counts_once_it_stays() {
+        let mut known = Some(1);
+        let mut before = known;
+        let seen: Vec<_> = [Some(1), None, Some(2), Some(2), Some(2), None, None, None, Some(2), Some(2)]
+            .into_iter()
+            .map(|now| moved(&mut known, std::mem::replace(&mut before, now), now))
+            .collect();
+        assert_eq!(seen, [None, None, None, Some(Network::Other), None, None, Some(Network::None), None, None, Some(Network::Other)]);
     }
 }
