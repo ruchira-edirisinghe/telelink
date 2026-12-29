@@ -81,6 +81,8 @@ pub struct Engine {
 
 struct Td {
     client: i32,
+    /// How often TDLib was started again. It numbers its files anew each time.
+    run: i64,
     prefer_ipv6: bool,
     /// Set while the old client is closing, so its late updates are ignored.
     restarting: bool,
@@ -1225,7 +1227,7 @@ impl Engine {
             config,
             listener,
             transport,
-            td: Mutex::new(Td { client, prefer_ipv6: false, restarting: false }),
+            td: Mutex::new(Td { client, run: 0, prefer_ipv6: false, restarting: false }),
             state: Mutex::new(state),
             supervisor: Mutex::default(),
             photos: Mutex::default(),
@@ -1301,9 +1303,13 @@ impl Inner {
         }
     }
 
-    fn send(&self, request: Value) {
+    fn send(&self, mut request: Value) {
         if let Some(t) = &self.transport {
-            let client = lock(&self.td).client;
+            let (client, run) = { let td = lock(&self.td); (td.client, td.run) };
+            if run > 0 {
+                // A number from before the restart means nothing to TDLib now, or worse, another file.
+                each_file(&mut request, &|id| if id >> 32 == run { id & 0xFFFF_FFFF } else { 0 });
+            }
             t.send(client, &request);
         }
     }
@@ -1820,9 +1826,20 @@ impl Inner {
     }
 
     fn handle(&self, v: &Value) {
-        if v["@client_id"].as_i64().is_some_and(|c| c != lock(&self.td).client as i64) {
+        let (client, run) = { let td = lock(&self.td); (td.client, td.run) };
+        if v["@client_id"].as_i64().is_some_and(|c| c != client as i64) {
             return;
         }
+        if run == 0 {
+            return self.take(v);
+        }
+        let mut v = v.clone();
+        each_file(&mut v, &|id| if id > 0 { run << 32 | id } else { id });
+        self.take(&v);
+    }
+
+    /// Everything TDLib says, with file numbers that are never used twice.
+    fn take(&self, v: &Value) {
         if let Some(id) = v["@extra"]["id"].as_u64() {
             let then = lock(&self.waiting).remove(&id);
             if let Some(then) = then {
@@ -1967,6 +1984,9 @@ impl Inner {
             "authorizationStateWaitCode" => Login::Code { sent_to: code_place(&v["code_info"]["type"]).into() },
             "authorizationStateWaitPassword" => Login::Password { hint: text(&v["password_hint"]) },
             "authorizationStateReady" => {
+                if lock(&self.td).run > 0 {
+                    self.renew();
+                }
                 self.send(json!({"@type": "getMe", "@extra": {"about": "me"}}));
                 self.setup_begin();
                 self.load_chats();
@@ -2013,6 +2033,7 @@ impl Inner {
             let mut td = lock(&self.td);
             let was = std::mem::take(&mut td.restarting);
             td.client = t.new_client();
+            td.run += was as i64;
             was
         };
         if !restart {
@@ -2022,6 +2043,8 @@ impl Inner {
             lock(&self.shown_in).clear();
             lock(&self.cache).clear();
             self.emit(Change::Chats);
+        } else {
+            self.forget_files();
         }
         // The old client will never answer these.
         let lost = std::mem::take(&mut *lock(&self.waiting));
@@ -2031,6 +2054,65 @@ impl Inner {
         self.send(json!({"@type": "getOption", "name": "version"}));
         let front = self.front.load(Ordering::Relaxed);
         self.option("online", json!({"@type": "optionValueBoolean", "value": front}));
+    }
+
+    /// After a restart nothing can be fetched or sent under the old file numbers. What is on this device stays in sight.
+    fn forget_files(&self) {
+        let mut s = lock(&self.state);
+        let open = s.open;
+        // Other chats are read again when they are opened.
+        s.messages.retain(|chat, _| Some(*chat) == open);
+        s.apart.retain(|chat| Some(*chat) == open);
+        s.stickers.sets.iter_mut().for_each(|p| p.stickers.clear());
+        s.emoji_sets.iter_mut().for_each(|p| p.stickers.clear());
+        s.sticker_packs.clear();
+        s.sticker_search = Default::default();
+        (s.gifs.found, s.gifs.words) = (vec![], String::new());
+        drop(s);
+        self.forget_art();
+    }
+
+    /// Asks once more for what was in sight when the engine restarted, now under its new file numbers.
+    fn renew(&self) {
+        let (open, ids, whole, stickers, all, emoji, gifs, walls, pictures) = {
+            let s = lock(&self.state);
+            let ids: Vec<i64> = s.open.and_then(|c| s.messages.get(&c)).into_iter().flat_map(|m| m.keys().copied()).collect();
+            let whole = s.open.is_some_and(|c| !s.apart.contains(&c));
+            (s.open, ids, whole, s.stickers != StickerShelf::default(), !s.all_stickers.is_empty(), !s.emoji_sets.is_empty(), !s.gifs.saved.is_empty(), !s.walls.is_empty(), (!s.pictures.1.is_empty()).then_some(s.pictures.0))
+        };
+        if let Some(chat_id) = open {
+            self.send(json!({"@type": "openChat", "chat_id": chat_id}));
+            for some in ids.chunks(100) {
+                self.call(json!({"@type": "getMessages", "chat_id": chat_id, "message_ids": some}), move |me, v| {
+                    me.take_history(v, chat_id);
+                    me.complete(chat_id);
+                    me.emit(Change::Messages { chat_id });
+                });
+            }
+            if whole {
+                self.history(chat_id, 0, false);
+            }
+            self.load_pins(chat_id);
+        }
+        if stickers {
+            self.load_stickers();
+        }
+        if all {
+            self.load_all_stickers();
+        }
+        if emoji {
+            self.load_emoji_shelf();
+        }
+        if gifs {
+            self.load_gifs();
+        }
+        if walls {
+            self.load_wallpapers();
+        }
+        if let Some(chat_id) = pictures {
+            self.load_pictures(chat_id);
+        }
+        self.emit(Change::Stickers);
     }
 
     fn on_link(&self, v: &Value) {
@@ -2184,7 +2266,8 @@ impl Inner {
         self.absorb(v, chat_id);
         self.learn(v);
         let mut s = lock(&self.state);
-        for m in v["messages"].as_array().into_iter().flatten() {
+        // One that was deleted meanwhile is null.
+        for m in v["messages"].as_array().into_iter().flatten().filter(|m| !m.is_null()) {
             let row = message(&s, m);
             s.messages.entry(chat_id).or_default().insert(row.id, row);
         }
@@ -2697,6 +2780,24 @@ fn file(v: &Value) -> FileRec {
         size: int(&v["size"]).max(int(&v["expected_size"])),
         moved: if up { int(&remote["uploaded_size"]) } else { int(&local["downloaded_size"]) },
         active: up || local["is_downloading_active"] == true,
+    }
+}
+
+/// Changes the number of every file that TDLib or a request to it names.
+fn each_file(v: &mut Value, change: &impl Fn(i64) -> i64) {
+    match v {
+        Value::Object(o) => {
+            let named = matches!(o.get("@type").and_then(Value::as_str), Some("file" | "inputFileId"));
+            for (key, v) in o {
+                match v.as_i64() {
+                    Some(id) if key == "file_id" || named && key == "id" => *v = json!(change(id)),
+                    Some(_) => {}
+                    None => each_file(v, change),
+                }
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(|v| each_file(v, change)),
+        _ => {}
     }
 }
 

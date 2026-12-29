@@ -182,3 +182,53 @@ fn a_dead_connection_restarts_the_engine_and_keeps_the_chats() {
     assert_eq!(r.engine.chats(Filter::All).len(), 1);
     assert_eq!(r.engine.reconnects().last().unwrap().step, 3);
 }
+
+/// TDLib numbers its files anew with every start, so 5 is one picture before a restart and another one after it.
+#[test]
+fn a_restart_never_swaps_pictures() {
+    let r = Rig::new();
+    let file = |id: i64, path: &str| json!({"@type": "file", "id": id, "size": 9, "local": {"path": path, "is_downloading_completed": !path.is_empty()}, "remote": {}});
+    let photo = |id: i64, small: Value, big: Value| json!({"@type": "message", "id": id, "chat_id": 1, "date": 5, "sender_id": {"@type": "messageSenderUser", "user_id": 2},
+        "content": {"@type": "messagePhoto", "caption": {"text": ""}, "photo": {"sizes": [
+            {"type": "m", "photo": small, "width": 90, "height": 90}, {"type": "x", "photo": big, "width": 800, "height": 800}]}}});
+    let shown = |id: i64| r.engine.messages(1).into_iter().find(|m| m.id == id).and_then(|m| m.media).unwrap();
+    r.push(1, auth("authorizationStateReady"));
+    r.push(1, chat(1, "A", "1", 0, json!({"@type": "chatTypePrivate", "user_id": 2})));
+    r.until(2, "ready", || r.engine.chats(Filter::All).len() == 1);
+    r.engine.open_chat(1);
+    r.push(1, json!({"@type": "updateNewMessage", "message": photo(10, file(4, "a-small.jpg"), file(5, "a.jpg"))}));
+    r.push(1, json!({"@type": "updateNewMessage", "message": photo(11, file(6, ""), file(7, ""))}));
+    r.until(2, "two photos", || r.engine.messages(1).len() == 2);
+    let old = shown(11).file;
+
+    r.engine.set_network(Network::Wifi);
+    r.engine.set_foreground(true);
+    r.push(1, json!({"@type": "updateConnectionState", "state": {"@type": "connectionStateConnecting"}}));
+    r.until(14, "the engine closing", || r.count("close") == 1);
+    r.push(1, auth("authorizationStateClosed"));
+    r.until(2, "a new client", || r.clients.load(Ordering::SeqCst) == 2);
+
+    // The same numbers, for a sticker and something else.
+    for (id, path) in [(4, "x.webp"), (5, "sticker.webp"), (6, "y.webp"), (7, "z.webp")] {
+        r.push(2, json!({"@type": "updateFile", "file": file(id, path)}));
+    }
+    r.push(2, auth("authorizationStateReady"));
+    r.until(2, "the messages again", || r.count("getMessages") == 1);
+    assert_eq!(shown(10).path.as_deref(), Some("a.jpg"));
+    assert_eq!(shown(10).thumb.as_deref(), Some("a-small.jpg"));
+    assert_eq!((shown(11).path, shown(11).thumb), (None, None));
+    let last = |kind: &str| r.sent.lock().unwrap().iter().rfind(|(_, v)| v["@type"] == kind).unwrap().1.clone();
+    r.engine.download(old);
+    r.until(2, "a download", || last("downloadFile")["file_id"] == 0);
+
+    let ask = last("getMessages");
+    assert_eq!(ask["message_ids"], json!([10, 11]));
+    r.push(2, json!({"@type": "messages", "@extra": ask["@extra"], "messages": [photo(10, file(14, "a-small.jpg"), file(15, "a.jpg")), null, photo(11, file(16, "b-small.jpg"), file(17, ""))]}));
+    r.until(2, "new numbers", || shown(11).thumb.as_deref() == Some("b-small.jpg"));
+    assert_eq!(r.engine.messages(1).len(), 2);
+    assert_eq!(shown(10).path.as_deref(), Some("a.jpg"));
+    r.engine.download(shown(11).file);
+    r.until(2, "TDLib's own number", || last("downloadFile")["file_id"] == 17);
+    r.push(2, json!({"@type": "updateFile", "file": file(17, "b.jpg")}));
+    r.until(2, "the photo", || shown(11).path.as_deref() == Some("b.jpg"));
+}
