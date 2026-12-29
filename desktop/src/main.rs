@@ -139,6 +139,9 @@ fn main() {
             }
         })
         .detach();
+        // macOS ends the program without coming back here. The window is gone by the time this runs.
+        #[cfg(target_os = "macos")]
+        cx.on_app_quit(|_| async { guard::leave() }).detach();
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions { title: Some("TeleLink".into()), ..TitleBar::title_bar_options() }),
             window_bounds: Some(WindowBounds::centered(None, size(px(1180.), px(780.)), cx)),
@@ -148,4 +151,5 @@ fn main() {
         gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| window::TeleLink::new(window, cx))).detach_and_log_err(cx);
         cx.activate(true);
     });
+    guard::leave();
 }

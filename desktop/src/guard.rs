@@ -22,6 +22,17 @@ pub fn harden() {
 #[cfg(not(windows))]
 pub fn harden() {}
 
+/// The last thing the program does. TDLib writes its databases down first. Then the process ends at once: the
+/// usual way out would take TDLib apart while its threads still work, and macOS reports that as a crash.
+pub fn leave() {
+    telelink_core::close_all(std::time::Duration::from_millis(1500));
+    // SAFETY: nothing runs after it.
+    #[cfg(unix)]
+    unsafe {
+        libc::_exit(0)
+    }
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessMitigationPolicy, ProcessImageLoadPolicy};

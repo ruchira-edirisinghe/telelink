@@ -5,8 +5,9 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_double, c_int};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Where requests go and updates come from. Tests replace it.
 pub trait Transport: Send + Sync {
@@ -26,6 +27,28 @@ struct Hub {
 }
 
 static HUB: Mutex<Option<Arc<Hub>>> = Mutex::new(None);
+static LEAVING: AtomicBool = AtomicBool::new(false);
+
+/// Closes the databases of all accounts, at most for `longest`. Nothing can be asked of TDLib after it, so the
+/// process has to end next, and without `exit`: that takes TDLib apart while its threads still work, and they crash.
+pub fn close_all(longest: Duration) -> bool {
+    let Some(hub) = HUB.lock().unwrap_or_else(PoisonError::into_inner).clone() else { return true };
+    let left = || hub.clients.lock().unwrap_or_else(PoisonError::into_inner).keys().copied().collect::<Vec<_>>();
+    if !LEAVING.swap(true, Ordering::SeqCst) {
+        for client in left() {
+            // SAFETY: a constant text, and TDLib copies it.
+            unsafe { (hub.send)(client, c"{\"@type\":\"close\"}".as_ptr()) }
+        }
+    }
+    let start = Instant::now();
+    while !left().is_empty() {
+        if start.elapsed() > longest {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    true
+}
 
 /// One account's connection to the hub.
 pub(crate) struct TdJson {
@@ -93,12 +116,16 @@ impl Transport for TdJson {
     fn new_client(&self) -> i32 {
         // A new client is silent until its first request, so nothing can arrive before it is listed.
         let id = unsafe { (self.hub.create)() };
-        self.hub.clients.lock().unwrap_or_else(PoisonError::into_inner).insert(id, self.out.clone());
+        if !LEAVING.load(Ordering::SeqCst) {
+            self.hub.clients.lock().unwrap_or_else(PoisonError::into_inner).insert(id, self.out.clone());
+        }
         id
     }
 
     fn send(&self, client: i32, request: &Value) {
-        if let Ok(text) = CString::new(request.to_string()) {
+        if let Ok(text) = CString::new(request.to_string())
+            && !LEAVING.load(Ordering::SeqCst)
+        {
             unsafe { (self.hub.send)(client, text.as_ptr()) }
         }
     }
