@@ -17,6 +17,8 @@ pub enum Sheet {
     Message(Box<MessageRow>),
     /// What is behind "More" in its menu.
     MessageMore(Box<MessageRow>),
+    /// The picture that is looked at.
+    Picture(PathBuf),
     /// The chat and the messages.
     Delete(i64, Vec<i64>),
     Forward(i64, Vec<i64>),
@@ -843,6 +845,17 @@ impl TeleLink {
                 self.go_button("Send", cx),
             ],
             Sheet::Sticker(s) => self.sticker_menu(s, cx),
+            Sheet::Picture(path) => {
+                let (copy, save, show) = (path.clone(), path.clone(), path.clone());
+                vec![
+                    self.deed("copy-picture", "copy", "Copy", false, cx, move |this, _, cx| this.copy_picture(copy.clone(), cx)),
+                    self.deed("save-picture", "download-simple", "Save a copy", false, cx, move |this, window, cx| this.save_copy(save.clone(), window, cx)),
+                    self.deed("show-picture", "folder", "Show in its folder", false, cx, move |_, _, cx| {
+                        crate::files::mark_foreign(&show);
+                        cx.reveal_path(&show);
+                    }),
+                ]
+            }
             Sheet::Pack(id) => self.pack_rows(*id, cx),
             Sheet::When => vec![
                 self.deed("silent", "bell-slash", "Send without a sound", false, cx, |this, window, cx| this.send_so(SendOptions { silent: true, ..Default::default() }, window, cx)),

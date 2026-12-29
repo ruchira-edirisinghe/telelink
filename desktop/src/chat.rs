@@ -1581,12 +1581,14 @@ impl TeleLink {
             None => div().size(px(48.)).flex_none().into_any_element(),
         };
         let (saved, shown) = (path.clone(), path.clone());
+        let menu = path.clone().filter(|_| !protected);
         Some(
             div()
                 .id("viewer")
                 .absolute()
                 .inset_0()
                 .occlude()
+                .when_some(menu, |d, path| d.on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, window, cx| this.picture_menu(&path, e.position, window, cx))))
                 .bg(rgba(0x000000E6))
                 .text_color(white())
                 .flex()
@@ -1640,7 +1642,35 @@ impl TeleLink {
         )
     }
 
-    fn save_copy(&mut self, from: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    /// What can be done with an open picture, where the mouse is.
+    fn picture_menu(&mut self, path: &str, at: Point<gpui_kit::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        self.open_sheet(Sheet::Picture(path.into()), window, cx);
+        self.at = Some(at);
+    }
+
+    /// As PNG, which every program takes.
+    pub fn copy_picture(&mut self, from: PathBuf, cx: &mut Context<Self>) {
+        let made = cx.background_executor().spawn(async move {
+            let mut out = std::io::Cursor::new(Vec::new());
+            let read = image::ImageReader::open(from).ok()?.with_guessed_format().ok()?.decode().ok()?;
+            read.write_to(&mut out, image::ImageFormat::Png).ok()?;
+            Some(out.into_inner())
+        });
+        cx.spawn(async move |this, cx| {
+            let made = made.await;
+            let _ = this.update(cx, |this, cx| match made {
+                Some(bytes) => {
+                    cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, bytes)));
+                    this.tell("Picture copied", cx);
+                }
+                None => this.tell("The picture could not be copied.", cx),
+            });
+        })
+        .detach();
+    }
+
+    pub fn save_copy(&mut self, from: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let folder = dirs::download_dir().unwrap_or_else(store::folder);
         let name = from.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "photo.jpg".into());
         let to = cx.prompt_for_new_path(&folder, Some(&name));
@@ -2002,6 +2032,7 @@ impl TeleLink {
                 .absolute()
                 .inset_0()
                 .occlude()
+                .when_some(saved.clone(), |d, path| d.on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, window, cx| this.picture_menu(&path, e.position, window, cx))))
                 .bg(rgba(0x000000E6))
                 .text_color(white())
                 .flex()

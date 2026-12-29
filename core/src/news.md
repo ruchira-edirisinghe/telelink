@@ -4,6 +4,7 @@
 - Updates come right into TeleLink: it shows what is new, loads the new version, checks it and installs it
 - After an update TeleLink shows once what changed. You find it again in Settings, Updates
 - Mark a part of a message with the mouse and copy it
+- A right click on an open picture copies it, saves it or shows it in its folder
 
 ## Fixed
 
