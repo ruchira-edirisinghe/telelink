@@ -15,7 +15,7 @@ use crate::outgoing::{self, dressed, formatted};
 use crate::parse::{self, int, kind, text};
 use crate::spam;
 use crate::settings::{self, Cache, Do, Page, Prefs};
-use crate::supervisor::{Action, Network, Reconnect, Supervisor};
+use crate::supervisor::{Action, Network, Reconnect, SLEPT, Supervisor};
 use crate::tdjson::{TdJson, Transport};
 use crate::updates::{self, Update, UpdateStep};
 use crate::vault;
@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::thread::ThreadId;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 #[derive(Clone, uniffi::Record)]
 pub struct Config {
@@ -371,18 +371,12 @@ impl Engine {
     pub fn set_foreground(&self, on: bool) {
         let now = self.inner.now();
         self.inner.front.store(on, Ordering::Relaxed);
-        let action = {
+        {
             let mut s = lock(&self.inner.supervisor);
-            if on {
-                s.foreground(now)
-            } else {
-                s.background(now);
-                None
-            }
-        };
+            if on { s.foreground(now) } else { s.background() }
+        }
         // Telegram requires the online status to be true only while the app is in use.
         self.inner.option("online", json!({"@type": "optionValueBoolean", "value": on}));
-        self.inner.act(action);
     }
 
     pub fn set_network(&self, network: Network) {
@@ -1233,6 +1227,12 @@ impl Engine {
         *lock(&self.inner.tap) = to;
     }
 
+    /// Lets the waiting for a connection run so many times faster, for tests.
+    #[doc(hidden)]
+    pub fn hurry(&self, pace: u64) {
+        lock(&self.inner.supervisor).pace = pace.max(1);
+    }
+
     pub fn with(config: Config, listener: Arc<dyn Listener>, transport: Option<Box<dyn Transport>>) -> Arc<Self> {
         let client = transport.as_ref().map_or(0, |t| t.new_client());
         let mut state = if config.demo { demo::state(config.account) } else { State::default() };
@@ -1811,6 +1811,7 @@ impl Inner {
     fn run(&self) {
         let _ = self.thread.set(std::thread::current().id());
         let mut since = None;
+        let mut clock = SystemTime::now();
         while !self.stop.load(Ordering::Relaxed) {
             let wait = if since.is_some() { 0.015 } else { 0.25 };
             let update = self.transport.as_ref().and_then(|t| t.receive(wait));
@@ -1821,10 +1822,13 @@ impl Inner {
                 since = None;
                 self.tell_all();
             }
+            // The usual clock stands still while a phone or a computer sleeps, this one does not.
+            let slept = clock.elapsed().is_ok_and(|t| t.as_millis() as u64 >= SLEPT);
+            clock = SystemTime::now();
             let (action, slow) = {
                 let now = self.now();
                 let mut s = lock(&self.supervisor);
-                (s.tick(now), s.slow(now))
+                (if slept { s.woke(now) } else { s.tick(now) }, s.slow(now))
             };
             if self.slow.swap(slow, Ordering::Relaxed) != slow {
                 self.emit(Change::Link);

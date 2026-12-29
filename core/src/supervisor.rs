@@ -4,12 +4,16 @@
 
 use crate::model::Link;
 
-const REOPEN_AT: u64 = 3_000;
-const SWITCH_AT: u64 = 6_000;
-const RESTART_AT: u64 = 12_000;
-/// A short switch to another app leaves the connection alive, so it is kept.
-const STALE_AFTER: u64 = 30_000;
-const MAX_WAIT: u64 = 60_000;
+/// TDLib tries several addresses by itself. Every step here throws those tries away, and with them whatever is
+/// being sent, so a slow network needs time before one is taken.
+const REOPEN_AT: u64 = 20_000;
+const SWITCH_AT: u64 = 40_000;
+const RESTART_AT: u64 = 120_000;
+const MAX_WAIT: u64 = 600_000;
+/// Longer than this without a connection is worth telling.
+const SLOW_AFTER: u64 = 3_000;
+/// The clock went on for so long while the program stood still: the computer or the phone slept.
+pub const SLEPT: u64 = 15_000;
 const LOG_SIZE: usize = 200;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -43,7 +47,6 @@ pub struct Supervisor {
     network: Network,
     link: Link,
     foreground: bool,
-    left_at: Option<u64>,
     /// When the current outage began, for the log and the notice.
     began: Option<u64>,
     /// When the current round of steps began.
@@ -51,6 +54,8 @@ pub struct Supervisor {
     done_in_round: u32,
     rounds: u32,
     step: u32,
+    /// Tests let the time run faster.
+    pub(crate) pace: u64,
     log: Vec<Reconnect>,
 }
 
@@ -60,12 +65,12 @@ impl Default for Supervisor {
             network: Network::Other,
             link: Link::Connecting,
             foreground: false,
-            left_at: None,
             began: None,
             round: 0,
             done_in_round: 0,
             rounds: 0,
             step: 0,
+            pace: 1,
             log: vec![],
         }
     }
@@ -80,41 +85,39 @@ impl Supervisor {
         self.step = 0;
     }
 
-    pub fn foreground(&mut self, now: u64) -> Option<Action> {
-        if self.foreground {
-            return None;
+    /// Coming back never touches a connection. TDLib checks by itself whether it still lives.
+    pub fn foreground(&mut self, now: u64) {
+        if !self.foreground {
+            self.foreground = true;
+            self.wait(now);
         }
-        self.foreground = true;
-        let away = self.left_at.take().map_or(0, |t| now.saturating_sub(t));
-        if away >= STALE_AFTER {
-            // The old connection may look alive and be dead. Do not wait to find out.
-            self.link = Link::Connecting;
-            self.begin(now);
-            return (self.network != Network::None).then_some(Action::Reopen);
-        }
-        if !self.link.is_up() {
-            self.begin(now);
-        }
-        None
     }
 
-    pub fn background(&mut self, now: u64) {
+    pub fn background(&mut self) {
         self.foreground = false;
-        self.left_at = Some(now);
         self.began = None;
     }
 
+    /// After a sleep the connections look alive and are dead. Do not wait to find out.
+    pub fn woke(&mut self, now: u64) -> Option<Action> {
+        self.wait(now);
+        (self.network != Network::None).then_some(Action::Reopen)
+    }
+
+    /// `link` stays what TDLib said last: it keeps quiet about a connection that is back in a moment, so
+    /// waiting for its word after every change would end in tearing down a good one.
     pub fn network(&mut self, now: u64, network: Network) -> Option<Action> {
         self.network = network;
-        self.link = if network == Network::None { Link::Offline } else { Link::Connecting };
-        if network == Network::None {
-            self.began = None;
-            return None;
-        }
-        if self.foreground {
+        self.wait(now);
+        (network != Network::None).then_some(Action::Reopen)
+    }
+
+    /// Starts counting anew if there is something to wait for.
+    fn wait(&mut self, now: u64) {
+        self.began = None;
+        if self.foreground && self.network != Network::None && !self.link.is_up() {
             self.begin(now);
         }
-        Some(Action::Reopen)
     }
 
     pub fn link(&mut self, now: u64, link: Link) {
@@ -141,7 +144,7 @@ impl Supervisor {
         let waited = now.saturating_sub(self.round);
         // Each full round waits twice as long as the one before, so a dead network does not drain the battery.
         let scale = 1u64 << self.rounds.min(3);
-        let at = |t: u64| (t * scale).min(MAX_WAIT);
+        let at = |t: u64| (t * scale).min(MAX_WAIT) / self.pace;
         let action = match self.done_in_round {
             0 if waited >= at(REOPEN_AT) => Action::Reopen,
             1 if waited >= at(SWITCH_AT) => Action::SwitchIp,
@@ -161,7 +164,7 @@ impl Supervisor {
 
     /// The app stays quiet about connecting until it has taken longer than usual.
     pub fn slow(&self, now: u64) -> bool {
-        self.network == Network::None || self.began.is_some_and(|b| now.saturating_sub(b) >= REOPEN_AT)
+        self.network == Network::None || self.began.is_some_and(|b| now.saturating_sub(b) >= SLOW_AFTER)
     }
 
     pub fn log(&self) -> &[Reconnect] {
@@ -180,56 +183,68 @@ mod tests {
     }
 
     #[test]
-    fn escalates_at_3_6_and_12_seconds() {
+    fn gives_a_slow_network_time() {
         let mut s = open();
-        let seen: Vec<_> = (0..=12_000).step_by(250).filter_map(|t| s.tick(t).map(|a| (t, a))).collect();
-        assert_eq!(seen, [(3_000, Action::Reopen), (6_000, Action::SwitchIp), (12_000, Action::Restart)]);
+        let seen: Vec<_> = (0..=120_000).step_by(250).filter_map(|t| s.tick(t).map(|a| (t, a))).collect();
+        assert_eq!(seen, [(20_000, Action::Reopen), (40_000, Action::SwitchIp), (120_000, Action::Restart)]);
     }
 
     #[test]
     fn stops_when_connected_and_logs_the_time() {
         let mut s = open();
-        s.tick(3_000);
-        s.link(3_400, Link::Ready);
-        assert_eq!(s.tick(20_000), None);
-        assert_eq!(s.log(), [Reconnect { took_ms: 3_400, network: Network::Other, step: 1 }]);
+        s.tick(20_000);
+        s.link(21_400, Link::Ready);
+        assert_eq!(s.tick(200_000), None);
+        assert_eq!(s.log(), [Reconnect { took_ms: 21_400, network: Network::Other, step: 1 }]);
     }
 
     #[test]
-    fn network_change_reopens_even_when_the_link_looked_fine() {
+    fn a_new_network_reopens_once_and_a_quiet_return_is_no_outage() {
         let mut s = open();
         s.link(100, Link::Ready);
         assert_eq!(s.network(5_000, Network::Mobile), Some(Action::Reopen));
-        assert_eq!(s.tick(8_000), Some(Action::Reopen));
+        // TDLib was back so fast that it said nothing.
+        assert_eq!(s.tick(500_000), None);
+        assert!(!s.slow(500_000));
+        assert_eq!(s.network(600_000, Network::None), None);
+        assert_eq!(s.network(601_000, Network::Wifi), Some(Action::Reopen));
+        assert_eq!(s.tick(900_000), None);
     }
 
     #[test]
-    fn long_absence_reopens_but_a_quick_switch_does_not() {
+    fn being_away_leaves_the_connection_alone() {
         let mut s = open();
         s.link(100, Link::Ready);
-        s.background(1_000);
-        assert_eq!(s.foreground(11_000), None);
-        s.background(12_000);
-        assert_eq!(s.foreground(112_000), Some(Action::Reopen));
+        s.background();
+        s.foreground(3_600_000);
+        assert_eq!(s.tick(3_900_000), None);
+    }
+
+    #[test]
+    fn a_sleep_reopens() {
+        let mut s = open();
+        s.link(100, Link::Ready);
+        assert_eq!(s.woke(5_000), Some(Action::Reopen));
+        s.network(6_000, Network::None);
+        assert_eq!(s.woke(7_000), None);
     }
 
     #[test]
     fn does_nothing_without_a_network_or_in_the_background() {
         let mut s = open();
         assert_eq!(s.network(1_000, Network::None), None);
-        assert_eq!(s.tick(60_000), None);
-        assert!(s.slow(60_000));
+        assert_eq!(s.tick(900_000), None);
+        assert!(s.slow(900_000));
         let mut s = open();
-        s.background(1_000);
-        assert_eq!(s.tick(60_000), None);
+        s.background();
+        assert_eq!(s.tick(900_000), None);
     }
 
     #[test]
     fn later_rounds_wait_longer() {
         let mut s = open();
-        let restarts: Vec<_> =
-            (0..=200_000).step_by(500).filter(|t| s.tick(*t) == Some(Action::Restart)).collect();
-        assert_eq!(restarts[..3], [12_000, 36_000, 84_000]);
+        let restarts: Vec<_> = (0..=2_000_000).step_by(500).filter(|t| s.tick(*t) == Some(Action::Restart)).collect();
+        assert_eq!(restarts[..3], [120_000, 360_000, 840_000]);
     }
 
     #[test]
