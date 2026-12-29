@@ -1344,7 +1344,8 @@ impl TeleLink {
         };
         let panel = self.picker(cx).map(|d| div().absolute().right_0().bottom(relative(1.)).pb(px(8.)).child(d));
         let commands = self.command_list(cx);
-        let hints = self.hint_list(cx);
+        // While a caption is written, they are shown below it.
+        let hints = if matches!(self.sheet, Some(Sheet::Files(_))) { None } else { self.hint_list(cx) };
         Some(
             div()
                 .relative()

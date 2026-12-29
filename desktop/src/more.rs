@@ -5,6 +5,7 @@ use crate::sheet::{Click, Sheet};
 use crate::style::*;
 use crate::window::*;
 use crate::{chat, files};
+use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use std::collections::HashSet;
@@ -686,11 +687,29 @@ impl TeleLink {
         })
     }
 
+    /// The caption of what is about to be sent, while its sheet is open.
+    fn caption(&self) -> Option<&Entity<InputState>> {
+        self.fields.first().filter(|_| matches!(self.sheet, Some(Sheet::Files(_))))
+    }
+
+    /// The text that is being written, and where in it.
+    fn writing(&self, cx: &App) -> (String, usize) {
+        match self.caption() {
+            Some(f) => {
+                let f = f.read(cx);
+                (f.value().to_string(), f.cursor())
+            }
+            None => {
+                let d = self.draft.read(cx);
+                (d.value().to_string(), d.cursor())
+            }
+        }
+    }
+
     /// Looks for people, tags or emoji for the word before the cursor.
     pub fn hint_typed(&mut self, cx: &App) {
-        let d = self.draft.read(cx);
-        let text = d.value();
-        let word = word_at(&text, d.cursor()).map(|w| w.1.to_owned()).unwrap_or_default();
+        let (text, cursor) = self.writing(cx);
+        let word = word_at(&text, cursor).map(|w| w.1.to_owned()).unwrap_or_default();
         if word != self.x.word {
             self.x.hint = 0;
             self.x.word = word.clone();
@@ -733,18 +752,22 @@ impl TeleLink {
     }
 
     fn take_hint(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        let (all, cursor) = {
-            let d = self.draft.read(cx);
-            (d.value().to_string(), d.cursor())
-        };
+        let (all, cursor) = self.writing(cx);
         if let Some((from, _)) = word_at(&all, cursor) {
             let new = format!("{}{text} {}", &all[..from], &all[cursor..]);
             let at = from + text.len() + 1;
-            self.draft.update(cx, |d, cx| {
-                d.set_value(new, window, cx);
-                d.set_selected_range(at..at, cx);
-                d.focus(window, cx);
-            });
+            match self.caption().cloned() {
+                Some(f) => f.update(cx, |d, cx| {
+                    d.set_value(new, window, cx);
+                    d.set_selected_range(at..at, cx);
+                    d.focus(window, cx);
+                }),
+                None => self.draft.update(cx, |d, cx| {
+                    d.set_value(new, window, cx);
+                    d.set_selected_range(at..at, cx);
+                    d.focus(window, cx);
+                }),
+            }
         }
         self.x.word.clear();
         self.with_chat(|e, id| e.look_for(id, String::new()));

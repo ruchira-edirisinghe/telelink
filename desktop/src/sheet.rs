@@ -131,6 +131,7 @@ impl TeleLink {
         }
         self.x.cards.clear();
         (self.sheet, self.at) = (None, None);
+        self.hint_typed(cx);
         self.next_wish();
         cx.notify();
     }
@@ -238,8 +239,15 @@ impl TeleLink {
             f
         });
         cx.subscribe_in(&field, window, |this, _, e: &InputEvent, window, cx| match e {
-            InputEvent::PressEnter { .. } => this.submit(window, cx),
+            InputEvent::PressEnter { .. } => {
+                if !(matches!(this.sheet, Some(Sheet::Files(_))) && this.hint_key("enter", window, cx)) {
+                    this.submit(window, cx);
+                }
+            }
             InputEvent::Change => {
+                if matches!(this.sheet, Some(Sheet::Files(_))) {
+                    this.hint_typed(cx);
+                }
                 // The last answer of a poll is always an empty one to go on with.
                 if matches!(this.sheet, Some(Sheet::Poll)) && this.fields.len() < 11 && this.fields.last().is_some_and(|f| !f.read(cx).value().is_empty()) {
                     let n = this.fields.len();
@@ -883,6 +891,8 @@ impl TeleLink {
                 if all.len() > 9 {
                     rows.push(self.small(format!("and {} more", all.len() - 9)));
                 }
+                rows.push(self.form_field(0, cx));
+                rows.extend(self.hint_list(cx));
                 if photos > 0 {
                     rows.push(self.flag_row("whole", "Send as files, without making them smaller", self.flag, cx));
                 }
@@ -914,7 +924,6 @@ impl TeleLink {
                     rows.push(self.flag_line(2, "squares-four", "Keep them together", cx));
                 }
                 rows.push(self.flag_line(3, "bell-slash", "Send without a sound", cx));
-                rows.push(self.form_field(0, cx));
                 rows.push(self.go_button("Send", cx));
                 rows
             }

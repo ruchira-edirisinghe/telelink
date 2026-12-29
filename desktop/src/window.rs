@@ -410,6 +410,7 @@ impl TeleLink {
             if this.locked() {
                 return;
             }
+            let caption = matches!(this.sheet, Some(Sheet::Files(_))) && this.fields.first().is_some_and(|f| f.focus_handle(cx).is_focused(window));
             let writing = this.draft.focus_handle(cx).is_focused(window);
             let keys = e.keystroke.modifiers;
             match e.keystroke.key.as_str() {
@@ -425,7 +426,7 @@ impl TeleLink {
                     };
                     this.wrap(sign, window, cx);
                 }
-                "escape" | "up" | "down" | "tab" if writing && this.hint_key(&e.keystroke.key, window, cx) => {}
+                "escape" | "up" | "down" | "tab" if (writing || caption) && this.hint_key(&e.keystroke.key, window, cx) => {}
                 "escape" if this.draft.focus_handle(cx).is_focused(window) && this.command_key("escape", window, cx) => {}
                 "escape" => this.back(window, cx),
                 key @ ("up" | "down" | "tab") if this.draft.focus_handle(cx).is_focused(window) => drop(this.command_key(key, window, cx)),
