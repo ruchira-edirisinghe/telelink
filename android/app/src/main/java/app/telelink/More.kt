@@ -485,7 +485,7 @@ fun wordAt(text: String, cursor: Int): Pair<Int, String>? {
 }
 
 @Composable
-fun Hints(store: Store, modifier: Modifier, take: (String) -> Unit) = LazyColumn(modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(look.solid).heightIn(max = 260.dp)) {
+fun Hints(store: Store, modifier: Modifier, fill: androidx.compose.ui.graphics.Color = look.solid, take: (String) -> Unit) = LazyColumn(modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(fill).heightIn(max = 260.dp)) {
     items(store.hints) { h ->
         Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { take(h.text) }.heightIn(min = 50.dp).padding(16.dp, 6.dp), Arrangement.spacedBy(11.dp), Alignment.CenterVertically) {
             if (h.userId != 0L) Face(h.userId, h.title, store.person(h.userId)?.avatar, 34.dp)

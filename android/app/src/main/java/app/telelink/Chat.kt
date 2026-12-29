@@ -699,7 +699,7 @@ private fun ColumnScope.Attach(store: Store, chat: uniffi.telelink_core.ChatRow,
         return
     }
     if (busy) { SheetTitle("One moment"); Txt("Getting it ready to send.", Modifier.padding(6.dp), color = look.muted); return }
-    if (ready.isNotEmpty()) return Ready(ready, kinds, raw, { raw = it }, chat.kind == ChatKind.PERSON) { caption, together, how -> send(ready, kinds, caption, raw, together, how) }
+    if (ready.isNotEmpty()) return Ready(store, chat, ready, kinds, raw, { raw = it }) { caption, together, how -> send(ready, kinds, caption, raw, together, how) }
     val pick = { media.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
     val ways = listOf(
         Way(R.drawable.ic_map_pin_fill, "Location") { place.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) },
@@ -714,8 +714,14 @@ private fun ColumnScope.Attach(store: Store, chat: uniffi.telelink_core.ChatRow,
 /** The last look at pictures and files before they are sent. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun ColumnScope.Ready(all: List<File>, kinds: List<String>, raw: Boolean, plain: (Boolean) -> Unit, person: Boolean, send: (String, Boolean, SendOptions) -> Unit) {
-    var caption by remember { mutableStateOf("") }
+private fun ColumnScope.Ready(store: Store, chat: uniffi.telelink_core.ChatRow, all: List<File>, kinds: List<String>, raw: Boolean, plain: (Boolean) -> Unit, send: (String, Boolean, SendOptions) -> Unit) {
+    val person = chat.kind == ChatKind.PERSON
+    var words by remember { mutableStateOf(TextFieldValue("")) }
+    val caption = words.text
+    // The field below the sheet asks for its own word, so only what is asked here is shown here.
+    val word = if (words.selection.collapsed) wordAt(caption, words.selection.min) else null
+    LaunchedEffect(word?.second) { store.lookFor(chat.id, word?.second.orEmpty()) }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { store.lookFor(chat.id, "") } }
     var hide by remember { mutableStateOf(false) }
     var above by remember { mutableStateOf(false) }
     var together by remember { mutableStateOf(true) }
@@ -736,7 +742,15 @@ private fun ColumnScope.Ready(all: List<File>, kinds: List<String>, raw: Boolean
             }
         }
     }
-    FormField("Add a caption", caption) { caption = it }
+    Field(
+        words, "Add a caption", Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(look.muted.copy(alpha = .14f)), lines = 5,
+        keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+    ) { words = it }
+    // Below the field, which would go behind the keyboard otherwise.
+    if (word != null && store.hints.isNotEmpty()) Hints(store, Modifier.arrive(), look.accent.copy(alpha = .1f)) { new ->
+        words = TextFieldValue(caption.replaceRange(word.first, words.selection.min, "$new "), TextRange(word.first + new.length + 1))
+        store.lookFor(chat.id, "")
+    }
     if (kinds.any { it.startsWith("image/") }) SwitchRow(R.drawable.ic_file, "Send as files, without making them smaller", raw) { plain(!raw) }
     if (!raw && pictures) {
         SwitchRow(R.drawable.ic_eye_slash, "Hide as a spoiler", hide) { hide = !hide }
