@@ -50,6 +50,8 @@ pub struct Extras {
     /// Where the press was that closed the panel with the emoji.
     pub shut_at: Option<Point<gpui_kit::Pixels>>,
     pub picked: Option<Picked>,
+    /// What is behind the paperclip.
+    pub shelf: crate::attach::Shelf,
 }
 
 /// Words of a message that are marked with the mouse.

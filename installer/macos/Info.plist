@@ -34,6 +34,12 @@
 		<key>x86_64</key>
 		<string>12.0</string>
 	</dict>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>TeleLink shows your newest pictures and files there when you want to send one.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>TeleLink shows your newest pictures and files there when you want to send one.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>TeleLink shows your newest files there when you want to send one.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>The people you call see you while your camera is on.</string>
 	<key>NSHighResolutionCapable</key>

@@ -148,6 +148,7 @@ impl TeleLink {
         let mut want: Vec<(String, String, bool)> = Vec::new();
         let mut add = |label: &str, value: &str| want.push((label.into(), value.into(), false));
         match &sheet {
+            Sheet::Attach => self.open_shelf(cx),
             Sheet::Forward(..) | Sheet::Contact => add("Find a chat", ""),
             Sheet::Reactions(_) => add("Search", ""),
             Sheet::Remind(..) => add("Year-month-day hour:minute", &(Local::now() + chrono::Duration::hours(1)).format(DATE).to_string()),
@@ -508,6 +509,7 @@ impl TeleLink {
         let p = self.p;
         let menu = self.at;
         let rows = self.sheet_rows(&sheet, cx);
+        let foot = matches!(sheet, Sheet::Attach).then(|| self.shelf_foot(cx));
         // The reactions stand on their own over the menu, and open to a large plate with all of them.
         let above = match &sheet {
             Sheet::Message(m) if menu.is_some() && self.engine.as_ref().and_then(|e| e.chat(m.chat_id)).is_some_and(|c| c.secret.is_none()) => Some(self.quick_reactions(m, cx)),
@@ -538,11 +540,11 @@ impl TeleLink {
                 ))
                 .into_any_element(),
             None => {
-                let shell = shell.relative().w(px(430.)).max_w(room.width - px(32.)).child(
+                let shell = shell.relative().w(px(if foot.is_some() { crate::attach::WIDE } else { 430. })).max_w(room.width - px(32.)).child(
                     // The short bar that says it can be put away.
                     div().flex_none().pt(px(9.)).flex().justify_center().child(div().w(px(38.)).h(px(4.)).rounded_full().bg(alpha(p.muted, 0.4))),
                 );
-                let shell = shell.child(list.max_h(room.height * 0.78));
+                let shell = shell.child(list.when(foot.is_some(), |d| d.min_h(px(290.))).max_h(room.height * if foot.is_some() { 0.62 } else { 0.78 })).children(foot);
                 let shell = if motion {
                     shell.with_animation(("up", key), Animation::new(Duration::from_millis(300)), |s, t| s.top(px((1. - over(t)) * 260.)).opacity((t * 3.).min(1.))).into_any_element()
                 } else {
@@ -771,46 +773,7 @@ impl TeleLink {
                     self.deed("stay", "x", "Cancel", false, cx, |_, _, _| {}),
                 ]
             }
-            Sheet::Attach => {
-                let tile = |id: &'static str, picture: &str, name: &'static str| {
-                    self.tap(id, name)
-                        .w(px(100.))
-                        .py(px(10.))
-                        .rounded(px(20.))
-                        .hover(|s| s.bg(alpha(p.accent, 0.1)))
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(px(7.))
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(div().size(px(54.)).rounded_full().bg(alpha(p.accent, 0.16)).flex().items_center().justify_center().child(icon(picture, p.accent, 25.)))
-                        .child(name)
-                };
-                let choose = |whole: bool, cx: &mut Context<Self>| -> Click {
-                    Box::new(cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| {
-                        this.close_sheet(cx);
-                        this.choose_files(whole, window, cx);
-                    }))
-                };
-                vec![
-                    self.title("Send"),
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .justify_center()
-                        .child(tile("send-photo", "image-fill", "Photos").on_click(choose(false, cx)))
-                        .child(tile("send-video", "video-camera-fill", "Videos").on_click(choose(false, cx)))
-                        .child(tile("send-music", "music-note-fill", "Music").on_click(choose(false, cx)))
-                        .child(tile("send-file", "file-fill", "Files").on_click(choose(true, cx)))
-                        .child(tile("send-place", "map-pin-fill", "Location").on_click(to(Sheet::Place, cx)))
-                        .child(tile("send-contact", "user", "Contact").on_click(to(Sheet::Contact, cx)))
-                        .child(tile("send-poll", "chart-bar-horizontal", "Poll").on_click(to(Sheet::Poll, cx)))
-                        .child(tile("send-quick", "lightning-fill", "Quick reply").on_click(to(Sheet::Quick, cx)))
-                        .into_any_element(),
-                    self.small("You can also drop files on the chat or paste a picture. Links and articles: paste the address, a preview is added by itself."),
-                ]
-            }
+            Sheet::Attach => self.shelf_rows(cx),
             Sheet::Poll => {
                 let many = self.flag;
                 let mut rows = vec![self.title("New poll")];
