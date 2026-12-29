@@ -96,6 +96,8 @@ class Store(private val app: Application) {
     private var net = Net.OTHER
 
     private val folder = app.filesDir.resolve("telegram").path
+    /** Where Telegram's files of the open account lie. The core counts the folders from the second account on. */
+    fun home() = java.io.File(if (account > 0) "$folder-${account + 1}" else folder)
     /** The API details of the user's own Telegram app. Without them only the sample chats can be shown. */
     var api by mutableStateOf(runCatching { keptApi(folder, DatabaseKey.get(app)) }.getOrNull()); private set
     /** The open page of the guide to these details. Kept, because Android may close the app while the browser is in front. */

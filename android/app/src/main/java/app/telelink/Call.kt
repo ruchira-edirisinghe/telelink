@@ -374,7 +374,7 @@ private fun SelfView(width: Float, height: Float, front: Boolean, bars: Boolean,
 }
 
 @Composable
-private fun Camera(front: Boolean, live: CallEngine?) {
+internal fun Camera(front: Boolean, live: CallEngine?) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val view = remember {
