@@ -390,7 +390,7 @@ impl TeleLink {
         // Before the message field gets the key: it would copy what is marked there, which is nothing.
         let me = cx.entity().downgrade();
         cx.intercept_keystrokes(move |e, _, cx| {
-            let Some(words) = me.read_with(cx, |this, _| this.x.picked.as_ref().map(|p| p.words.clone())).ok().flatten().filter(|w| !w.is_empty()) else { return };
+            let Some(words) = me.read_with(cx, |this, _| this.x.picked.as_ref().filter(|_| !this.locked()).map(|p| p.words.clone())).ok().flatten().filter(|w| !w.is_empty()) else { return };
             let keys = e.keystroke.modifiers;
             if e.keystroke.key == "c" && !keys.shift && !keys.alt && keys.secondary(cx) {
                 cx.write_to_clipboard(ClipboardItem::new_string(words));
