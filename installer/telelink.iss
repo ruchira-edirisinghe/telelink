@@ -104,6 +104,8 @@ Name: "{autodesktop}\{#Name}"; Filename: "{app}\telelink.exe"; AppUserModelID: "
 
 [Run]
 Filename: "{app}\telelink.exe"; Description: "{cm:LaunchProgram,{#Name}}"; Flags: nowait postinstall skipifsilent
+; An update from inside the app is silent, and the app comes back by itself.
+Filename: "{app}\telelink.exe"; Flags: nowait; Check: FromApp
 
 [Registry]
 ; Written by the app itself for its notifications.
@@ -280,6 +282,11 @@ begin
   end;
   if Page = wpReady then PlaceReady;
   if Page = wpFinished then PlaceFinished;
+end;
+
+function FromApp: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:OPEN|0}') = '1');
 end;
 
 // The app is closed by now, AppMutex sees to that. What still runs only waits between an AI assistant and

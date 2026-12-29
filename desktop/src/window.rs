@@ -676,6 +676,7 @@ impl TeleLink {
             Change::Login => {
                 self.fresh();
                 self.paint(window, cx);
+                self.show_news();
                 self.answer.update(cx, |a, cx| {
                     a.set_value("", window, cx);
                     if e.login() != Login::Ready {
@@ -747,7 +748,9 @@ impl TeleLink {
             Change::Said { text } => self.tell(text, cx),
             Change::Browse { url } => crate::files::open_link(&url, cx),
             Change::LookForUpdate => self.ask_for_update(cx),
-            Change::Update { version } => crate::alert::show(format!("TeleLink {version} is here"), "Open TeleLink to download it. Your chats stay as they are.".into(), false),
+            Change::GetUpdate => self.get_update(cx),
+            Change::News { mine } => (self.sheet, self.at) = (Some(Sheet::News(mine)), None),
+            Change::Update { version } => crate::alert::show(format!("TeleLink {version} is here"), "Open TeleLink to see what is new and to get it.".into(), false),
             Change::Commands { chat_id } if self.open == Some(chat_id) => self.commands = e.commands(chat_id),
             Change::Web { url } => (self.sheet, self.at) = (Some(Sheet::Leaving(url)), None),
             Change::Call => self.call_changed(window, cx),

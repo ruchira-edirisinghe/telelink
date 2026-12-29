@@ -98,6 +98,9 @@ pub enum Do {
     TryCall,
     /// Asks whether there is a newer version.
     Look,
+    GetUpdate,
+    /// What is new in this version, or in the newer one.
+    News(bool),
     /// Opens another page.
     Go(String),
     Say(String),
@@ -803,12 +806,21 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
             };
             let mut all = vec![section("", "", vec![
                 row("version", "Your version", crate::updates::MINE, "info", RowKind::Info),
+                action("news/mine", "What is new in this version", "", "sparkle", "", false),
                 action("look-for-update", "Search for updates", said, "magnifying-glass", "", false),
             ])];
             if let Some(u) = new {
-                all.insert(0, section("New", "Your chats and settings stay when you install it over this one.", vec![
-                    tinted(1, link(&format!("open:{}", u.file), &format!("Download TeleLink {}", u.version), "Opens in your browser", "download-simple")),
-                    link(&format!("open:{}", u.page), "What is new", "", "article"),
+                use crate::updates::UpdateStep;
+                let (title, detail) = match crate::updates::step() {
+                    UpdateStep::Idle if u.digest.is_empty() => (format!("Download TeleLink {}", u.version), "Opens in your browser".to_owned()),
+                    UpdateStep::Idle => (format!("Download TeleLink {}", u.version), format!("{} MB", u.size.div_ceil(1_000_000))),
+                    UpdateStep::Loading { percent } => (format!("Loading TeleLink {}", u.version), format!("{percent} percent")),
+                    UpdateStep::Ready => (format!("Install TeleLink {}", u.version), "TeleLink closes for a moment".to_owned()),
+                    UpdateStep::Failed { why } => ("Try the download again".to_owned(), why),
+                };
+                all.insert(0, section("New", "Your chats and settings stay as they are.", vec![
+                    tinted(1, action("get-update", &title, detail, "download-simple", "", false)),
+                    action("news/next", "What is new", u.notes.iter().find(|n| !n.title).map(|n| n.short.clone()).unwrap_or_default(), "article", "", false),
                 ]));
             }
             all.push(section("", "Once a day TeleLink asks GitHub for the newest version. Nothing about you or your chats is sent.", vec![toggle("pref/updates", "Tell me about new versions", "", on("updates"))]));
@@ -1081,6 +1093,8 @@ pub fn change(id: &str, values: &[String], state: &State, cache: &Cache, prefs: 
             one(json!({"@type": "setReactionNotificationSettings", "notification_settings": s}))
         }
         ["look-for-update"] => Do::Look,
+        ["get-update"] => Do::GetUpdate,
+        ["news", which] => Do::News(*which == "mine"),
         ["clear-calls"] => one(json!({"@type": "deleteAllCallMessages", "revoke": false})),
         ["clear-stickers"] => one(json!({"@type": "clearRecentStickers", "is_attached": false})),
         ["clear-contacts"] => one(ask("clearImportedContacts")),

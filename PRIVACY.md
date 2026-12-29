@@ -66,7 +66,7 @@ TeleLink on Android can let an assistant answer for you without a computer. **Th
 
 ## New versions
 
-Once a day, and when you choose **Settings, Updates, Search for updates**, TeleLink asks GitHub which version is the newest. The question holds nothing about you, your account or your chats. As with every connection, GitHub sees your IP address, and [its privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) applies. Switch off **Tell me about new versions** and TeleLink only asks when you want it. Nothing is downloaded or installed by itself.
+Once a day, and when you choose **Settings, Updates, Search for updates**, TeleLink asks GitHub which version is the newest. The question holds nothing about you, your account or your chats. As with every connection, GitHub sees your IP address, and [its privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) applies. Switch off **Tell me about new versions** and TeleLink only asks when you want it. Nothing is downloaded or installed by itself. When you choose **Download**, TeleLink loads the new version from GitHub and checks it against the checksum published there. It is installed when you choose **Install**.
 
 ## Links
 

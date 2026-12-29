@@ -19,6 +19,9 @@ android {
         targetSdk = 36
         versionCode = 8
         versionName = "0.2.1"
+        // Google Play brings its own updates and does not allow an app to install others.
+        val forPlay = gradle.startParameter.taskNames.any { it.contains("bundle", ignoreCase = true) }
+        manifestPlaceholders["newVersions"] = "android.permission." + if (forPlay) "INTERNET" else "REQUEST_INSTALL_PACKAGES"
     }
     // The same app twice: `high` with everything on, and `low` for small and older phones, 32-bit ones too.
     flavorDimensions += "power"

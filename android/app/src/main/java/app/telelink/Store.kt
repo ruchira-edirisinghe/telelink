@@ -57,7 +57,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import org.json.JSONObject
 import uniffi.telelink_core.Network as Net
+import uniffi.telelink_core.UpdateStep
 import uniffi.telelink_core.keepApi
+import uniffi.telelink_core.updateFits
 import uniffi.telelink_core.keptApi
 import uniffi.telelink_mcp.Changed
 import uniffi.telelink_mcp.Helper
@@ -433,6 +435,7 @@ class Store(private val app: Application) {
         when (change) {
             is Change.Login -> {
                 login = e.login()
+                showNews(e)
                 if (login == Login.Ready && !demo) Stay.update(app, this)
                 if (login == Login.LoggedOut) {
                     pages.clear()
@@ -461,6 +464,8 @@ class Store(private val app: Application) {
             is Change.Copy -> copy(change.text, change.said)
             is Change.Browse -> browse(change.url)
             is Change.LookForUpdate -> askForUpdate(e)
+            is Change.GetUpdate -> getUpdate()
+            is Change.News -> news = change.mine
             is Change.Update -> { alerts.newVersion(change.version); changed() }
             is Change.Effect -> if (change.chatId == open?.id && !locked && front) play(change)
             is Change.Choices -> chosen++
@@ -973,7 +978,86 @@ class Store(private val app: Application) {
         return out.toByteArray()
     }
     val update: uniffi.telelink_core.Update? get() = known("update") { it.updateCard() }
-    fun getUpdate(u: uniffi.telelink_core.Update) = browse(u.file)
+    /** Loads the new version, or installs it once it is here. */
+    fun getUpdate() {
+        val e = engine ?: return
+        val u = e.update() ?: return
+        // Google Play brings its own, and a release without a checksum has to be looked at by a person.
+        if (fromPlay || u.digest.isEmpty() || u.size == 0uL) { browse(if (fromPlay) u.page else u.file); return }
+        val file = java.io.File(app.cacheDir, "update/${u.file.substringAfterLast('/')}")
+        when (e.updateStep()) {
+            is UpdateStep.Loading -> return
+            is UpdateStep.Ready -> if (file.exists()) { install(file); return }
+            else -> {}
+        }
+        e.setUpdateStep(UpdateStep.Loading(0u))
+        kotlin.concurrent.thread {
+            val why = runCatching { load(e, u, file) }.getOrElse { "The connection was lost. What is here already is kept." }
+            e.setUpdateStep(if (why == null) UpdateStep.Ready else UpdateStep.Failed(why))
+            if (why == null) main.post { if (front) install(file) }
+        }
+    }
+    /** What went wrong, or nothing. What was loaded before an interruption is kept and used. */
+    private fun load(e: Engine, u: uniffi.telelink_core.Update, file: java.io.File): String? {
+        if (updateFits(file.path, u.digest)) return null
+        val half = java.io.File(file.path + ".part")
+        // Older versions are of no use any more.
+        file.parentFile?.listFiles()?.filter { it != half }?.forEach { it.delete() }
+        file.parentFile?.mkdirs()
+        val size = u.size.toLong()
+        var tries = 0
+        while (half.length() < size) {
+            val before = half.length()
+            runCatching { more(e, u.file, half, size) }
+            if (half.length() > before) tries = 0 else if (++tries > 4) return "The connection was lost. What is here already is kept."
+            if (half.length() < size) Thread.sleep(1500)
+        }
+        if (!updateFits(half.path, u.digest)) { half.delete(); return "The file was damaged on its way, so it was thrown away." }
+        return if (half.renameTo(file)) null else "TeleLink could not write to its folder."
+    }
+    private fun more(e: Engine, from: String, half: java.io.File, size: Long) {
+        val c = java.net.URL(from).openConnection() as javax.net.ssl.HttpsURLConnection
+        c.connectTimeout = 20_000
+        c.readTimeout = 30_000
+        c.setRequestProperty("User-Agent", "TeleLink")
+        c.setRequestProperty("Accept-Encoding", "identity")
+        if (half.length() > 0) c.setRequestProperty("Range", "bytes=${half.length()}-")
+        try {
+            val on = c.responseCode == 206
+            if (!on && c.responseCode != 200) return
+            c.inputStream.use { from ->
+                java.io.FileOutputStream(half, on).use { to ->
+                    var here = if (on) half.length() else 0L
+                    val some = ByteArray(65_536)
+                    while (here < size) {
+                        val n = from.read(some, 0, minOf(some.size.toLong(), size - here).toInt())
+                        if (n < 0) break
+                        to.write(some, 0, n)
+                        here += n
+                        e.setUpdateStep(UpdateStep.Loading((here * 100 / size).toInt().coerceAtMost(99).toUByte()))
+                    }
+                }
+            }
+        } finally { c.disconnect() }
+    }
+    /** Android asks the user, and checks that the new version comes from the same maker. */
+    private fun install(file: java.io.File) {
+        val at = androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.files", file)
+        val go = android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(at, "application/vnd.android.package-archive")
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (runCatching { app.startActivity(go) }.isFailure) problem = "This phone could not open the new version."
+    }
+    val updateStep: UpdateStep get() = known("update-step") { it.updateStep() } ?: UpdateStep.Idle
+    /** The newer version, also when its card was put away. */
+    val newer: uniffi.telelink_core.Update? get() = known("newer") { it.update() }
+    /** What is new: in this version, or in the newer one. */
+    var news by mutableStateOf<Boolean?>(null)
+    private fun showNews(e: Engine) {
+        if (e.login() != Login.Ready) return
+        val waits = e.newsWaits()
+        e.newsShown()
+        if (waits) { news = true; java.io.File(app.cacheDir, "update").deleteRecursively() }
+    }
     fun hideUpdate() { engine?.hideUpdateCard(); changed() }
 
     fun everyChat() = engine?.chats(Filter.All).orEmpty()

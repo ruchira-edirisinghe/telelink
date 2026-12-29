@@ -17,7 +17,7 @@ use crate::spam;
 use crate::settings::{self, Cache, Do, Page, Prefs};
 use crate::supervisor::{Action, Network, Reconnect, Supervisor};
 use crate::tdjson::{TdJson, Transport};
-use crate::updates::{self, Update};
+use crate::updates::{self, Update, UpdateStep};
 use crate::vault;
 use crate::wallpaper::{self, Wallpaper};
 use serde_json::{Value, json};
@@ -1022,6 +1022,8 @@ impl Engine {
             Do::LogOut => self.log_out(),
             Do::TryCall => self.inner.try_call(),
             Do::Look => self.look_for_update(),
+            Do::GetUpdate => self.inner.emit(Change::GetUpdate),
+            Do::News(mine) => self.inner.emit(Change::News { mine }),
             Do::Ask(requests) => {
                 for request in requests {
                     let page = page.clone();
@@ -1057,7 +1059,14 @@ impl Engine {
         me.keep_pref("update-looked".into(), demo::now().to_string());
         let found = updates::read(&answer, &ending);
         lock(&me.state).looking = if found.is_some() { Looking::No } else { Looking::Failed };
-        if let Some((version, file)) = found {
+        if let Some(updates::Release { version, file, size, digest, notes }) = found {
+            if self.pref("update-version".into()) != version && !matches!(updates::step(), UpdateStep::Loading { .. }) {
+                // What was loaded before is older now.
+                updates::go_to(UpdateStep::Idle);
+            }
+            me.keep_pref("update-size".into(), size.to_string());
+            me.keep_pref("update-digest".into(), digest);
+            me.keep_pref("update-notes".into(), serde_json::to_string(&notes).unwrap_or_default());
             me.keep_pref("update-version".into(), version.clone());
             me.keep_pref("update-file".into(), file);
             if updates::known(&lock(&me.prefs)).is_some() && self.pref("update-told".into()) != version {
@@ -1071,6 +1080,29 @@ impl Engine {
     /// The newer version, once one was found.
     pub fn update(&self) -> Option<Update> {
         updates::known(&lock(&self.inner.prefs))
+    }
+
+    pub fn update_step(&self) -> UpdateStep {
+        updates::step()
+    }
+
+    /// The app loads the file and says here how far it is.
+    pub fn set_update_step(&self, step: UpdateStep) {
+        if updates::go_to(step) {
+            self.inner.emit(Change::Settings);
+        }
+    }
+
+    /// Whether this version is new to the user and what changed has not been shown yet.
+    pub fn news_waits(&self) -> bool {
+        let seen = self.pref("news-seen".into());
+        // Versions before 0.2.2 did not write down which one was there.
+        let before = !matches!(seen.as_str(), "" | "0") || !matches!(self.pref("update-looked".into()).as_str(), "" | "0");
+        !self.inner.config.demo && self.login() == Login::Ready && before && seen != updates::MINE
+    }
+
+    pub fn news_shown(&self) {
+        self.inner.keep_pref("news-seen".into(), updates::MINE.into());
     }
 
     /// The same, until the user put the card about it away.

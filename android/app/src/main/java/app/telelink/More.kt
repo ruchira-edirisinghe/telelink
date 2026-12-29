@@ -139,6 +139,7 @@ fun Overlays(store: Store) {
         SheetRow(R.drawable.ic_x, "Cancel") { store.invited = null }
     }
     PackSheet(store)
+    News(store)
     StatusSheet(store)
     WaitSheet(store)
     Knocking(store)
