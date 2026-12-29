@@ -79,18 +79,28 @@ fn spots(text: &str, spans: &[Span]) -> Vec<(Range<usize>, Mark)> {
     spans.iter().map(|s| (at(s.start)..at(s.end), s.mark.clone())).filter(|(r, _)| r.start < r.end).collect()
 }
 
-/// How large an emoji is next to the letters, and the space of that width it stands in.
+/// How large an emoji is next to the letters.
 const EMOJI: f32 = 1.25;
-const ROOM: &str = "\u{2003}\u{2005}";
+
+/// The space an emoji stands in. `wide` tells how wide a text is next to the size of the letters. The first two
+/// are exactly right, but only if the font has them: the computer takes missing ones from a font of its own, and
+/// there they can be much narrower.
+pub fn room_for_emoji(wide: impl Fn(&str) -> f32) -> String {
+    let mut room = String::from("\u{2003}\u{2005}");
+    while wide(&room) < EMOJI - 0.01 && room.chars().count() < 12 {
+        room.push('\u{2005}');
+    }
+    room
+}
 
 /// Puts space where pictures will stand. Also returns where every one of them was and is now.
-fn with_room<T>(text: &str, pictures: &mut [(Range<usize>, T)]) -> (String, Vec<(Range<usize>, Range<usize>)>) {
+fn with_room<T>(text: &str, room: &str, pictures: &mut [(Range<usize>, T)]) -> (String, Vec<(Range<usize>, Range<usize>)>) {
     pictures.sort_by_key(|p| p.0.start);
     let (mut out, mut spots, mut at) = (String::with_capacity(text.len() + 32), Vec::with_capacity(pictures.len()), 0);
     for (r, _) in pictures.iter() {
         out += &text[at..r.start];
-        spots.push((r.clone(), out.len()..out.len() + ROOM.len()));
-        out += ROOM;
+        spots.push((r.clone(), out.len()..out.len() + room.len()));
+        out += room;
         at = r.end;
     }
     out += &text[at..];
@@ -242,7 +252,7 @@ impl TeleLink {
         }
         looks.extend(covers.iter().map(|c| (c.clone(), HighlightStyle { fade_out: Some(1. - bared), ..Default::default() })));
         acts.retain(|(r, a)| *a == Act::Bare || !covers.iter().any(|c| touches(c, r)));
-        let (whole, spots) = with_room(text, &mut pictures);
+        let (whole, spots) = with_room(text, &self.stand, &mut pictures);
         let moved = |r: &Range<usize>| shifted(&spots, r.start)..shifted(&spots, r.end);
         let looks = looks.into_iter().map(|(r, s)| (moved(&r), s)).collect();
         let covers: Vec<Range<usize>> = covers.iter().map(moved).collect();
@@ -801,6 +811,18 @@ mod tests {
         let spans = [Span { start: 6, end: 9, mark: Mark::Bold }, Span { start: 11, end: 12, mark: Mark::Italic }, Span { start: 90, end: 99, mark: Mark::Code }];
         let all: Vec<&str> = spots(text, &spans).into_iter().map(|(r, _)| &text[r]).collect();
         assert_eq!(all, ["Ann", "é"]);
+    }
+
+    #[test]
+    fn an_emoji_gets_the_room_it_needs() {
+        // Fonts that have the wide spaces, and one from which the computer takes narrow ones.
+        let right = |t: &str| t.chars().map(|c| if c == '\u{2003}' { 1. } else { 0.25 }).sum::<f32>();
+        let narrow = |t: &str| t.chars().count() as f32 * 0.278;
+        assert_eq!(room_for_emoji(right), "\u{2003}\u{2005}");
+        let room = room_for_emoji(narrow);
+        assert!((EMOJI..EMOJI + 0.278).contains(&narrow(&room)), "{}", narrow(&room));
+        // A font that tells nothing does not keep it busy.
+        assert!(room_for_emoji(|_| 0.).chars().count() <= 12);
     }
 
     #[test]
