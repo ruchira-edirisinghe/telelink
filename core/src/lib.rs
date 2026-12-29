@@ -28,7 +28,7 @@ pub use apikey::{ApiCheck, ApiKey, ApiStep, ApiValue, api_steps, check_api, forg
 pub use engine::{Answer, Config, Engine, Found, Listener, Pixels, Setup, UpdateTap, veiled};
 pub use emoji::{Emoji, EmojiGroup, EmojiSpot, emoji_groups, emoji_in, find_emoji};
 pub use film::{Film, film};
-pub use look::{Colors, Theme, contrast, plain_theme};
+pub use look::{Colors, Official, Theme, contrast, plain_theme};
 pub use model::*;
 pub use report::{ReportOption, ReportStep, report_request, report_step};
 pub use safety::{paper, safe_link};

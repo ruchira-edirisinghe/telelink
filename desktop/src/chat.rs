@@ -1728,7 +1728,7 @@ impl TeleLink {
                 .on_click(self.to_card(if group { format!("chat/{id}") } else { format!("person/{user}") }, cx))
                 .into_any_element(),
             self.line("profile-notify", "bell", "Notifications", false).child(icon("caret-right", p.muted, 13.)).on_click(self.to_card(format!("notify/{id}"), cx)).into_any_element(),
-            self.line("profile-tags", "tag", if chat.tags.is_empty() { "Add tags" } else { "Tags" }, false).children(self.tag_marks(&chat.tags)).on_click(sheet(Sheet::Tags(id), cx)).into_any_element(),
+            self.line("profile-tags", "tag", if chat.tags.is_empty() { "Add tags" } else { "Tags" }, false).children(self.tag_marks(&chat.tags, None)).on_click(sheet(Sheet::Tags(id), cx)).into_any_element(),
         ];
         if mine {
             lines.drain(..2);
