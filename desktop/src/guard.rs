@@ -46,3 +46,80 @@ mod tests {
         assert!(ok != 0 && now & 0b111 == 0b111, "{now:b}");
     }
 }
+
+#[cfg(all(test, unix))]
+mod ending {
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+    use telelink_core::supervisor::Network;
+    use telelink_core::{Change, Config, Engine, Listener, Login};
+
+    struct Quiet;
+
+    impl Listener for Quiet {
+        fn changed(&self, _: Change) {}
+    }
+
+    fn open(folder: &Path, account: u8) -> Arc<Engine> {
+        let engine = Engine::new(
+            Config {
+                demo: false,
+                // Not a real ID. TDLib checks it with Telegram only after a phone number is sent.
+                api_id: 1,
+                api_hash: "not-a-real-hash".into(),
+                data_dir: folder.to_string_lossy().into_owned(),
+                account,
+                key: "bm90LWEtcmVhbC1rZXk=".into(),
+                tdlib_path: std::env::var("TDJSON").expect("set TDJSON"),
+                device: "Test".into(),
+                system: "Test".into(),
+                version: "0".into(),
+            },
+            Arc::new(Quiet),
+        );
+        engine.set_network(Network::None);
+        engine
+    }
+
+    /// Longer than TDLib is ever asked to wait for an update, so a thread that is left inside it wakes up.
+    extern "C" fn linger() {
+        std::thread::sleep(Duration::from_secs(6));
+    }
+
+    /// Sample chats never load TDLib, so only this sees how the program ends with a real one. The test runs
+    /// itself again, because only a process of its own can end.
+    /// `TDJSON=path/to/libtdjson.so cargo test -p telelink-desktop ending -- --ignored`
+    #[test]
+    #[ignore = "needs a built TDLib"]
+    fn the_program_ends_without_a_crash() {
+        const AGAIN: &str = "TELELINK_TEST_ENDING";
+        if let Some(folder) = std::env::var_os(AGAIN) {
+            // Runs only if the program ends the usual way, and then after TDLib was taken apart: what is asked for first comes last.
+            // SAFETY: the function takes nothing and lives as long as the program.
+            unsafe { libc::atexit(linger) };
+            let engines = [open(Path::new(&folder), 0), open(Path::new(&folder), 1)];
+            let start = Instant::now();
+            while engines.iter().any(|e| e.login() != Login::Phone) {
+                assert!(start.elapsed() < Duration::from_secs(15), "TDLib did not start");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            super::leave();
+            unreachable!("the program goes on");
+        }
+        let folder = std::env::temp_dir().join(format!("telelink-ending-{}", std::process::id()));
+        let ended = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "guard::ending::the_program_ends_without_a_crash"])
+            .env(AGAIN, &folder)
+            .status()
+            .unwrap();
+        let folders = [folder.clone(), PathBuf::from(format!("{}-2", folder.display()))];
+        // SQLite removes the second file when its database is closed properly.
+        let found = folders.each_ref().map(|f| (f.join("db.sqlite").exists(), f.join("db.sqlite-wal").exists()));
+        for f in &folders {
+            let _ = std::fs::remove_dir_all(f);
+        }
+        assert!(ended.success(), "{ended}");
+        assert_eq!(found, [(true, false); 2], "a database was not closed");
+    }
+}
