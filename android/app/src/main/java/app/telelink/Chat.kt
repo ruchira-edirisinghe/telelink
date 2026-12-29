@@ -699,7 +699,7 @@ private fun ColumnScope.Attach(store: Store, chat: uniffi.telelink_core.ChatRow,
         return
     }
     if (busy) { SheetTitle("One moment"); Txt("Getting it ready to send.", Modifier.padding(6.dp), color = look.muted); return }
-    if (ready.isNotEmpty()) return Ready(store, chat, ready, kinds, raw, { raw = it }) { caption, together, how -> send(ready, kinds, caption, raw, together, how) }
+    if (ready.isNotEmpty()) return Ready(store, chat, ready, kinds, raw, { raw = it }, { i, f -> ready = ready.toMutableList().also { it[i] = f }; kinds = kinds.toMutableList().also { it[i] = "image/jpeg" } }) { caption, together, how -> send(ready, kinds, caption, raw, together, how) }
     val pick = { media.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
     val ways = listOf(
         Way(R.drawable.ic_map_pin_fill, "Location") { place.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) },
@@ -714,7 +714,7 @@ private fun ColumnScope.Attach(store: Store, chat: uniffi.telelink_core.ChatRow,
 /** The last look at pictures and files before they are sent. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun ColumnScope.Ready(store: Store, chat: uniffi.telelink_core.ChatRow, all: List<File>, kinds: List<String>, raw: Boolean, plain: (Boolean) -> Unit, send: (String, Boolean, SendOptions) -> Unit) {
+private fun ColumnScope.Ready(store: Store, chat: uniffi.telelink_core.ChatRow, all: List<File>, kinds: List<String>, raw: Boolean, plain: (Boolean) -> Unit, changed: (Int, File) -> Unit, send: (String, Boolean, SendOptions) -> Unit) {
     val person = chat.kind == ChatKind.PERSON
     var words by remember { mutableStateOf(TextFieldValue("")) }
     val caption = words.text
@@ -722,6 +722,7 @@ private fun ColumnScope.Ready(store: Store, chat: uniffi.telelink_core.ChatRow, 
     val word = if (words.selection.collapsed) wordAt(caption, words.selection.min) else null
     LaunchedEffect(word?.second) { store.lookFor(chat.id, word?.second.orEmpty()) }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { store.lookFor(chat.id, "") } }
+    var editing by remember { mutableStateOf<Int?>(null) }
     var hide by remember { mutableStateOf(false) }
     var above by remember { mutableStateOf(false) }
     var together by remember { mutableStateOf(true) }
@@ -735,6 +736,9 @@ private fun ColumnScope.Ready(store: Store, chat: uniffi.telelink_core.ChatRow, 
                 if (kinds[i].startsWith("image/")) {
                     Picture(f.path, "Picture ${i + 1}", Modifier.fillMaxSize(), 480)
                     if (hide && !raw) Veil(f.path, 0f, null, Modifier.fillMaxSize())
+                    Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).size(42.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Color(0x8C000000)).clickable(role = Role.Button) { editing = i }.semantics { contentDescription = "Edit picture ${i + 1}" }, Alignment.Center) {
+                        Icon(R.drawable.ic_pencil_simple_bold, null, androidx.compose.ui.graphics.Color.White, 20.dp)
+                    }
                 } else Column(Modifier.padding(10.dp), Arrangement.spacedBy(7.dp), Alignment.CenterHorizontally) {
                     Icon(if (kinds[i].startsWith("video/")) R.drawable.ic_play_fill else R.drawable.ic_file_fill, null, look.accent, 32.dp)
                     Txt(f.name, size = 12, lines = 2, align = androidx.compose.ui.text.style.TextAlign.Center)
@@ -763,6 +767,7 @@ private fun ColumnScope.Ready(store: Store, chat: uniffi.telelink_core.ChatRow, 
             }
         }
     }
+    editing?.let { i -> PhotoEditor(all[i], { editing = null }) { f -> changed(i, f); editing = null } }
     if (all.size > 1) SwitchRow(R.drawable.ic_squares_four, "Keep them together", together) { together = !together }
     SwitchRow(R.drawable.ic_bell_slash, "Send without a sound", silent) { silent = !silent }
     Pill("Send", Modifier.fillMaxWidth().padding(top = 6.dp)) {
