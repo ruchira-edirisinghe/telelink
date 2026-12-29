@@ -1768,7 +1768,7 @@ impl Inner {
     }
 
     fn history(&self, chat_id: i64, from: i64, only_local: bool) {
-        let extra = json!({"about": "history", "chat": chat_id, "from": from});
+        let extra = json!({"about": "history", "chat": chat_id, "from": from, "local": only_local});
         self.read(chat_id, from, 0, only_local, extra);
     }
 
@@ -2158,7 +2158,16 @@ impl Inner {
             "connectionStateWaitingForNetwork" => Link::Offline,
             _ => Link::Connecting,
         };
-        lock(&self.state).link = Some(link);
+        let open = {
+            let mut s = lock(&self.state);
+            let back = link == Link::Ready && s.link.replace(link).is_some_and(|l| l != Link::Ready);
+            s.link = Some(link);
+            s.open.filter(|_| back)
+        };
+        // What came in while there was no connection may have left a gap in the chat on the screen.
+        if let Some(chat_id) = open.filter(|_| !self.config.demo) {
+            self.history(chat_id, 0, false);
+        }
         lock(&self.supervisor).link(self.now(), link);
         self.emit(Change::Link);
     }
@@ -2286,7 +2295,7 @@ impl Inner {
                 return None;
             }
             // The newest messages must not land behind a part that stands by itself, nor the other way round.
-            if s.apart.contains(&chat_id) != window && (window || from == 0) {
+            if s.apart.contains(&chat_id) != window && (window || from == 0 || v["@extra"]["newest"] == true) {
                 return None;
             }
             if v["@extra"]["newer"] == true && !v["messages"].as_array()?.iter().any(|m| int(&m["id"]) > from) {
@@ -2295,7 +2304,26 @@ impl Inner {
         }
         self.take_history(v, chat_id);
         self.complete(chat_id);
+        if !window {
+            self.go_on(v, chat_id, from);
+        }
         Some(Change::Messages { chat_id })
+    }
+
+    /// TDLib answers with fewer messages than asked for whenever it likes, often with only the newest one.
+    /// So it is asked again until there is enough to fill the screen.
+    fn go_on(&self, v: &Value, chat_id: i64, from: i64) {
+        const ENOUGH: usize = 40;
+        const MOST_STEPS: u64 = 12;
+        let extra = &v["@extra"];
+        let (local, step) = (extra["local"] == true, extra["step"].as_u64().unwrap_or(0) + 1);
+        let ids = || v["messages"].as_array().into_iter().flatten().map(|m| int(&m["id"])).filter(|id| *id > 0);
+        let got = extra["got"].as_u64().unwrap_or(0) as usize + ids().count();
+        let Some(oldest) = ids().min().filter(|id| from == 0 || *id < from) else { return };
+        if got < ENOUGH && step < MOST_STEPS {
+            let extra = json!({"about": "history", "chat": chat_id, "from": oldest, "local": local, "got": got, "step": step, "newest": from == 0 || extra["newest"] == true});
+            self.read(chat_id, oldest, 0, local, extra);
+        }
     }
 
     fn take_history(&self, v: &Value, chat_id: i64) {
