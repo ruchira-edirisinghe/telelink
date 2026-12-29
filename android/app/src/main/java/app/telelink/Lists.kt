@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -59,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import java.util.Calendar
 import uniffi.telelink_core.CallRow
 import uniffi.telelink_core.ChatKind
+import uniffi.telelink_core.UpdateStep
 import uniffi.telelink_core.ChatRow
 import uniffi.telelink_core.Filter
 
@@ -333,17 +335,61 @@ private fun Quiet(icon: Int, text: String) = Row(Modifier.padding(top = 4.dp), A
 
 /** Stands above the chats until it is put away. */
 @Composable
-private fun UpdateCard(store: Store, u: uniffi.telelink_core.Update) = Row(
-    Modifier.arrive().fillMaxWidth().clip(Card).background(look.card).padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
-    Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+private fun UpdateCard(store: Store, u: uniffi.telelink_core.Update) = Column(
+    Modifier.arrive().fillMaxWidth().clip(Card).background(look.card).padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp), Arrangement.spacedBy(4.dp),
 ) {
-    Icon(R.drawable.ic_download_simple_fill, null, look.accent, 24.dp)
-    Column(Modifier.weight(1f)) {
-        Txt("New version", size = 16, weight = FontWeight.SemiBold, lines = 1)
-        Txt("TeleLink ${u.version}", size = 13, color = look.muted, lines = 1)
+    val step = store.updateStep
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(R.drawable.ic_download_simple_fill, null, look.accent, 24.dp)
+        Column(Modifier.weight(1f)) {
+            Txt("TeleLink ${u.version}", size = 16, weight = FontWeight.SemiBold, lines = 1)
+            Txt(if (step is UpdateStep.Failed) step.why else if (step is UpdateStep.Ready) "Ready to install" else "${(u.size + 999_999uL) / 1_000_000uL} MB", size = 13, color = look.muted)
+        }
+        GetUpdate(store)
+        Box(Modifier.size(40.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Not now") { store.hideUpdate() }, Alignment.Center) { Icon(R.drawable.ic_x, "Not now", look.muted, 16.dp) }
     }
-    Box(Modifier.clip(CircleShape).background(look.mine).clickable(role = Role.Button) { store.getUpdate(u) }.padding(15.dp, 10.dp)) { Txt("Download", size = 15, weight = FontWeight.SemiBold, color = look.onMine) }
-    Box(Modifier.size(40.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Not now") { store.hideUpdate() }, Alignment.Center) { Icon(R.drawable.ic_x, "Not now", look.muted, 16.dp) }
+    val all = u.notes.filter { !it.title }
+    all.take(3).forEach { NewsLine(it.short, 14) }
+    if (all.size > 3) Txt("Everything that is new", Modifier.clip(CircleShape).clickable(role = Role.Button) { store.news = false }.padding(vertical = 8.dp), 14, FontWeight.SemiBold, look.accent)
+}
+
+/** Download, how far that is, and Install, all in the same place. */
+@Composable
+private fun GetUpdate(store: Store) {
+    val step = store.updateStep
+    val part = (step as? UpdateStep.Loading)?.percent?.toInt()
+    val fill = look.accent.copy(alpha = .3f)
+    Box(
+        Modifier.clip(CircleShape).background(if (part == null) look.mine else look.accent.copy(alpha = .18f))
+            .drawBehind { if (part != null) drawRect(fill, size = size.copy(width = size.width * part / 100f)) }
+            .clickable(part == null, role = Role.Button) { store.getUpdate() }.widthIn(min = 92.dp).padding(15.dp, 10.dp),
+        Alignment.Center,
+    ) {
+        val says = when (step) { is UpdateStep.Loading -> "$part %"; is UpdateStep.Ready -> "Install"; is UpdateStep.Failed -> "Try again"; else -> "Download" }
+        Txt(says, size = 15, weight = FontWeight.SemiBold, color = if (part == null) look.onMine else look.text)
+    }
+}
+
+@Composable
+private fun NewsLine(text: String, size: Int, lines: Int = Int.MAX_VALUE) = Row(Modifier.padding(horizontal = 4.dp, vertical = 2.dp), Arrangement.spacedBy(10.dp)) {
+    Box(Modifier.padding(top = 7.dp).size(6.dp).clip(CircleShape).background(look.accent))
+    Txt(text, Modifier.weight(1f), size, lines = lines)
+}
+
+/** What is new, in this version or in the newer one. */
+@Composable
+fun News(store: Store) {
+    // The words stay while the panel goes away.
+    val shown = remember { androidx.compose.runtime.mutableStateOf(true) }
+    store.news?.let { shown.value = it }
+    val u = store.newer.takeIf { !shown.value }
+    Sheet(store.news != null, { store.news = null }) {
+        SheetTitle("New in TeleLink ${u?.version ?: uniffi.telelink_core.myVersion()}")
+        (u?.notes ?: remember { uniffi.telelink_core.news() }).forEach {
+            if (it.title) Txt(it.text, Modifier.padding(start = 4.dp, top = 8.dp), 16, FontWeight.SemiBold) else NewsLine(it.text, 15)
+        }
+        if (u != null) Box(Modifier.fillMaxWidth().padding(top = 12.dp), Alignment.Center) { GetUpdate(store) }
+    }
 }
 
 @Composable

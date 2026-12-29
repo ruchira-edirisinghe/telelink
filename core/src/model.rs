@@ -806,6 +806,10 @@ pub enum Change {
     LookForUpdate,
     /// There is a newer version, which nobody was told about before.
     Update { version: String },
+    /// Download the new version, or install it once it is here.
+    GetUpdate,
+    /// Show what is new: in the version that is running, or in the newer one.
+    News { mine: bool },
     /// A bot's button wants this page opened.
     Web { url: String },
     /// Connection data for the call engine.

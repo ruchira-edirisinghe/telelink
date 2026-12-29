@@ -4,6 +4,8 @@
 -->
 <paths>
     <cache-path name="outbox" path="outbox/" />
+    <!-- A new version of TeleLink, for the installer of the system. -->
+    <cache-path name="update" path="update/" />
     <files-path name="telegram-animations" path="telegram/animations/" />
     <files-path name="telegram-documents" path="telegram/documents/" />
     <files-path name="telegram-music" path="telegram/music/" />

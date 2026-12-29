@@ -26,6 +26,7 @@ pub fn harden() {}
 /// usual way out would take TDLib apart while its threads still work, and macOS reports that as a crash.
 pub fn leave() {
     telelink_core::close_all(std::time::Duration::from_millis(1500));
+    crate::update::go_on();
     // SAFETY: nothing runs after it.
     #[cfg(unix)]
     unsafe {

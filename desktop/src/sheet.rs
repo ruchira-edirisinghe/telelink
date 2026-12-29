@@ -23,6 +23,8 @@ pub enum Sheet {
     /// A page about somebody or something, see `more.rs`.
     Page,
     Invited(Box<Invite>),
+    /// What is new: in this version, or in the newer one.
+    News(bool),
     /// When to be reminded of a message.
     Remind(i64, i64),
     /// Go to a day of a chat.
@@ -569,6 +571,7 @@ impl TeleLink {
         let to = |s: Sheet, cx: &mut Context<Self>| -> Click { Box::new(cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| this.open_sheet(s.clone(), window, cx))) };
         match sheet {
             Sheet::Page => self.card_rows(&e, cx),
+            Sheet::News(mine) => self.news_rows(*mine, cx),
             Sheet::Invited(i) => {
                 let (url, count) = (i.url.clone(), if i.channel { format!("Channel, {} subscribers", many(i.members)) } else { format!("Group, {} members", many(i.members)) });
                 let mut rows = vec![self.title(i.title.clone()), self.small(count)];

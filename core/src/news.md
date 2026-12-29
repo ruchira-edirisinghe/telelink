@@ -1,0 +1,11 @@
+## New
+
+- Updates come right into TeleLink: it shows what is new, loads the new version, checks it and installs it
+- After an update TeleLink shows once what changed. You find it again in Settings, Updates
+
+## Fixed
+
+- After the connection was lost, photos and stickers could show a wrong picture
+- On a Mac, closing the window was reported as a crash
+- The button for a new version only opened a browser, where the download often did not finish or could not be started
+- What you had begun to write in the open chat was lost when you closed the window

@@ -15,6 +15,8 @@
     <!-- An answer of the assistant comes in although the screen went off. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- New versions from GitHub. A bundle for Google Play goes without it, see build.gradle.kts. -->
+    <uses-permission android:name="${newVersions}" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
