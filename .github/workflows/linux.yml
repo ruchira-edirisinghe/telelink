@@ -21,7 +21,8 @@ jobs:
   tests:
     name: Linux tests
     # The software renderer of Ubuntu 22.04 leaves the window empty, so the pictures need a newer one.
-    runs-on: ubuntu-24.04
+    # Our own machine when the variable OWN_RUNNER names one. Never for pull requests from forks or Dependabot.
+    runs-on: ${{ github.event.pull_request.head.repo.fork != true && github.event.pull_request.user.login != 'dependabot[bot]' && vars.OWN_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
