@@ -77,6 +77,7 @@ Links and places open in your browser or maps app. A place opens on OpenStreetMa
 - **Internet and network state:** connecting to Telegram.
 - **Microphone:** calls and voice messages, only while you use them.
 - **Camera:** video calls and taking photos, only while you use them.
+- **Photos and videos:** showing your gallery behind the paperclip. You can allow only some pictures, or none: then the phone's own picker is used. Nothing is sent until you choose it and press send.
 - **Location:** only when you send your location.
 - **Notifications, full screen and vibration:** messages and incoming calls.
 - **Run at startup and background service:** staying connected without Google's push service. You can switch this off in **Settings, Notifications and sounds**.
@@ -85,6 +86,7 @@ Links and places open in your browser or maps app. A place opens on OpenStreetMa
 ## Permissions on a Mac
 
 - **Microphone and camera:** calls and voice messages, only while you use them.
+- **Downloads, Desktop and Documents:** showing your pictures and files behind the paperclip. Nothing is sent until you choose it and press send.
 - **Notifications:** messages and incoming calls.
 
 ## Keeping and deleting your data
