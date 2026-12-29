@@ -167,12 +167,13 @@ fn a_dead_connection_restarts_the_engine_and_keeps_the_chats() {
     r.until(2, "ready", || r.engine.chats(Filter::All).len() == 1);
     r.engine.set_network(Network::Wifi);
     let start = Instant::now();
+    r.engine.hurry(20);
     r.engine.set_foreground(true);
     r.push(1, json!({"@type": "updateConnectionState", "state": {"@type": "connectionStateConnecting"}}));
-    r.until(4, "a second reopen at 3 s", || r.count("setNetworkType") >= 2);
-    assert!(start.elapsed() >= Duration::from_millis(2_900));
-    assert!(r.engine.link_is_slow());
-    r.until(14, "the engine closing at 12 s", || r.count("close") == 1);
+    r.until(4, "a second reopen", || r.count("setNetworkType") >= 2);
+    assert!(start.elapsed() >= Duration::from_millis(950));
+    r.until(4, "the notice", || r.engine.link_is_slow());
+    r.until(14, "the engine closing", || r.count("close") == 1);
     r.push(1, auth("authorizationStateClosed"));
     r.until(2, "a new client", || r.clients.load(Ordering::SeqCst) == 2);
     r.push(2, auth("authorizationStateWaitTdlibParameters"));
@@ -181,6 +182,24 @@ fn a_dead_connection_restarts_the_engine_and_keeps_the_chats() {
     assert_eq!(r.engine.login(), Login::Ready, "the user never sees the login screen");
     assert_eq!(r.engine.chats(Filter::All).len(), 1);
     assert_eq!(r.engine.reconnects().last().unwrap().step, 3);
+}
+
+/// TDLib says nothing about a connection that is back in a moment. That must not count as an outage.
+#[test]
+fn a_good_connection_is_left_alone() {
+    let r = Rig::new();
+    r.push(1, auth("authorizationStateReady"));
+    r.push(1, json!({"@type": "updateConnectionState", "state": {"@type": "connectionStateReady"}}));
+    r.until(2, "connected", || r.engine.link() == Link::Ready);
+    r.engine.hurry(200);
+    r.engine.set_foreground(true);
+    r.engine.set_network(Network::Wifi);
+    for on in [false, true] {
+        r.engine.set_foreground(on);
+    }
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert_eq!((r.count("setNetworkType"), r.count("close")), (1, 0));
+    assert!(!r.engine.link_is_slow());
 }
 
 /// TDLib numbers its files anew with every start, so 5 is one picture before a restart and another one after it.
@@ -202,6 +221,7 @@ fn a_restart_never_swaps_pictures() {
     let old = shown(11).file;
 
     r.engine.set_network(Network::Wifi);
+    r.engine.hurry(20);
     r.engine.set_foreground(true);
     r.push(1, json!({"@type": "updateConnectionState", "state": {"@type": "connectionStateConnecting"}}));
     r.until(14, "the engine closing", || r.count("close") == 1);

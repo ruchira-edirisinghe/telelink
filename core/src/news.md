@@ -6,6 +6,7 @@
 
 ## Fixed
 
+- TeleLink no longer drops a good connection. It did that after a short outage and when you came back to it, so it kept connecting and messages and files waited with a clock
 - After the connection was lost, photos and stickers could show a wrong picture
 - On a Mac, closing the window was reported as a crash
 - The button for a new version only opened a browser, where the download often did not finish or could not be started
