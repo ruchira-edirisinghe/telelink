@@ -105,9 +105,11 @@ fn route(clients: &Mutex<HashMap<i32, Sender<Value>>>, v: Value) {
     let Some(id) = v["@client_id"].as_i64().map(|id| id as i32) else { return };
     let closed = v["authorization_state"]["@type"] == "authorizationStateClosed";
     let mut clients = clients.lock().unwrap_or_else(PoisonError::into_inner);
-    // An engine that was shut down no longer listens.
-    let gone = clients.get(&id).is_some_and(|to| to.send(v).is_err());
-    if closed || gone {
+    if let Some(to) = clients.get(&id) {
+        // An engine that was shut down no longer listens, but its database is open until TDLib says otherwise.
+        let _ = to.send(v);
+    }
+    if closed {
         clients.remove(&id);
     }
 }
@@ -151,10 +153,13 @@ mod tests {
         assert_eq!(from_b.try_recv().unwrap()["n"], 1);
         assert_eq!(from_a.try_recv().unwrap()["n"], 2);
         assert!(from_a.try_recv().is_err() && from_b.try_recv().is_err());
+        let closed = |id| json!({"@client_id": id, "authorization_state": {"@type": "authorizationStateClosed"}});
+        route(&clients, closed(2));
+        assert!(from_b.try_recv().is_ok(), "the last word still arrives");
         drop(from_a);
         route(&clients, json!({"@client_id": 1}));
-        route(&clients, json!({"@client_id": 2, "authorization_state": {"@type": "authorizationStateClosed"}}));
-        assert!(from_b.try_recv().is_ok(), "the last word still arrives");
+        assert!(clients.lock().unwrap().contains_key(&1), "nobody listens, but its database is still open");
+        route(&clients, closed(1));
         assert!(clients.lock().unwrap().is_empty());
     }
 }
