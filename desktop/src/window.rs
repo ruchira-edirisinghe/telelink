@@ -275,6 +275,17 @@ impl TeleLink {
         .detach();
 
         Self::watch_updates(cx);
+        // What was typed but not sent is kept, also when the program ends.
+        let me = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_, cx| {
+            let _ = me.update(cx, |this, cx| this.leave_chat(cx));
+            true
+        });
+        cx.on_app_quit(|this, cx| {
+            this.leave_chat(cx);
+            async {}
+        })
+        .detach();
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         let finder = cx.new(|cx| InputState::new(window, cx).placeholder("Search in this chat"));
         let draft = cx.new(|cx| TextareaState::new(window, cx).placeholder("Message").auto_grow(1, 7).submit_on_enter(true));
