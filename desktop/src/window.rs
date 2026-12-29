@@ -114,6 +114,8 @@ pub struct TeleLink {
     side_since: Instant,
     /// How wide a hard space is, to leave room for the time at the end of a text.
     pub gap: f32,
+    /// The space an emoji stands in, for the font that is chosen.
+    pub stand: String,
     pub font: &'static str,
     pub themes: Vec<telelink_core::Theme>,
     /// What the search field over the chats found.
@@ -436,6 +438,7 @@ impl TeleLink {
             side_key: usize::MAX,
             side_since: Instant::now(),
             gap: 4.,
+            stand: String::new(),
             font: "Onest",
             themes: vec![],
             found: None,
@@ -865,6 +868,10 @@ impl TeleLink {
         let text = cx.text_system();
         let id = text.resolve_font(&gpui_kit::font(self.font));
         self.gap = text.advance(id, px(15. * self.scale), '\u{a0}').map_or(4., |s| f32::from(s.width)).max(2.);
+        self.stand = crate::more::room_for_emoji(|t| {
+            let run = TextRun { len: t.len(), font: gpui_kit::font(self.font), color: self.p.text.into(), background_color: None, underline: None, strikethrough: None };
+            f32::from(window.text_system().shape_line(t.to_owned().into(), px(100.), &[run], None).width) / 100.
+        });
         // Another size or font gives every message another height.
         self.history.remeasure();
         let enter = self.on("enter");

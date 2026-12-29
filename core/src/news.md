@@ -14,4 +14,5 @@
 - On a Mac, closing the window was reported as a crash
 - The button for a new version only opened a browser, where the download often did not finish or could not be started
 - What you had begun to write in the open chat was lost when you closed the window
+- Emoji lay on top of each other and on the words next to them with some fonts
 - The panel with emoji, stickers and GIFs stayed open when you clicked next to it
