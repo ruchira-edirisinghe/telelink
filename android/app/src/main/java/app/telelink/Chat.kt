@@ -700,29 +700,15 @@ private fun ColumnScope.Attach(store: Store, chat: uniffi.telelink_core.ChatRow,
     }
     if (busy) { SheetTitle("One moment"); Txt("Getting it ready to send.", Modifier.padding(6.dp), color = look.muted); return }
     if (ready.isNotEmpty()) return Ready(ready, kinds, raw, { raw = it }, chat.kind == ChatKind.PERSON) { caption, together, how -> send(ready, kinds, caption, raw, together, how) }
-    val all = listOf(
-        Triple(R.drawable.ic_image_fill, "Photos") { media.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
-        Triple(R.drawable.ic_camera, "Camera") { camera.launch(Manifest.permission.CAMERA) },
-        Triple(R.drawable.ic_file_fill, "File") { files.launch(arrayOf("*/*")) },
-        Triple(R.drawable.ic_music_note_fill, "Music") { music.launch(arrayOf("audio/*")) },
-        Triple(R.drawable.ic_map_pin_fill, "Location") { place.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) },
-        Triple(R.drawable.ic_user, "Contact") { contact.launch(Unit) },
-        Triple(R.drawable.ic_chart_bar_horizontal, "Poll") { polling = true },
-        Triple(R.drawable.ic_lightning_fill, "Quick reply") { quick() },
+    val pick = { media.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
+    val ways = listOf(
+        Way(R.drawable.ic_map_pin_fill, "Location") { place.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) },
+        Way(R.drawable.ic_user, "Contact") { contact.launch(Unit) },
+        Way(R.drawable.ic_chart_bar_horizontal, "Poll") { polling = true },
+        Way(R.drawable.ic_music_note_fill, "Music") { music.launch(arrayOf("audio/*")) },
+        Way(R.drawable.ic_lightning_fill, "Quick reply") { quick() },
     )
-    SheetTitle("Send")
-    all.chunked(4).forEach { row ->
-        Row(Modifier.fillMaxWidth()) {
-            row.forEach { (icon, name, tap) ->
-                Column(Modifier.weight(1f).arrive(40.dp, .4f).clip(RoundedCornerShape(20.dp)).clickable(role = Role.Button, onClick = tap).padding(vertical = 10.dp), Arrangement.spacedBy(7.dp), Alignment.CenterHorizontally) {
-                    Box(Modifier.size(58.dp).clip(CircleShape).background(look.accent.copy(alpha = .16f)), Alignment.Center) { Icon(icon, null, look.accent, 26.dp) }
-                    Txt(name, size = 13, weight = FontWeight.Medium, lines = 1)
-                }
-            }
-            repeat(4 - row.size) { Box(Modifier.weight(1f)) }
-        }
-    }
-    Txt("Links and articles: paste the address into the message. A preview is added by itself.", Modifier.padding(6.dp, 8.dp), 13, color = look.muted)
+    AttachPanel(store, ways, { camera.launch(Manifest.permission.CAMERA) }, pick, { files.launch(arrayOf("*/*")) }) { all, whole -> raw = whole; take(all) }
 }
 
 /** The last look at pictures and files before they are sent. */
