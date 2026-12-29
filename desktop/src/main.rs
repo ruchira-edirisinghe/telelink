@@ -26,6 +26,7 @@ mod aura;
 mod call;
 mod chat;
 mod doing;
+mod drop;
 mod files;
 mod find;
 mod guard;
