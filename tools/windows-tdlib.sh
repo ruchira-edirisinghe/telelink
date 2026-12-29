@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 arch="$1"
 case "$arch" in x64) platform=x64 ;; x86) platform=Win32 ;; arm64) platform=ARM64 ;; *) echo "x64, x86 or arm64" >&2; exit 1 ;; esac
 # The same source as in the apps for Android, Mac and Linux.
-td=efc8bd090f5e26358dab9019714202c79ce5723e
+td=61f2c63ee8aa0020f00d1d937b3eefb47a466767
 vcpkg=93b43bed9b476f9a4d0b49137cb3f419073f2dfe
 out="$PWD/tdlib/windows-$arch" work="$PWD/tdlib/work-$arch"
 rm -rf "$work"
