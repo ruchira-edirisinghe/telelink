@@ -1367,6 +1367,10 @@ impl TeleLink {
         }
         if free && text {
             let words = m.text.clone();
+            // What is marked in it comes first.
+            if let Some(part) = self.x.picked.as_ref().filter(|p| p.message == (m.chat_id, m.id) && !p.words.is_empty()).map(|p| p.words.clone()) {
+                rows.push(self.deed("copy-marked", "copy", "Copy selected text", false, cx, move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(part.clone()))));
+            }
             rows.push(self.deed("copy", "copy", "Copy", false, cx, move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(words.clone()))));
         }
         if !secret && text && m.body != Body::Call {

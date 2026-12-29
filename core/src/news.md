@@ -3,6 +3,7 @@
 - A theme with the colours of Telegram itself, light and dark. It is called **Telegram** in Settings, Appearance
 - Updates come right into TeleLink: it shows what is new, loads the new version, checks it and installs it
 - After an update TeleLink shows once what changed. You find it again in Settings, Updates
+- Mark a part of a message with the mouse and copy it
 
 ## Fixed
 

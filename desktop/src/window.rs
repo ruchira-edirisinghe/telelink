@@ -385,6 +385,25 @@ impl TeleLink {
         })
         .detach();
         cx.observe_window_appearance(window, |this, window, cx| this.paint(window, cx)).detach();
+        // Before the message field gets the key: it would copy what is marked there, which is nothing.
+        let me = cx.entity().downgrade();
+        cx.intercept_keystrokes(move |e, _, cx| {
+            let Some(words) = me.read_with(cx, |this, _| this.x.picked.as_ref().map(|p| p.words.clone())).ok().flatten().filter(|w| !w.is_empty()) else { return };
+            let keys = e.keystroke.modifiers;
+            if e.keystroke.key == "c" && !keys.shift && !keys.alt && keys.secondary(cx) {
+                cx.write_to_clipboard(ClipboardItem::new_string(words));
+                return cx.stop_propagation();
+            }
+            // Any other key is for something else, and Escape only takes the marking away.
+            let _ = me.update(cx, |this, cx| {
+                this.x.picked = None;
+                this.parts.again(crate::part::Place::Chat, cx);
+            });
+            if e.keystroke.key == "escape" {
+                cx.stop_propagation();
+            }
+        })
+        .detach();
         cx.observe_keystrokes(|this, e, window, cx| {
             if this.locked() {
                 return;
@@ -2163,7 +2182,20 @@ impl Render for TeleLink {
             .when(!locked, |d| d.child(self.parts.over()))
             .child(self.no_part(cx))
             // Letting go ends a long press, wherever the pointer is by then.
-            .capture_any_mouse_up(cx.listener(|this, _, _, _| this.pressed += 1))
+            .capture_any_mouse_up(cx.listener(|this, _, _, _| {
+                this.pressed += 1;
+                if let Some(p) = &mut this.x.picked {
+                    p.held = false;
+                }
+                // Only a click, nothing was marked.
+                this.x.picked.take_if(|p| p.words.is_empty());
+            }))
+            // The next press marks something else, or nothing. Only the menu is asked for with the other button.
+            .capture_any_mouse_down(cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                if e.button == MouseButton::Left && this.sheet.is_none() && this.x.picked.take().is_some() {
+                    this.parts.again(crate::part::Place::Chat, cx);
+                }
+            }))
             .children(launch)
             .children(self.toast())
             .child(self.end(cx))

@@ -49,6 +49,18 @@ pub struct Extras {
     pub begun: String,
     /// Where the press was that closed the panel with the emoji.
     pub shut_at: Option<Point<gpui_kit::Pixels>>,
+    pub picked: Option<Picked>,
+}
+
+/// Words of a message that are marked with the mouse.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picked {
+    pub message: (i64, i64),
+    /// Where it began and where it is now, in the text as it is laid out.
+    from: usize,
+    to: usize,
+    pub held: bool,
+    pub words: String,
 }
 
 /// What a part of a text does when it is clicked.
@@ -114,6 +126,25 @@ fn shifted(spots: &[(Range<usize>, Range<usize>)], at: usize) -> usize {
         Some((old, new)) => new.end + at - old.end,
         None => at,
     }
+}
+
+/// Where a place in the new text was in the old one. The other way round than `shifted`.
+fn unshifted(spots: &[(Range<usize>, Range<usize>)], at: usize) -> usize {
+    match spots.iter().rev().find(|(_, new)| new.start < at) {
+        Some((old, new)) => old.end + at.saturating_sub(new.end),
+        None => at,
+    }
+}
+
+/// What is marked between two places of the new text, there and in the old one. An emoji is marked as a whole.
+fn marked(text: &str, spots: &[(Range<usize>, Range<usize>)], a: usize, b: usize) -> (Range<usize>, Range<usize>) {
+    let inside = |at: usize| spots.iter().find(|(_, new)| new.start < at && at < new.end);
+    let (a, b) = (a.min(b), a.max(b));
+    // What stands behind the text only makes room for the time.
+    let end = shifted(spots, text.len());
+    let from = inside(a).map_or(a, |(_, new)| new.start).min(end);
+    let to = inside(b).map_or(b, |(_, new)| new.end).min(end);
+    (from..to, unshifted(spots, from)..unshifted(spots, to))
 }
 
 /// Cuts overlapping styles into pieces next to each other. Later ones win.
@@ -242,7 +273,9 @@ impl TeleLink {
                 }
             }
         }
-        if looks.is_empty() && covers.is_empty() && pictures.is_empty() {
+        // Hidden words could be read by marking them, and what is protected is not to be copied.
+        let free = !m.once && covers.is_empty() && !self.chat().is_some_and(|c| c.id == m.chat_id && c.protected);
+        if !free && looks.is_empty() && covers.is_empty() && pictures.is_empty() {
             return SharedString::from(format!("{text}{room}")).into_any_element();
         }
         // Hidden words show none of their styles, but keep their width.
@@ -254,7 +287,16 @@ impl TeleLink {
         acts.retain(|(r, a)| *a == Act::Bare || !covers.iter().any(|c| touches(c, r)));
         let (whole, spots) = with_room(text, &self.stand, &mut pictures);
         let moved = |r: &Range<usize>| shifted(&spots, r.start)..shifted(&spots, r.end);
-        let looks = looks.into_iter().map(|(r, s)| (moved(&r), s)).collect();
+        let mut looks: Vec<(Range<usize>, HighlightStyle)> = looks.into_iter().map(|(r, s)| (moved(&r), s)).collect();
+        let here = (m.chat_id, m.id);
+        let picked = self.x.picked.as_ref().filter(|p| free && p.message == here);
+        let held = picked.is_some_and(|p| p.held);
+        if let Some(p) = picked {
+            let (part, _) = marked(text, &spots, p.from, p.to);
+            if !part.is_empty() {
+                looks.push((part, HighlightStyle { background_color: Some(alpha(ink, 0.3).into()), ..Default::default() }));
+            }
+        }
         let covers: Vec<Range<usize>> = covers.iter().map(moved).collect();
         let (ranges, acts): (Vec<_>, Vec<_>) = acts.into_iter().map(|(r, a)| (moved(&r), a)).unzip();
         let (chat_id, id) = (m.chat_id, m.id);
@@ -263,7 +305,14 @@ impl TeleLink {
         let layout = styled.layout().clone();
         let words = InteractiveText::new(("text", m.id as u64), styled).on_click(ranges, {
             let here = cx.entity().downgrade();
-            move |i, window, cx| drop(here.update(cx, |this, cx| this.act(chat_id, id, acts[i].clone(), window, cx)))
+            move |i, window, cx| {
+                let _ = here.update(cx, |this, cx| {
+                    // Marking a part of a link does not open it.
+                    if this.x.picked.as_ref().is_none_or(|p| p.words.is_empty()) {
+                        this.act(chat_id, id, acts[i].clone(), window, cx);
+                    }
+                });
+            }
         });
         let art: Vec<_> = pictures
             .iter()
@@ -274,9 +323,42 @@ impl TeleLink {
             .collect();
         let wide = self.t(size * EMOJI);
         let on_words = layout.clone();
+        let (under, me) = (layout.clone(), cx.entity().downgrade());
+        let (old, places) = (m.text.clone(), spots.clone());
         div()
             .relative()
             .child(words)
+            .when(free, |d| {
+                let begin = layout.clone();
+                // One begins a little before the first letter as often as on it, so the edge of the bubble counts too.
+                d.mx(px(-12.)).px(px(12.)).cursor_text().on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    let at = begin.index_for_position(e.position).unwrap_or_else(|near| near);
+                    this.x.picked = Some(Picked { message: here, from: at, to: at, held: true, words: String::new() });
+                    this.parts.again(crate::part::Place::Chat, cx);
+                }))
+            })
+            // While the button is held the mouse may be anywhere, not only over these words.
+            .when(held, |d| {
+                d.child(
+                    canvas(|_, _, _| (), move |_, _, window, _| {
+                        window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                            if phase != DispatchPhase::Capture || e.pressed_button != Some(MouseButton::Left) {
+                                return;
+                            }
+                            let at = under.index_for_position(e.position).unwrap_or_else(|near| near);
+                            let _ = me.update(cx, |this, cx| {
+                                if let Some(p) = this.x.picked.as_mut().filter(|p| p.held && p.message == here && p.to != at) {
+                                    p.to = at;
+                                    p.words = old[marked(&old, &places, p.from, at).1].to_owned();
+                                    this.parts.again(crate::part::Place::Chat, cx);
+                                }
+                            });
+                        });
+                    })
+                    .absolute()
+                    .inset_0(),
+                )
+            })
             .when(!art.is_empty(), |d| {
                 d.child(
                     canvas(|_, _, _| (), move |_, _, window, _| {
@@ -823,6 +905,23 @@ mod tests {
         assert!((EMOJI..EMOJI + 0.278).contains(&narrow(&room)), "{}", narrow(&room));
         // A font that tells nothing does not keep it busy.
         assert!(room_for_emoji(|_| 0.).chars().count() <= 12);
+    }
+
+    #[test]
+    fn marking_takes_emoji_as_a_whole() {
+        let text = "Hi 😀 Ann";
+        let at = text.find('😀').unwrap();
+        let mut pictures = [(at..at + 4, ())];
+        let (new, spots) = with_room(text, "___", &mut pictures);
+        assert_eq!(new, "Hi ___ Ann");
+        let words = |a, b| { let (here, there) = marked(text, &spots, a, b); (new[here].to_owned(), &text[there]) };
+        assert_eq!(words(0, 2), ("Hi".into(), "Hi"));
+        // From the middle of the emoji, in both directions.
+        assert_eq!(words(4, 10), ("___ Ann".into(), "😀 Ann"));
+        assert_eq!(words(5, 0), ("Hi ___".into(), "Hi 😀"));
+        assert_eq!(words(7, 7), ("".into(), ""));
+        // The room for the time does not count.
+        assert_eq!(words(7, 40), ("Ann".into(), "Ann"));
     }
 
     #[test]
