@@ -46,6 +46,7 @@ mod update;
 mod wall;
 mod welcome;
 mod window;
+mod zoom;
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;

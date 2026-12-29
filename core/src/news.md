@@ -9,6 +9,7 @@
 - The paperclip opens your gallery and your files right in TeleLink, on the phone with the camera in it. Several can be chosen at once
 - Mention people in the caption of a photo, video or file: type @ and choose
 - Drag files over a chat on a computer and it shows where to drop them: as files, or as photos and videos
+- On a computer, make photos larger with the wheel, two fingers, a double click, + and -
 
 ## Fixed
 
