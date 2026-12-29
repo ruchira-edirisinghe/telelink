@@ -859,16 +859,35 @@ impl TeleLink {
                 let mut rows = vec![self.title(if all.len() == 1 { "Send this?".into() } else { format!("Send {} files?", all.len()) })];
                 rows.push(
                     div()
+                        .flex_none()
                         .flex()
                         .flex_wrap()
                         .justify_center()
                         .gap(px(6.))
                         .p(px(6.))
-                        .children(all.iter().take(9).map(|f| {
+                        .children(all.iter().enumerate().take(9).map(|(i, f)| {
                             let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                             if files::is_photo(f) {
                                 let (wide, tall) = if all.len() == 1 { (300., 180.) } else { (118., 118.) };
-                                img(f.clone()).w(px(wide)).h(px(tall)).rounded(px(18.)).object_fit(if all.len() == 1 { ObjectFit::Contain } else { ObjectFit::Cover }).into_any_element()
+                                div()
+                                    .relative()
+                                    .w(px(wide))
+                                    .h(px(tall))
+                                    .child(img(f.clone()).w(px(wide)).h(px(tall)).aspect_ratio(wide / tall).rounded(px(18.)).object_fit(if all.len() == 1 { ObjectFit::Contain } else { ObjectFit::Cover }))
+                                    .child(
+                                        // A pressed button moves by itself, so its place is that of the one around it.
+                                        div().absolute().right(px(6.)).bottom(px(6.)).child(self.tap(("edit-picture", i), format!("Edit {name}"))
+                                            .size(px(34.))
+                                            .rounded_full()
+                                            .bg(rgba(0x0000008C))
+                                            .hover(|s| s.bg(rgba(0x000000C0)))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(icon("pencil-simple-bold", white(), 16.))
+                                            .on_click(cx.listener(move |this, _, window, cx| this.edit_picture(i, window, cx)))),
+                                    )
+                                    .into_any_element()
                             } else {
                                 div()
                                     .w(px(118.))

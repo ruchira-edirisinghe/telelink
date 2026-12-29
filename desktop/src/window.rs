@@ -985,7 +985,9 @@ impl TeleLink {
 
     /// Escape closes what is on top.
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.card_back(cx) {
+        if self.x.editor.is_some() {
+            self.close_editor(cx);
+        } else if self.card_back(cx) {
         } else if self.sheet.is_some() {
             self.close_sheet(cx);
         } else if self.viewing.is_some() || self.large.is_some() {
