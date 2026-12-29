@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # The same source as in the apps for the other systems.
-td=efc8bd090f5e26358dab9019714202c79ce5723e
+td=61f2c63ee8aa0020f00d1d937b3eefb47a466767
 ssl=3.5.10 ssl_sum=809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
 out="$PWD/tdlib/linux" work="$(mktemp -d)" cores="$(nproc)"
 cd "$work"
