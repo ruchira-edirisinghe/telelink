@@ -33,7 +33,7 @@ pub use model::*;
 pub use report::{ReportOption, ReportStep, report_request, report_step};
 pub use safety::{paper, safe_link};
 pub use settings::{Field, Page, Pick, Row, RowKind, Section, SettingHit, Slice};
-pub use tdjson::Transport;
+pub use tdjson::{Transport, close_all};
 pub use updates::{Update, update_source};
 pub use wallpaper::{HEIGHT as WALLPAPER_HEIGHT, WIDTH as WALLPAPER_WIDTH, Wallpaper, wallpaper_pixels};
 

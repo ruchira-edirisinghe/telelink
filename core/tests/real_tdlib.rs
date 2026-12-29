@@ -49,6 +49,14 @@ fn two_accounts_start_side_by_side() {
     assert_eq!(engines[1].login(), Login::Phone, "closing one leaves the other alone");
     engines[1].shut_down();
     std::thread::sleep(Duration::from_millis(500));
+    // As the app does when it quits, with an account that is still open.
+    let last = open(2);
+    last.set_network(Network::None);
+    std::thread::sleep(Duration::from_millis(500));
+    let start = Instant::now();
+    assert!(close_all(Duration::from_secs(5)));
+    println!("closed after {:?}", start.elapsed());
+    std::fs::remove_dir_all(format!("{}-3", folder.display())).ok();
     std::fs::remove_dir_all(format!("{}-2", folder.display())).ok();
     std::fs::remove_dir_all(folder).ok();
 }

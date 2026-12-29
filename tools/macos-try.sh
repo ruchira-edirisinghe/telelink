@@ -20,4 +20,13 @@ fi
 "$to/TeleLink.app/Contents/MacOS/telelink" & second=$!
 sleep 5
 if kill -0 "$second" 2> /dev/null; then echo "a second copy stayed open" >&2; exit 1; fi
-pkill -x telelink
+# Closing the window ends the program, and that is not a crash.
+running="$(pgrep -x telelink)"
+osascript -e "tell application \"System Events\" to tell (first process whose unix id is $running) to click button 1 of window 1"
+for _ in $(seq 20); do kill -0 "$running" 2> /dev/null || break; sleep 0.5; done
+if kill -0 "$running" 2> /dev/null; then echo "it did not end with its window" >&2; exit 1; fi
+sleep 5
+if ls ~/Library/Logs/DiagnosticReports/telelink* 2> /dev/null; then
+    head -c 6000 ~/Library/Logs/DiagnosticReports/telelink*
+    exit 1
+fi
