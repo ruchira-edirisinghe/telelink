@@ -114,6 +114,12 @@ impl TeleLink {
         self.lock.on = self.lock.rule.is_some();
     }
 
+    /// Covers the chats. What was marked in them could still be copied from behind the lock.
+    fn cover(&mut self) {
+        self.lock.on = true;
+        self.x.picked = None;
+    }
+
     pub fn lock_moved(&mut self, front: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.lock.asking {
             return;
@@ -122,7 +128,7 @@ impl TeleLink {
         let Some(after) = self.lock_rule() else { return };
         if front {
             if self.lock.left.take().is_some_and(|t| t.elapsed() >= after) {
-                self.lock.on = true;
+                self.cover();
             }
             if self.lock.on {
                 self.unlock(window, cx);
@@ -131,7 +137,7 @@ impl TeleLink {
         }
         self.lock.left = Some(Instant::now());
         if after.is_zero() {
-            self.lock.on = true;
+            self.cover();
             return;
         }
         // The window can stay in sight of others while nobody uses it.
@@ -140,7 +146,7 @@ impl TeleLink {
             cx.background_executor().timer(after).await;
             let _ = this.update(cx, |this, cx| {
                 if this.lock.turn == turn {
-                    this.lock.on = true;
+                    this.cover();
                     cx.notify();
                 }
             });
