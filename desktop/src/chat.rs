@@ -1254,13 +1254,15 @@ impl TeleLink {
         } else {
             // Also next to the text, not only right on it.
             let draft = self.draft.clone();
+            let slash = chat.kind == ChatKind::Bot && !self.commands.is_empty();
             bar.on_mouse_down(MouseButton::Left, move |_, window, cx| draft.update(cx, |d, cx| d.focus(window, cx)))
                 .child(self.round("attach", "paperclip", "Attach", 44.).on_click(cx.listener(|this, _, window, cx| this.open_sheet(Sheet::Attach, window, cx))))
                 .child(div().flex_1().min_w_0().py(px(6.)).child(Textarea::new(&self.draft).appearance(false).on_paste({
                     let this = cx.entity().downgrade();
                     move |item, window, cx| this.update(cx, |this, cx| this.paste(item, window, cx)).unwrap_or(false)
                 })))
-                .when(!self.commands.is_empty() && matches!(self.draft.read(cx).value().as_ref(), "" | "/"), |d| {
+                // One button at most next to the smiley, so there is room to write. In a group "/" is typed.
+                .when(slash && matches!(self.draft.read(cx).value().as_ref(), "" | "/"), |d| {
                     let on = !self.draft.read(cx).value().is_empty();
                     d.child(
                         self.tap("slash", "Bot commands")
@@ -1284,7 +1286,7 @@ impl TeleLink {
                             })),
                     )
                 })
-                .when(self.edit.is_none(), |d| d.child(self.round("tgmcp", "robot", "Let your AI assistant answer", 44.).when(wishing.is_some(), |d| d.bg(alpha(p.accent, 0.2))).on_click(cx.listener(|this, _, window, cx| {
+                .when(self.edit.is_none() && !slash, |d| d.child(self.round("tgmcp", "robot", "Let your AI assistant answer", 44.).when(wishing.is_some(), |d| d.bg(alpha(p.accent, 0.2))).on_click(cx.listener(|this, _, window, cx| {
                     let on = crate::assist::wish_in(&this.draft.read(cx).value()).is_some();
                     this.draft.update(cx, |d, cx| {
                         let text = d.value().to_string();
