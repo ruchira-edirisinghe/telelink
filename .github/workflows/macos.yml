@@ -34,6 +34,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: source tools/macos-target.sh && cargo test --locked -p telelink-desktop --features driver
       - run: source tools/macos-target.sh && cargo test --locked -p telelink-core -p telelink-mcp
+      - name: curl reaches a server of one's own
+        run: source tools/macos-target.sh && bash tools/wire-try.sh --features driver
       - name: Pictures of the sample chats
         run: source tools/macos-target.sh && cargo build --locked -p telelink-desktop --features driver && bash tools/macos-look.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

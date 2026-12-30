@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use telelink_core::*;
-use telelink_mcp::{Act, Around, Host, Note, Real, Sample, Service, Setup, Telegram};
+use telelink_mcp::{Act, Around, Host, Inside, Note, Real, Sample, Service, Setup, Telegram};
 
 /// A click that was meant for what was there a moment ago does not count.
 const TOO_SOON: Duration = Duration::from_millis(700);
@@ -25,6 +25,10 @@ pub struct Assist {
     to: UnboundedSender<Note>,
     service: Option<Arc<Service>>,
     host: Option<Host>,
+    /// Answers through the user's own server, if there is one.
+    inside: Option<Arc<Inside>>,
+    /// What an assistant said behind the lock.
+    untold: Option<String>,
     /// Questions the user closed without an answer. They stay on the page "Waiting for your yes".
     later: Vec<String>,
     shown: Instant,
@@ -46,11 +50,14 @@ impl Assist {
             }
         })
         .detach();
-        Self { to, service: None, host: None, later: vec![], shown: Instant::now(), ring: None, rang: 0, locked: false, glows: Default::default() }
+        Self { to, service: None, host: None, inside: None, untold: None, later: vec![], shown: Instant::now(), ring: None, rang: 0, locked: false, glows: Default::default() }
     }
 
     pub fn end(&mut self) {
-        (self.host, self.ring) = (None, None);
+        (self.host, self.ring, self.untold) = (None, None, None);
+        if let Some(i) = self.inside.take() {
+            i.end();
+        }
         if let Some(s) = self.service.take() {
             s.set_telegram(None);
         }
@@ -173,6 +180,10 @@ impl TeleLink {
         });
         service.set_locked(self.assist.locked);
         service.set_helper(helper().is_some());
+        let note = self.assist.to.clone();
+        self.assist.inside = Some(Inside::new(service.clone(), Arc::new(crate::wire::Curl), "Your own server", false, move |said| {
+            drop(note.unbounded_send(said.map_or(Note::Changed, Note::Tell)));
+        }));
         self.assist.service = Some(service);
         self.assist.later.clear();
         self.assist_switched();
@@ -184,6 +195,7 @@ impl TeleLink {
         for (slot, e) in self.every_slot() {
             self.assist_meets(slot, &e);
         }
+        self.assist_wakes();
         if !s.is_on() {
             self.assist.host = None;
         } else if self.assist.host.is_none() {
@@ -191,6 +203,13 @@ impl TeleLink {
                 Ok(h) => self.assist.host = Some(h),
                 Err(e) => drop(self.assist.to.unbounded_send(Note::Tell(format!("Assistants cannot connect: {e}")))),
             }
+        }
+    }
+
+    /// The assistant with the user's own server starts or rests, as the settings say.
+    fn assist_wakes(&self) {
+        if let Some(i) = &self.assist.inside {
+            i.wake();
         }
     }
 
@@ -219,13 +238,16 @@ impl TeleLink {
         })));
     }
 
-    pub fn assist_locked(&mut self, on: bool) {
+    pub fn assist_locked(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.assist.locked != on {
             self.assist.locked = on;
             if let Some(s) = &self.assist.service {
                 s.set_locked(on);
             }
             if !on {
+                if let Some(text) = self.assist.untold.take() {
+                    self.tell(text, cx);
+                }
                 self.next_wish();
             }
         }
@@ -271,8 +293,10 @@ impl TeleLink {
                 });
             }
             Note::Start { session, text } => self.start_helper(session, text, cx),
+            // It may name a chat or say what is in it.
+            Note::Tell(text) if covered => self.assist.untold = Some(text),
             Note::Tell(text) => {
-                if away && !covered {
+                if away {
                     crate::alert::show("TeleLink".into(), text.clone(), false);
                 }
                 self.tell(text, cx);
@@ -393,7 +417,9 @@ impl TeleLink {
             return true;
         }
         let Some(s) = self.assist.service.clone() else { return true };
-        match self.around(&e, |a| s.change(id, &values, a)) {
+        let done = self.around(&e, |a| s.change(id, &values, a));
+        self.assist_wakes();
+        match done {
             Ok(Act::Nothing) => {}
             Ok(Act::Switched) => self.assist_switched(),
             Ok(Act::Copy(text)) => {

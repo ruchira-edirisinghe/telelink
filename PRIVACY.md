@@ -44,13 +44,14 @@ Android's cloud backup and the copy to a new phone are switched off for TeleLink
 
 ## AI assistants on a computer
 
-TeleLink on a computer can let an AI assistant on your computer, one that speaks the Model Context Protocol, use your account. **This is off until you switch it on** in **Settings, AI assistants**, and TeleLink contains no assistant itself.
+TeleLink on a computer can let an AI assistant on your computer, one that speaks the Model Context Protocol, use your account. **This is off until you switch it on** in **Settings, AI assistants**, and TeleLink contains no assistant itself, unless you enter a server of your own.
 
 - What a connected assistant reads leaves TeleLink: chat names, usernames, messages, files it saves for you, and who read a message. It goes to the program you connected and, with most assistants, on to the company that runs it. That company's privacy policy applies from then on. Choose one that does not train on what you give it: Telegram's API terms forbid using its data for that.
 - Other people's messages are among what it reads. Hide chats from assistants if the people in them would not want that.
 - Secret chats, Telegram's login codes and the chats you hide are never handed over.
 - A wish you give with `/tgmcp` starts the assistant program on your computer for that one chat. A wish from your phone goes there through your own Saved Messages, so Telegram's cloud holds it like any other message.
 - Your rules, saved names, guides, away replies and who got one are kept on your computer, encrypted.
+- If you enter the address of a TeamClaude server of your own, TeleLink can answer wishes and the chats you hand over with `/reply` through it, without another program. Your computer then sends that server, directly and encrypted, the key you made there, your wish and the latest messages of that one chat with the names of the people in it. The server passes them on to the company behind the assistant. What it keeps is up to whoever runs it. Use this only with a server of your own and for your own requests. Anthropic asks apps that are built on Claude to use API keys, so a Claude subscription behind the server is at your own risk. The key is kept encrypted with your rules. Leave the address empty and save to remove both.
 - Files an assistant saves for you go to the TeleLink folder in your Downloads, not encrypted.
 - Away replies and urgent alarms are made on your computer, without any assistant.
 

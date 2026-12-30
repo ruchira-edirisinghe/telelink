@@ -138,13 +138,11 @@ pub(crate) struct News {
     pub text: String,
     /// The same for a program that does the reading and sending itself. Never taken from the text, because names
     /// and messages in it could look like anything.
-    #[cfg_attr(not(feature = "phone"), allow(dead_code))]
     pub job: Option<Job>,
 }
 
 /// A chat that waits for an answer.
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(not(feature = "phone"), allow(dead_code))]
 pub(crate) struct Job {
     pub chat: i64,
     pub topic: Option<i64>,
@@ -296,17 +294,29 @@ impl Service {
         (l.saved.key.clone(), l.saved.model.clone())
     }
 
-    /// The user's own server and the key for it. Empty if there is none, or if the user's API key answers.
-    #[cfg(feature = "phone")]
+    /// Only phones have a use for one: programs on a computer bring their own.
+    pub(crate) fn has_key(&self) -> bool {
+        cfg!(feature = "phone") && !self.live().saved.key.is_empty()
+    }
+
+    pub(crate) fn model(&self) -> String {
+        self.live().saved.model.clone()
+    }
+
+    /// Whether something else than the user's server could answer: their API key, or the program on this computer.
+    pub(crate) fn has_other(&self, saved: &Saved) -> bool {
+        if self.setup.phone { !saved.key.is_empty() } else { self.has_helper() && !saved.no_helper }
+    }
+
+    /// The user's own server and the key for it. Empty if there is none, or if the user chose that the other answers.
     pub(crate) fn server(&self) -> (String, String) {
         let l = self.live();
-        if l.saved.server_rests && !l.saved.key.is_empty() {
+        if l.saved.server_rests && self.has_other(&l.saved) {
             return Default::default();
         }
         (l.saved.server.clone(), l.saved.server_key.clone())
     }
 
-    #[cfg(feature = "phone")]
     pub(crate) fn guides(&self) -> Vec<String> {
         self.live().saved.config.guides.clone()
     }
@@ -565,10 +575,16 @@ impl Service {
 
     /// Takes a session's news, waiting for the first of them if there are none.
     pub(crate) fn news(&self, session: &str, wait: Duration, most: usize) -> (Vec<News>, usize) {
+        let link = self.live().sessions.get(session).and_then(|s| s.link);
+        self.news_for(session, link, wait, most)
+    }
+
+    /// The same for one connection. When another one speaks for the session meanwhile, the news are for that one.
+    pub(crate) fn news_for(&self, session: &str, link: Option<u64>, wait: Duration, most: usize) -> (Vec<News>, usize) {
         let l = self.live();
-        let nothing = |l: &mut Live| l.sessions.get(session).is_some_and(|s| s.news.is_empty() && s.link.is_some());
+        let nothing = |l: &mut Live| l.sessions.get(session).is_some_and(|s| s.news.is_empty() && s.link.is_some() && s.link == link);
         let (mut l, _) = self.bell.wait_timeout_while(l, wait, nothing).unwrap_or_else(|e| e.into_inner());
-        let Some(s) = l.sessions.get_mut(session) else { return (vec![], 0) };
+        let Some(s) = l.sessions.get_mut(session).filter(|s| s.link == link) else { return (vec![], 0) };
         let n = s.news.len().min(most);
         (s.news.drain(..n).collect(), std::mem::take(&mut s.lost))
     }

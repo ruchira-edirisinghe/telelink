@@ -24,10 +24,10 @@ macro_rules! pc {
 mod away;
 mod config;
 mod files;
+mod inside;
 mod link;
 #[cfg(feature = "phone")]
 mod mind;
-#[cfg(feature = "phone")]
 mod own;
 mod pages;
 #[cfg(feature = "phone")]
@@ -38,13 +38,16 @@ mod text;
 #[cfg(test)]
 mod tests;
 mod tools;
+mod wire;
 
+pub use inside::Inside;
 pub use link::{Host, events, proxy};
 pub use pages::{Act, Around};
 pub use sample::Sample;
 #[cfg(feature = "phone")]
-pub use phone::{Account, Changed, Helper, HelperNews, HelperNote, Wire, WireReply};
+pub use phone::{Account, Changed, Helper, HelperNews, HelperNote};
 pub use service::{Note, Real, RingView, Service, Setup, Telegram, WaitView, topic_on_screen};
+pub use wire::{Wire, WireReply};
 
 #[cfg(feature = "phone")]
 uniffi::setup_scaffolding!();

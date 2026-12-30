@@ -1,17 +1,18 @@
-//! The assistant in the app with a TeamClaude server of the user's own instead of an API key. That server only
+//! The assistant in the app with a TeamClaude server of the user's own. That server only
 //! writes words: it has no tools and knows nothing of Telegram. So TeleLink reads the chat, asks for an answer,
 //! and sends it itself, under the same rules as for every assistant.
 
 use crate::pages::model;
-use crate::phone::{Wire, WireReply};
 use crate::service::{Job, Service};
+use crate::wire::{Wire, WireReply};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::time::Duration;
 
-/// How many messages it gets to read. Fewer if they are very long, because the server takes no more than 256 KB.
+/// How many messages it gets to read. Fewer if they are very long: the server takes no more than
+/// 256 KB, and older versions of curl no more than 100 KB in one line.
 const LINES: [usize; 3] = [30, 10, 3];
-const MOST: usize = 150_000;
+const MOST: usize = 80_000;
 /// The server answers a few at a time, so waiting a little helps.
 const TRIES: usize = 3;
 const PAUSE: Duration = if cfg!(test) { Duration::ZERO } else { Duration::from_secs(4) };
@@ -77,7 +78,7 @@ fn answer(service: &Service, session: &str, wire: &dyn Wire, now: &str, job: &Jo
         Some(w) => format!("What the user wants from you: {w}"),
     };
     let prompt = format!("It is {now}.\n\nThe latest messages of the chat, the newest last:\n\n{chat}\n\n{wish}");
-    let said = ask(service, wire, &json!({"system": rules(service), "prompt": prompt, "model": model(&service.key().1), "effort": "medium"}))?;
+    let said = ask(service, wire, &json!({"system": rules(service), "prompt": prompt, "model": model(&service.model()), "effort": "medium"}))?;
     let said = said.trim();
     if let Some(text) = said.strip_prefix("SEND:").map(str::trim).filter(|t| !t.is_empty()) {
         let r = service.call(session, "telegram_send_message", &with(json!({"to": job.chat, "text": text})));
@@ -109,7 +110,7 @@ fn ask(service: &Service, wire: &dyn Wire, what: &Value) -> Result<String, Strin
     let headers = || HashMap::from([("content-type".to_owned(), "application/json".to_owned()), ("x-api-key".to_owned(), key.clone())]);
     let mut left = TRIES;
     let WireReply { status, body, .. } = loop {
-        let r = wire.post(format!("{address}/teamclaude/ask"), headers(), what.to_string().into()).ok_or("Your server could not be reached. Is the phone online?")?;
+        let r = wire.post(format!("{address}/teamclaude/ask"), headers(), what.to_string().into()).ok_or(concat!("Your server could not be reached. Is this ", pc!(), " online?"))?;
         left -= 1;
         if r.status != 429 || left == 0 {
             break r;
