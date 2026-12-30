@@ -174,11 +174,11 @@ fun Field(
 /** The same for a field that also has to know where its cursor is. */
 @Composable
 fun Field(
-    value: TextFieldValue, hint: String, modifier: Modifier = Modifier, icon: Int? = null, lines: Int = 1,
+    value: TextFieldValue, hint: String, modifier: Modifier = Modifier, icon: Int? = null, lines: Int = 1, side: androidx.compose.ui.unit.Dp = 18.dp,
     keyboard: KeyboardOptions = KeyboardOptions.Default, send: () -> Unit = {}, change: (TextFieldValue) -> Unit,
 ) {
     Row(
-        modifier.keepsKeys().heightIn(min = 50.dp).padding(horizontal = 18.dp, vertical = 8.dp),
+        modifier.keepsKeys().heightIn(min = 50.dp).padding(horizontal = side, vertical = 8.dp),
         Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
     ) {
         if (icon != null) Icon(icon, null, look.muted, 20.dp)

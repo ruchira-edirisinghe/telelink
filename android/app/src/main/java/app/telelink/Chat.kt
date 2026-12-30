@@ -265,7 +265,7 @@ fun ChatScreen(store: Store, call: (Talk) -> Unit) {
                     Round(R.drawable.ic_caret_left, "Newest messages", Modifier.graphicsLayer { rotationZ = -90f }, size = 46.dp) { store.newest(); scope.launch { scroll.scrollToItem(0) } }
                 }
             }
-            val wait = Modifier.align(Alignment.BottomCenter).onSizeChanged { tall = with(density) { it.height.toDp() } }.padding(start = 12.dp, end = 12.dp, bottom = bottom + 10.dp)
+            val wait = Modifier.align(Alignment.BottomCenter).onSizeChanged { tall = with(density) { it.height.toDp() } }.padding(start = 8.dp, end = 8.dp, bottom = bottom + 8.dp)
             val writes = chat.canSend && (chat.joined || chat.kind == ChatKind.PERSON || chat.kind == ChatKind.BOT || chat.kind == ChatKind.SAVED)
             if (!chat.canSend && chat.secret != null) SecretState(chat, wait) else if (!writes) JoinBar(store, chat, wait)
             if (writes) Column(wait) {
@@ -548,9 +548,9 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
             }
         }
         AnimatedVisibility(helped && !wishing, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) { HelperStrip { store.answerMyself(chat) } }
-        if (recording) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            Round(R.drawable.ic_trash, "Throw away", size = 52.dp, tint = look.danger) { recorder.stop(false); recording = false; store.doing(null) }
-            Row(Modifier.weight(1f).height(52.dp).glass().padding(horizontal = 18.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        if (recording) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+            Round(R.drawable.ic_trash, "Throw away", size = 50.dp, tint = look.danger) { recorder.stop(false); recording = false; store.doing(null) }
+            Row(Modifier.weight(1f).height(50.dp).glass().padding(horizontal = 18.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                 Box(Modifier.breathe().size(10.dp).clip(CircleShape).background(look.danger))
                 Txt(length(recorder.seconds.toUInt()), weight = FontWeight.SemiBold)
                 val ink = look.accent
@@ -562,18 +562,21 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
                     }
                 }
             }
-            Round(R.drawable.ic_paper_plane_tilt_fill, "Send voice message", size = 52.dp, tint = look.onAccent, fill = look.accent) {
+            Round(R.drawable.ic_paper_plane_tilt_fill, "Send voice message", size = 50.dp, tint = look.onAccent, fill = look.accent) {
                 recorder.stop(true)?.let { store.send(it, options()) }
                 recording = false
                 done()
             }
-        } else Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.Bottom) {
-            Round(R.drawable.ic_paperclip, "Attach", size = 52.dp) { focus.clearFocus(); stickers = false; attach = true }
+        } else Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.Bottom) {
             // Also next to the text, not only right on it.
             val begin = { runCatching { typing.requestFocus() }; keys?.show(); Unit }
-            Row(Modifier.weight(1f).aura(edit == null && (wishing || busy || helped || wishes(text)), busy).glass(RoundedCornerShape(26.dp)).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClick = begin), verticalAlignment = Alignment.Bottom) {
+            Row(Modifier.weight(1f).aura(edit == null && (wishing || busy || helped || wishes(text)), busy).glass(RoundedCornerShape(25.dp)).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClick = begin), verticalAlignment = Alignment.Bottom) {
+                // Everything that belongs to a message is in the field, so most of the width is for writing.
+                Box(Modifier.size(46.dp, 50.dp).clip(CircleShape).clickable(role = Role.Button) { focus.clearFocus(); stickers = false; attach = true }.semantics { contentDescription = "Attach" }, Alignment.Center) {
+                    Icon(R.drawable.ic_paperclip, null, look.muted, 23.dp)
+                }
                 Field(
-                    field, if (wishing) "What to say?" else "Message", Modifier.weight(1f).focusRequester(typing), lines = 6,
+                    field, if (wishing) "What to say?" else "Message", Modifier.weight(1f).focusRequester(typing), lines = 6, side = 2.dp,
                     keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = if (store.pref("enter") == "1") androidx.compose.ui.text.input.ImeAction.Send else androidx.compose.ui.text.input.ImeAction.Default, platformImeOptions = if (store.pref("private-keys") == "1" || row.secret != null) androidx.compose.ui.text.input.PlatformImeOptions("nm") else null),
                     send = { if (text.isNotBlank()) go(options()) },
                 ) { changed(it) }
@@ -586,16 +589,16 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
                     Icon(R.drawable.ic_robot, null, if (wishing) look.accent else look.muted, 23.dp)
                 }
                 Box(Modifier.size(44.dp, 50.dp).clip(CircleShape).clickable(role = Role.Button) { focus.clearFocus(); stickers = !stickers }.semantics { contentDescription = "Emoji, stickers and GIFs" }, Alignment.Center) {
-                    Icon(R.drawable.ic_smiley, null, if (stickers) look.accent else look.muted)
+                    Icon(R.drawable.ic_smiley, null, if (stickers) look.accent else look.muted, 23.dp)
                 }
             }
-            AnimatedContent(text.isBlank() && !wishing, transitionSpec = { (scaleIn(spring(.55f, Spring.StiffnessMediumLow), .4f) + fadeIn()) togetherWith (scaleOut(targetScale = .4f) + fadeOut()) }) { empty -> if (empty) Round(R.drawable.ic_microphone_fill, "Record a voice message", size = 52.dp, tint = look.onAccent, fill = look.accent) {
+            AnimatedContent(text.isBlank() && !wishing, transitionSpec = { (scaleIn(spring(.55f, Spring.StiffnessMediumLow), .4f) + fadeIn()) togetherWith (scaleOut(targetScale = .4f) + fadeOut()) }) { empty -> if (empty) Round(R.drawable.ic_microphone_fill, "Record a voice message", size = 50.dp, tint = look.onAccent, fill = look.accent) {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 focus.clearFocus()
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) mic.launch(Manifest.permission.RECORD_AUDIO)
                 else if (recorder.start()) recording = true else store.problem = "The microphone is busy."
             } else Box(
-                Modifier.size(52.dp).glass(CircleShape, look.accent).combinedClickable(role = Role.Button, onLongClickLabel = "Send silently or later", onLongClick = { if (edit == null && !wishing) timing = true else go() }) { go() }
+                Modifier.size(50.dp).glass(CircleShape, look.accent).combinedClickable(role = Role.Button, onLongClickLabel = "Send silently or later", onLongClick = { if (edit == null && !wishing) timing = true else go() }) { go() }
                     .semantics { contentDescription = "Send" }, Alignment.Center,
             ) { Icon(R.drawable.ic_paper_plane_tilt_fill, null, look.onAccent) } }
         }
