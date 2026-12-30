@@ -115,6 +115,8 @@ pub(crate) struct Saved {
     /// The address of the user's own TeamClaude server, which then answers instead, and the key for it.
     pub server: String,
     pub server_key: String,
+    /// The user chose that the other one answers, although there is a server too.
+    pub server_rests: bool,
     /// Chats assistants never see.
     pub hidden: Vec<i64>,
     pub config: Config,
@@ -278,10 +280,13 @@ impl Service {
         (l.saved.key.clone(), l.saved.model.clone())
     }
 
-    /// The user's own server and the key for it. Empty if there is none.
+    /// The user's own server and the key for it. Empty if there is none, or if the user's API key answers.
     #[cfg(feature = "phone")]
     pub(crate) fn server(&self) -> (String, String) {
         let l = self.live();
+        if l.saved.server_rests && !l.saved.key.is_empty() {
+            return Default::default();
+        }
         (l.saved.server.clone(), l.saved.server_key.clone())
     }
 

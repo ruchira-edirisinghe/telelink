@@ -60,7 +60,7 @@ TeleLink on Android can let an assistant answer for you without a computer. **Th
 
 - It works only when you ask for an answer with the robot button, or in a chat where you let it keep answering, for two hours at most.
 - Your phone then sends that company, directly and encrypted, your key, your wish, and what the assistant reads: mostly the latest messages of that chat with the names of the people in it. It can also look up other chats if your wish needs it, but not those you hide from it. The developer of TeleLink receives nothing.
-- If you enter the address of a TeamClaude server of your own, all of this goes to that server instead, with the key you made there. It passes it on to the company. What the server keeps is up to whoever runs it. For this it gets only the latest messages of the chat it answers in, no other chats.
+- If you enter the address of a TeamClaude server of your own, all of this goes to that server instead, with the key you made there. It passes it on to the company. What the server keeps is up to whoever runs it. For this it gets only the latest messages of the chat it answers in, no other chats. Use this only with a server of your own and for your own requests. Anthropic asks apps that are built on Claude to use API keys, so a Claude subscription behind the server is at your own risk. With both a key and a server entered, you choose which one answers, and the other one receives nothing.
 - That company's terms and privacy policy apply to what it receives, and say how long it keeps it. Hide chats if the people in them would not want this.
 - Secret chats, Telegram's login codes and the chats you hide are never handed over.
 - Your key and your rules are kept on your phone, encrypted. Leave the key empty and save to remove it.

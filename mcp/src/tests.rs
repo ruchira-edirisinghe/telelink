@@ -674,6 +674,41 @@ mod phone {
     }
 
     #[test]
+    fn the_user_picks_who_answers() {
+        let r = served("own-pick");
+        let shown = |r: &Rig| service(&r.kept, &r.notes, &r.clock, &r.dir.join("on-a-phone")).page("ai", &around()).sections.iter().flat_map(|s| s.rows.clone()).find(|r| r.id == "ai-answers").map(|r| r.detail);
+        // With only one of them there is nothing to pick.
+        assert!(shown(&r).is_none());
+        r.set("ai-answers", &["key"]);
+        assert_eq!(r.s.server().0, SERVER);
+        r.set("ai-answers", &["server"]);
+        r.set("ai-key", &["sk-ant-api03-abcdefghijklmnop-WXYZ"]);
+        assert_eq!((r.s.server().0.as_str(), shown(&r).unwrap().as_str()), (SERVER, "Your own server"));
+        r.set("ai-answers", &["key"]);
+        assert_eq!((r.s.server().0.as_str(), shown(&r).unwrap().as_str()), ("", "Claude, with your API key"));
+        // The server is still there when the key goes, and another one is there to be used.
+        r.set("ai-key", &[""]);
+        assert_eq!(r.s.server().0, SERVER);
+        r.set("ai-key", &["sk-ant-api03-abcdefghijklmnop-WXYZ"]);
+        r.set("ai-server", &["https://other.example.org", "tc-0123456789-WXYZ"]);
+        assert_eq!(r.s.server().0, "https://other.example.org");
+    }
+
+    #[test]
+    fn a_wish_does_not_end_another_one() {
+        let r = served("own-two");
+        r.call("answer_reply", json!({}));
+        for chat in [ANNA, BEN] {
+            r.s.wish(chat, "say hello");
+        }
+        let there = |n| (0..200).any(|_| { std::thread::sleep(std::time::Duration::from_millis(5)); r.s.live().asked.len() == n });
+        assert!(there(2));
+        assert!(r.s.wishes_over("one", &[ANNA]));
+        assert!(!r.s.wishes_over("one", &[ANNA]));
+        assert!(r.s.wishes_over("one", &[BEN]));
+    }
+
+    #[test]
     fn the_chat_is_never_taken_from_a_name() {
         let r = Rig::new("own-name");
         r.call("answer_reply", json!({}));

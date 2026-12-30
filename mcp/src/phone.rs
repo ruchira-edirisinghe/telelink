@@ -288,18 +288,18 @@ impl Helper {
         if !self.may() {
             return self.news.came(HelperNote::Tell { text: format!("Your assistant answered {AN_HOUR} times in an hour, so it takes a break.") });
         }
+        let jobs: Vec<_> = all.iter().filter_map(|n| n.job.clone()).collect();
         let said = if self.demo { self.pretend(news) } else {
             let (key, model) = self.service.key();
             let now = chrono::Local::now().format("%A, %-d %B %Y, %H:%M").to_string();
             if self.service.server().0.is_empty() {
                 mind::work(&self.service, &self.session, &key, &model, self.wire.clone(), &format!("It is {now}.\n\n{news}"))
             } else {
-                let jobs: Vec<_> = all.iter().filter_map(|n| n.job.clone()).collect();
                 own::work(&self.service, &self.session, &*self.wire, &now, &jobs)
             }
         };
         // The user asked for one message and none went out, or something broke.
-        let empty = self.service.wish_over(&self.session);
+        let empty = self.service.wishes_over(&self.session, &jobs.iter().map(|j| j.chat).collect::<Vec<_>>());
         let text = match said {
             Err(why) => format!("Your assistant sent nothing. {why}"),
             Ok(said) if empty => {
