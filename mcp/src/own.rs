@@ -9,10 +9,10 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::time::Duration;
 
-/// How many messages it gets to read. Fewer if they are very long: the server takes no more than
-/// 256 KB, and older versions of curl no more than 100 KB in one line.
+/// How many messages it gets to read. Fewer if they are very long: the server takes no more than 256 KB, and
+/// older versions of curl no more than 100 KB in one line.
 const LINES: [usize; 3] = [30, 10, 3];
-const MOST: usize = 80_000;
+const MOST: usize = 95_000;
 /// The server answers a few at a time, so waiting a little helps.
 const TRIES: usize = 3;
 const PAUSE: Duration = if cfg!(test) { Duration::ZERO } else { Duration::from_secs(4) };
@@ -61,24 +61,25 @@ fn answer(service: &Service, session: &str, wire: &dyn Wire, now: &str, job: &Jo
         }
         args
     };
-    let mut chat = String::new();
-    for limit in LINES {
-        let r = service.call(session, "telegram_read_messages", &with(json!({"chat": job.chat, "limit": limit})));
-        if r.bad {
-            return Err(r.text);
-        }
-        chat = r.text;
-        if chat.len() <= MOST {
-            break;
-        }
-    }
     let wish = match job.wish.as_deref() {
         None => "The user lets you answer in this chat for a while, and something new was written.".into(),
         Some("") => "The user wants one answer from you and said nothing more: answer the way they would.".into(),
         Some(w) => format!("What the user wants from you: {w}"),
     };
-    let prompt = format!("It is {now}.\n\nThe latest messages of the chat, the newest last:\n\n{chat}\n\n{wish}");
-    let said = ask(service, wire, &json!({"system": rules(service), "prompt": prompt, "model": model(&service.model()), "effort": "medium"}))?;
+    let rules = rules(service);
+    let mut what = Value::Null;
+    for limit in LINES {
+        let r = service.call(session, "telegram_read_messages", &with(json!({"chat": job.chat, "limit": limit})));
+        if r.bad {
+            return Err(r.text);
+        }
+        let prompt = format!("It is {now}.\n\nThe latest messages of the chat, the newest last:\n\n{}\n\n{wish}", r.text);
+        what = json!({"system": rules, "prompt": prompt, "model": model(&service.model()), "effort": "medium"});
+        if size(&what) <= MOST {
+            break;
+        }
+    }
+    let said = ask(service, wire, &what)?;
     let said = said.trim();
     if let Some(text) = said.strip_prefix("SEND:").map(str::trim).filter(|t| !t.is_empty()) {
         let r = service.call(session, "telegram_send_message", &with(json!({"to": job.chat, "text": text})));
@@ -89,6 +90,12 @@ fn answer(service: &Service, session: &str, wire: &dyn Wire, now: &str, job: &Jo
         // Whatever else it says was not meant for the chat.
         None => Err("The answer did not have the right form, so it was not sent. Try again.".into()),
     }
+}
+
+/// How long the request is in the line that curl reads, where each quote and backslash has another one before it.
+fn size(what: &Value) -> usize {
+    let line = what.to_string();
+    line.len() + line.matches(['"', '\\']).count()
 }
 
 fn rules(service: &Service) -> String {

@@ -780,6 +780,21 @@ mod inside {
     }
 
     #[test]
+    fn a_long_chat_still_fits() {
+        let r = served("own-long");
+        // As short as it looks, every one of these takes three places on its way.
+        for _ in 0..30 {
+            r.comes(ANNA, ANNA, &"\"\n".repeat(1000));
+        }
+        r.comes(ANNA, ANNA, "The newest");
+        let f = fake(vec![own_says("NOTHING: No")]);
+        own::work(&r.s, "one", &*f, "Monday", &[job(ANNA, None)]).unwrap();
+        let asked = f.asked.lock().unwrap()[0].2.to_string();
+        assert!(asked.contains("The newest") && asked.len() + asked.matches(['"', '\\']).count() < 100_000, "{}", asked.len());
+        assert!(asked.len() > 20_000);
+    }
+
+    #[test]
     fn a_topic_gets_its_own_answer() {
         let r = served("own-topic");
         r.call("answer_reply", json!({}));
