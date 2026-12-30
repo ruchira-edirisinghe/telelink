@@ -39,6 +39,13 @@ impl Service {
         self.helper.store(there, Ordering::Relaxed);
     }
 
+    /// The assistant in the app takes what the user hands over, if none that connected from outside does.
+    pub(crate) fn stand_by(&self, session: &str) {
+        let mut l = self.live();
+        l.takers.retain(|s| s != session);
+        l.takers.insert(0, session.into());
+    }
+
     pub(crate) fn has_helper(&self) -> bool {
         self.helper.load(Ordering::Relaxed)
     }
@@ -130,7 +137,6 @@ impl Service {
     }
 
     /// The same for one that goes on: only these chats are done. A wish for another one may have come meanwhile.
-    #[cfg(feature = "phone")]
     pub(crate) fn wishes_over(&self, session: &str, chats: &[i64]) -> bool {
         self.over(session, |chat| chats.contains(&chat))
     }

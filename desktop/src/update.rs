@@ -27,14 +27,14 @@ fn ending() -> &'static str {
 }
 
 /// curl, which every system comes with, so TeleLink needs no web library.
-fn curl() -> Command {
+pub fn curl() -> Command {
     // With its whole path, so no other program of that name is started.
     let mut run = if cfg!(windows) {
         Command::new(Path::new(&std::env::var_os("SystemRoot").unwrap_or("C:\\Windows".into())).join("System32").join("curl.exe"))
     } else {
         Command::new("/usr/bin/curl")
     };
-    run.args(["--disable", "--silent", "--fail", "--proto", "=https", "--user-agent", "TeleLink"]).stdin(Stdio::null());
+    run.args(["--disable", "--silent", "--proto", "=https", "--user-agent", "TeleLink"]).stdin(Stdio::null());
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut run, 0x0800_0000);
     run
@@ -47,7 +47,7 @@ fn ask() -> String {
     if let Some(file) = std::env::var_os("TELELINK_RELEASE") {
         return std::fs::read_to_string(file).unwrap_or_default();
     }
-    let out = curl().args(["--max-time", "20", "--max-filesize", "1000000", &telelink_core::update_source()]).output();
+    let out = curl().args(["--fail", "--max-time", "20", "--max-filesize", "1000000", &telelink_core::update_source()]).output();
     out.ok().filter(|o| o.status.success()).and_then(|o| String::from_utf8(o.stdout).ok()).unwrap_or_default()
 }
 
@@ -74,7 +74,7 @@ fn load(u: &Update, to: &Path, said: impl Fn(u8)) -> Result<(), &'static str> {
     let here = || std::fs::metadata(&half).map_or(0, |m| m.len());
     if here() < u.size {
         let mut run = curl()
-            .args(["--location", "--proto-redir", "=https", "--connect-timeout", "20", "--speed-limit", "200", "--speed-time", "40", "--retry", "4", "--continue-at", "-"])
+            .args(["--fail", "--location", "--proto-redir", "=https", "--connect-timeout", "20", "--speed-limit", "200", "--speed-time", "40", "--retry", "4", "--continue-at", "-"])
             .args(["--max-filesize", &(u.size + 1).to_string(), "--output"])
             .arg(&half)
             .arg(&u.file)

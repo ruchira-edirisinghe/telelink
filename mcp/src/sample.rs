@@ -76,7 +76,7 @@ impl Sample {
     }
 
     /// The same in a topic of a group.
-    #[cfg(all(test, feature = "phone"))]
+    #[cfg(test)]
     pub(crate) fn put_in(&self, chat: i64, topic: i64, from: i64, text: &str, time: i64) -> Value {
         let id = self.put(chat, from, text, time)["id"].clone();
         let mut all = self.chats.lock().unwrap();

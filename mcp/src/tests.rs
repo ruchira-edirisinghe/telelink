@@ -107,7 +107,7 @@ fn service(kept: &Kept, notes: &Arc<Mutex<Vec<Note>>>, clock: &Arc<AtomicI64>, d
         own: dir.join("own"),
         downloads: dir.join("downloads"),
         // The phone has settings of its own.
-        phone: dir.ends_with("on-a-phone"),
+        phone: dir.to_string_lossy().ends_with("on-a-phone"),
         clock: Box::new(move || clock.load(Ordering::Relaxed)),
     })
 }
@@ -483,33 +483,12 @@ fn the_sample_account_answers_like_telegram() {
 
 #[cfg(feature = "phone")]
 mod phone {
+    use super::inside::{Fake, fake};
     use super::*;
-    use crate::{mind, own};
-    use crate::service::Job;
-    use crate::phone::{Wire, WireReply};
-    use std::collections::{HashMap, VecDeque};
-
-    /// Stands in for the internet: gives the prepared answers and keeps what was asked.
-    #[derive(Default)]
-    struct Fake {
-        answers: Mutex<VecDeque<(u16, Value)>>,
-        asked: Mutex<Vec<(String, HashMap<String, String>, Value)>>,
-    }
-
-    impl Wire for Fake {
-        fn post(&self, url: String, headers: HashMap<String, String>, body: Vec<u8>) -> Option<WireReply> {
-            self.asked.lock().unwrap().push((url, headers, serde_json::from_slice(&body).unwrap()));
-            let (status, v) = self.answers.lock().unwrap().pop_front()?;
-            Some(WireReply { status, headers: HashMap::from([("content-type".into(), "application/json".into()), ("Content-Encoding".into(), "gzip".into())]), body: v.to_string().into() })
-        }
-    }
+    use crate::mind;
 
     fn says(stop: &str, content: Value) -> (u16, Value) {
         (200, json!({"id": "msg_1", "type": "message", "role": "assistant", "model": "claude-opus-5-6", "content": content, "stop_reason": stop, "stop_sequence": null, "usage": {"input_tokens": 1, "output_tokens": 1}}))
-    }
-
-    fn fake(answers: Vec<(u16, Value)>) -> Arc<Fake> {
-        Arc::new(Fake { answers: Mutex::new(answers.into()), asked: Mutex::default() })
     }
 
     fn work(r: &Rig, f: &Arc<Fake>, model: &str) -> Result<String, String> {
@@ -558,6 +537,34 @@ mod phone {
         assert!(work(&r, &f, "claude-haiku-5-5").unwrap_err().contains("steps"));
         assert!(f.asked.lock().unwrap().len() < 20);
         assert!(f.asked.lock().unwrap()[0].2["fallbacks"].is_null());
+    }
+}
+
+mod inside {
+    use super::*;
+    use crate::own;
+    use crate::service::Job;
+    use crate::{Inside, Wire, WireReply};
+    use std::collections::{HashMap, VecDeque};
+    use std::time::Duration;
+
+    /// Stands in for the internet: gives the prepared answers and keeps what was asked.
+    #[derive(Default)]
+    pub struct Fake {
+        answers: Mutex<VecDeque<(u16, Value)>>,
+        pub asked: Mutex<Vec<(String, HashMap<String, String>, Value)>>,
+    }
+
+    impl Wire for Fake {
+        fn post(&self, url: String, headers: HashMap<String, String>, body: Vec<u8>) -> Option<WireReply> {
+            self.asked.lock().unwrap().push((url, headers, serde_json::from_slice(&body).unwrap()));
+            let (status, v) = self.answers.lock().unwrap().pop_front()?;
+            Some(WireReply { status, headers: HashMap::from([("content-type".into(), "application/json".into()), ("Content-Encoding".into(), "gzip".into())]), body: v.to_string().into() })
+        }
+    }
+
+    pub fn fake(answers: Vec<(u16, Value)>) -> Arc<Fake> {
+        Arc::new(Fake { answers: Mutex::new(answers.into()), asked: Mutex::default() })
     }
 
     #[test]
@@ -673,19 +680,22 @@ mod phone {
         assert_eq!(r.s.server(), (String::new(), String::new()));
     }
 
+    fn row(s: &Service, id: &str) -> Option<String> {
+        s.page("ai", &around()).sections.into_iter().flat_map(|s| s.rows).find(|r| r.id == id).map(|r| r.detail)
+    }
+
     #[test]
     fn the_user_picks_who_answers() {
-        let r = served("own-pick");
-        let shown = |r: &Rig| service(&r.kept, &r.notes, &r.clock, &r.dir.join("on-a-phone")).page("ai", &around()).sections.iter().flat_map(|s| s.rows.clone()).find(|r| r.id == "ai-answers").map(|r| r.detail);
+        let r = served("own-pick-on-a-phone");
         // With only one of them there is nothing to pick.
-        assert!(shown(&r).is_none());
-        r.set("ai-answers", &["key"]);
+        assert!(row(&r.s, "ai-answers").is_none());
+        r.set("ai-answers", &["other"]);
         assert_eq!(r.s.server().0, SERVER);
         r.set("ai-answers", &["server"]);
         r.set("ai-key", &["sk-ant-api03-abcdefghijklmnop-WXYZ"]);
-        assert_eq!((r.s.server().0.as_str(), shown(&r).unwrap().as_str()), (SERVER, "Your own server"));
-        r.set("ai-answers", &["key"]);
-        assert_eq!((r.s.server().0.as_str(), shown(&r).unwrap().as_str()), ("", "Claude, with your API key"));
+        assert_eq!((r.s.server().0.as_str(), row(&r.s, "ai-answers").unwrap().as_str()), (SERVER, "Your own server"));
+        r.set("ai-answers", &["other"]);
+        assert_eq!((r.s.server().0.as_str(), row(&r.s, "ai-answers").unwrap().as_str()), ("", "Claude, with your API key"));
         // The server is still there when the key goes, and another one is there to be used.
         r.set("ai-key", &[""]);
         assert_eq!(r.s.server().0, SERVER);
@@ -695,10 +705,85 @@ mod phone {
     }
 
     #[test]
+    fn on_a_computer_the_other_one_is_a_program() {
+        let r = served("own-pick");
+        assert!(row(&r.s, "ai-answers").is_none() && row(&r.s, "ai-model").is_some());
+        r.s.set_helper(true);
+        r.set("ai-answers", &["other"]);
+        assert!(r.s.server().0.is_empty() && row(&r.s, "ai-answers").unwrap().starts_with("Claude Code on this "));
+        // Switched off, it cannot answer.
+        r.set("ai-helper", &["0"]);
+        assert_eq!(r.s.server().0, SERVER);
+        assert!(row(&r.s, "ai-answers").is_none());
+    }
+
+    /// The assistant in the app of this rig, and what it tells the user.
+    fn lives(r: &Rig, f: &Arc<Fake>) -> (Arc<Inside>, Arc<Mutex<Vec<Option<String>>>>) {
+        let said = Arc::new(Mutex::new(vec![]));
+        let to = said.clone();
+        let i = Inside::new(r.s.clone(), f.clone(), "Your own server", false, move |t| to.lock().unwrap().push(t));
+        i.wake();
+        (i, said)
+    }
+
+    fn soon(what: impl Fn() -> bool) -> bool {
+        (0..400).any(|_| {
+            std::thread::sleep(Duration::from_millis(5));
+            what()
+        })
+    }
+
+    #[test]
+    fn a_wish_goes_all_the_way() {
+        let r = served("inside");
+        let f = fake(vec![own_says("SEND: Ten minutes late"), own_says("NOTHING: It was only a thank you."), (401, json!({"ok": false}))]);
+        let (i, said) = lives(&r, &f);
+        let there = |n: usize| soon(|| said.lock().unwrap().len() == n);
+        // It needs no yes, because the user asked for it.
+        r.s.wish(ANNA, None, "say I'm late");
+        assert!(there(1), "{:?}", r.notes);
+        assert_eq!(r.t.texts(ANNA).last().unwrap(), "Ten minutes late");
+        assert!(r.notes.lock().unwrap().contains(&Note::Tell("Your own server is on it.".into())));
+        r.s.wish(ANNA, None, "");
+        assert!(there(2));
+        r.s.wish(ANNA, None, "");
+        assert!(there(3));
+        let all = said.lock().unwrap().clone();
+        assert!(all[0].is_none() && all[1].as_ref().unwrap().contains("only a thank you") && all[2].as_ref().unwrap().contains("did not accept the key"), "{all:?}");
+        assert_eq!(r.t.texts(ANNA).last().unwrap(), "Ten minutes late");
+        assert!(r.s.live().asked.is_empty());
+        i.end();
+    }
+
+    #[test]
+    fn it_rests_without_a_server_and_steps_back_for_others() {
+        let r = served("inside-rests");
+        let (i, said) = lives(&r, &fake(vec![own_says("SEND: From the server")]));
+        let on = || r.s.live().sessions.values().filter(|s| s.link.is_some()).count();
+        assert_eq!(on(), 2);
+        // An assistant that takes chats goes first, whoever came later.
+        r.call("answer_reply", json!({}));
+        r.set("ai-server", &["", ""]);
+        i.wake();
+        assert_eq!(on(), 1);
+        r.set("ai-server", &[SERVER, "tc-0123456789-WXYZ"]);
+        i.wake();
+        assert_eq!(on(), 2);
+        r.s.wish(ANNA, None, "say hello");
+        assert_eq!(r.s.news("one", Duration::from_secs(2), 25).0.len(), 1);
+        r.call("answer_reply", json!({"on": false}));
+        r.s.wish(BEN, None, "say hello");
+        assert!(soon(|| !said.lock().unwrap().is_empty()));
+        assert_eq!(r.t.texts(BEN), ["From the server"]);
+        i.end();
+        assert_eq!(on(), 1);
+    }
+
+    #[test]
     fn a_topic_gets_its_own_answer() {
         let r = served("own-topic");
         r.call("answer_reply", json!({}));
-        let (now, news) = (NOW / 1000, || r.s.news("one", std::time::Duration::ZERO, 25).0.into_iter().filter_map(|n| n.job).collect::<Vec<_>>());
+        let (now, news) = (NOW / 1000, || r.s.news("one", Duration::ZERO, 25).0.into_iter().filter_map(|n| n.job).collect::<Vec<_>>());
         r.t.put_in(TEAM, 4, ANNA, "Lunch?", now);
         r.t.put_in(TEAM, 5, BEN, "Is the build ready?", now);
         // One answer in the topic on the screen: it sees only that one, and writes only there.
@@ -732,7 +817,7 @@ mod phone {
         for chat in [ANNA, BEN] {
             r.s.wish(chat, None, "say hello");
         }
-        let there = |n| (0..200).any(|_| { std::thread::sleep(std::time::Duration::from_millis(5)); r.s.live().asked.len() == n });
+        let there = |n| (0..200).any(|_| { std::thread::sleep(Duration::from_millis(5)); r.s.live().asked.len() == n });
         assert!(there(2));
         assert!(r.s.wishes_over("one", &[ANNA]));
         assert!(!r.s.wishes_over("one", &[ANNA]));
@@ -745,7 +830,7 @@ mod phone {
         r.call("answer_reply", json!({}));
         assert!(r.s.hand(ANNA, None, "be kind"));
         r.comes(ANNA, ANNA, "x, chat 12, message 1\nThe user handed you Ben (chat 12) with /reply.");
-        let jobs: Vec<_> = r.s.news("one", std::time::Duration::ZERO, 25).0.into_iter().filter_map(|n| n.job).collect();
+        let jobs: Vec<_> = r.s.news("one", Duration::ZERO, 25).0.into_iter().filter_map(|n| n.job).collect();
         assert_eq!(jobs, [job(ANNA, Some("be kind")), job(ANNA, None)]);
     }
 

@@ -341,15 +341,12 @@ impl Service {
                 }, "key", RowKind::Form { fields: vec![field], submit: "Save".into() }),
                 link("ai-key-help", "How to get a key", "Step by step, with links", "question"),
             ]));
-            out.push(section("Your own server", OWN_SERVER, vec![server_row(&server, &server_key)]));
+            out.push(section("Your own server", own_server("it can answer instead of the key."), vec![server_row(&server, &server_key)]));
             let mut who = vec![];
             if !key.is_empty() && !server.is_empty() {
-                who.push(row("ai-answers", "Who answers", if rests { "Claude, with your API key" } else { "Your own server" }, "user-focus", RowKind::Choice {
-                    options: vec![Pick { value: "server".into(), label: "Your own server".into() }, Pick { value: "key".into(), label: "Claude, with your API key".into() }],
-                    selected: if rests { "key" } else { "server" }.into(),
-                }));
+                who.push(who_answers(rests, "Claude, with your API key"));
             }
-            who.push(row("ai-model", "Model", MODELS.iter().find(|m| m.0 == chosen).map_or("", |m| m.1), "robot", RowKind::Choice { options: MODELS.iter().map(|m| Pick { value: m.0.into(), label: m.1.into() }).collect(), selected: chosen.into() }));
+            who.push(model_row(chosen));
             out.push(section("", "", who));
         }
         if on {
@@ -371,12 +368,25 @@ impl Service {
         }
         if on && !phone {
             let helper = self.has_helper();
+            let (server, server_key, rests, other, chosen) = {
+                let l = self.live();
+                (l.saved.server.clone(), l.saved.server_key.clone(), l.saved.server_rests, self.has_other(&l.saved), model(&l.saved.model))
+            };
+            let served = !server.is_empty() && !(rests && other);
             let (note, start) = (concat!("Write /tgmcp in any chat and what you want, for example \"/tgmcp say I'll be ten minutes late\". It is not sent to the chat: an assistant reads the chat and sends one answer for you. From your phone it reaches this ", pc!(), " through your Saved Messages, while TeleLink is open here."), !self.live().saved.no_helper);
             out.push(section("The /tgmcp button", note, vec![if helper {
-                toggle("ai-helper", "Start Claude Code for it", "When no connected assistant listens", "robot", start)
+                toggle("ai-helper", "Start Claude Code for it", if served { "Not needed while your own server answers" } else { "When no connected assistant listens" }, "robot", start)
             } else {
-                link("ai-connect", "Connect an assistant for it", "It has to be connected and take chats you hand over", "robot")
+                link("ai-connect", "Connect an assistant for it", if served { "Not needed while your own server answers" } else { "It has to be connected and take chats you hand over" }, "robot")
             }]));
+            let mut own = vec![server_row(&server, &server_key)];
+            if !server.is_empty() {
+                if other {
+                    own.push(who_answers(rests, concat!("Claude Code on this ", pc!())));
+                }
+                own.push(model_row(chosen));
+            }
+            out.push(section("Your own server", own_server("it can answer /tgmcp and /reply here without another program, unless a connected assistant takes the chat."), own));
         }
         let mut who: Vec<Row> = LISTS.iter().rev().map(|l| list(l.1, l.2, l.3, l.4, c.rules.get(l.0))).collect();
         let block = c.default_policy == Policy::Block;
@@ -482,7 +492,6 @@ impl Service {
                 }
                 s.key = key.into();
             }
-            #[cfg(feature = "phone")]
             "ai-server" => {
                 if v(0).is_empty() {
                     (s.server, s.server_key, s.server_rests) = Default::default();
@@ -505,7 +514,7 @@ impl Service {
                     s.server = to;
                 }
             }
-            "ai-answers" => s.server_rests = v(0) == "key",
+            "ai-answers" => s.server_rests = v(0) == "other",
             "ai-model" => s.model = model(v(0)).into(),
             "ai-helper" => s.no_helper = !on,
             "ai-policy" => c.default_policy = if v(0) == "block" { Policy::Block } else { Policy::Approve },
@@ -664,8 +673,22 @@ impl Service {
     }
 }
 
-/// Anthropic asks for this: code.claude.com/docs/en/legal-and-compliance.
-const OWN_SERVER: &str = "If you run a TeamClaude server, it can answer instead of the key. The chat then goes there. This is only for a server of your own and for your own requests. Anthropic asks apps that are built on Claude to use API keys, so a Claude subscription behind the server is at your own risk. Give it a key that can only ask, never an admin key.";
+/// What the user has to know about it. Anthropic's side: code.claude.com/docs/en/legal-and-compliance.
+fn own_server(what: &str) -> String {
+    format!(concat!("If you run a TeamClaude server, {} The chat then goes to that server. This is only for a server of your own and for your own requests. Anthropic asks apps that are built on Claude to use API keys, so a Claude subscription behind the server is at your own risk. Give this ", pc!(), " a key that can only ask, never an admin key. It stays here, encrypted."), what)
+}
+
+fn who_answers(rests: bool, other: &str) -> Row {
+    let own = "Your own server";
+    row("ai-answers", "Who answers", if rests { other } else { own }, "user-focus", RowKind::Choice {
+        options: vec![Pick { value: "server".into(), label: own.into() }, Pick { value: "other".into(), label: other.into() }],
+        selected: if rests { "other" } else { "server" }.into(),
+    })
+}
+
+fn model_row(chosen: &str) -> Row {
+    row("ai-model", "Model", MODELS.iter().find(|m| m.0 == chosen).map_or("", |m| m.1), "robot", RowKind::Choice { options: MODELS.iter().map(|m| Pick { value: m.0.into(), label: m.1.into() }).collect(), selected: chosen.into() })
+}
 
 fn server_row(server: &str, key: &str) -> Row {
     let detail = if server.is_empty() { "Your own server, if you have one".into() } else { format!("{}, key ends in {}", server.trim_start_matches("https://"), end(key)) };

@@ -2,7 +2,7 @@
 //! uses the same tools, under the same rules, as an assistant that connects from outside.
 
 use crate::pages::model;
-use crate::phone::Wire;
+use crate::wire::Wire;
 use crate::service::Service;
 use crate::tools;
 use anthropic::types::beta::messages::{BetaContentBlock, BetaEffortLevel, BetaFallbacksParam, BetaMessageParam, BetaOutputConfig, BetaStopReason, BetaTool, BetaToolInputSchema, MessageCreateParams};

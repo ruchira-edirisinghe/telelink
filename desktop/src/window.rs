@@ -2171,7 +2171,7 @@ impl Render for TeleLink {
         let p = self.p;
         let login = self.engine.as_ref().map(|e| e.login());
         let locked = self.locked();
-        self.assist_locked(locked);
+        self.assist_locked(locked, cx);
         let ready = self.engine.clone().filter(|_| login == Some(Login::Ready) && self.choices.welcomed && self.choices.agreed && !locked);
         self.narrow = window.viewport_size().width < px(crate::part::BOTH);
         let hint = if self.lent() { "Add a caption" } else { "Message" };
