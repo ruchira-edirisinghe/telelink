@@ -523,6 +523,17 @@ fn bots_offer_commands_and_buttons() {
     r.push(json!({"@type": "updateUserFullInfo", "user_id": 50, "user_full_info": {"@type": "userFullInfo", "bot_info": {"commands": []}}}));
     r.wait("none", |r| r.engine.commands(50).is_empty().then_some(()));
 
+    // A bot joins a group that had none when it was opened, and one whose first answer never came.
+    for (group, first) in [(-7, json!({"@type": "basicGroupFullInfo", "bot_commands": []})), (-8, json!({"@type": "error", "code": 500, "message": "no"}))] {
+        r.push(json!({"@type": "updateNewChat", "chat": {"id": group, "title": "Friends", "type": {"@type": "chatTypeBasicGroup", "basic_group_id": -group}, "positions": []}}));
+        r.wait("the group", |r| r.engine.chat(group));
+        r.engine.open_chat(group);
+        let q = r.wait("the question", |r| r.sent.lock().unwrap().iter().find(|v| v["@type"] == "getBasicGroupFullInfo" && v["basic_group_id"] == -group).cloned());
+        r.answer(&q, first);
+        r.push(json!({"@type": "updateBasicGroupFullInfo", "basic_group_id": -group, "basic_group_full_info": {"@type": "basicGroupFullInfo", "bot_commands": [{"bot_user_id": 50, "commands": list}]}}));
+        assert_eq!(r.wait("the commands of the new bot", |r| r.engine.commands(group).pop()).text, "/play@quizbot");
+    }
+
     let mut m = said(5, 50, "Ready?");
     m["reply_markup"] = json!({"@type": "replyMarkupInlineKeyboard", "rows": [[
         {"text": "Yes", "type": {"@type": "inlineKeyboardButtonTypeCallback", "data": "eWVz"}},
