@@ -37,5 +37,7 @@ END
 server=$!
 # Windows removes the folder only when the server is really gone.
 trap 'kill "$server" 2>/dev/null || true; for _ in 1 2 3 4 5 6; do rm -rf "$place" 2>/dev/null && break; sleep 0.5; done' EXIT
-for _ in $(seq 100); do [ -f "$place/port" ] && break; sleep 0.1; done
+# A busy machine takes its time to start Python.
+for _ in $(seq 600); do [ -f "$place/port" ] && break; kill -0 "$server" 2>/dev/null || break; sleep 0.1; done
+[ -f "$place/port" ] || { echo "The test server did not start." >&2; exit 1; }
 WIRE="https://127.0.0.1:$(cat "$place/port")" cargo test --locked -p telelink-desktop "$@" a_server_gets_what_was_said -- --ignored
