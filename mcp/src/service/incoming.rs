@@ -2,7 +2,7 @@
 //! away replies. Nothing a stranger writes becomes more here than a text that is passed on.
 
 use super::sending::Place;
-use super::{Job, Note, Pause, Service, long, short};
+use super::{Handed, Job, Note, Pause, Service, long, short};
 use crate::config::{Config, Kind, List, Peer, with_footer};
 use crate::text::{body, cut, field, minutes, one_line, quoted};
 use serde_json::{Value, json};
@@ -95,15 +95,20 @@ fn has_word(text: &str, word: &str) -> bool {
     !w.is_empty() && t.match_indices(&w).any(|(i, _)| !part(t[..i].chars().next_back()) && !part(t[i + w.len()..].chars().next()))
 }
 
-struct Msg {
-    chat: i64,
-    id: i64,
+pub(super) struct Msg {
+    pub(super) chat: i64,
+    pub(super) id: i64,
     from: i64,
-    at: i64,
+    pub(super) at: i64,
     text: String,
     typed: bool,
-    topic: Option<i64>,
+    pub(super) topic: Option<i64>,
     answers: Option<i64>,
+}
+
+/// How an assistant is told where to answer.
+pub(super) fn placed(peer: &Peer, topic: Option<i64>) -> String {
+    format!("{} (chat {}{})", field(&peer.name), peer.id, topic.map(|t| format!(", topic {t}")).unwrap_or_default())
 }
 
 impl Msg {
@@ -173,12 +178,12 @@ impl Service {
         } else if let Some(words) = command(&m.text, "/reply") {
             self.hand_over(&m, words);
         } else if let Some(words) = command(&m.text, super::asking::NAME) {
-            self.wished(m.chat, m.id, m.at, words);
+            self.wished(&m, words);
         }
     }
 
     fn hand_over(&self, m: &Msg, words: &str) {
-        if self.hand(m.chat, words) {
+        if self.hand(m.chat, m.topic, words) {
             // The other people in the chat need not see the command.
             let _ = self.td(json!({"@type": "deleteMessages", "chat_id": m.chat, "message_ids": [m.id], "revoke": true}));
         }
@@ -186,23 +191,23 @@ impl Service {
 
     /// Hands a chat to the assistant that takes them, or back to the user when the words are "stop". True if
     /// somebody heard it.
-    pub fn hand(&self, chat: i64, words: &str) -> bool {
+    pub fn hand(&self, chat: i64, topic: Option<i64>, words: &str) -> bool {
         let Ok(peer) = self.peer(chat) else { return false };
-        let place = format!("{} (chat {chat})", field(&peer.name));
+        let place = placed(&peer, topic);
         let mut l = self.live();
         if !l.saved.on {
             return false;
         }
         let stop = ["stop", "off", "end", "done"].contains(&words.to_lowercase().as_str());
         let session = if stop {
-            l.handed.remove(&chat).map(|(s, _)| s)
+            l.handed.remove(&chat).map(|h| h.session)
         } else if l.saved.config.listed(List::Blocked, &peer) || peer.secret || self.paused(&l, chat).is_some() {
             None
         } else {
             let desk = l.saved.config.desk_of(&peer).map(super::desk_session);
             let who = l.takers.iter().rev().find(|t| l.sessions.get(*t).is_some_and(|s| s.link.is_some()) && desk.as_ref().is_none_or(|d| d == *t)).cloned();
             if let Some(s) = &who {
-                l.handed.insert(chat, (s.clone(), self.now() + HANDED));
+                l.handed.insert(chat, Handed { session: s.clone(), until: self.now() + HANDED, topic });
             }
             who
         };
@@ -219,7 +224,7 @@ impl Service {
             let wish = if words.is_empty() { "They said nothing more: read the latest messages and answer the way they would.".into() } else { format!("What they want: {}", one_line(words)) };
             format!("The user handed you {place} with /reply. {wish}\nRead it with telegram_read_messages and answer with telegram_send_message. New messages there come to you, and your answers go out without asking, until they type /reply stop or two hours are over.")
         };
-        let job = (!stop).then(|| Job { chat, topic: None, wish: Some(one_line(words)) });
+        let job = (!stop).then(|| Job { chat, topic, wish: Some(one_line(words)) });
         self.tell_job(&mut l, &session, text, job);
         drop(l);
         self.note(Note::Changed);
@@ -258,7 +263,7 @@ impl Service {
             }
             let desk = c.desk_of(peer);
             let listed = c.listed(List::AutoReply, peer);
-            let handed = l.handed.get(&m.chat).map(|(s, _)| s.clone());
+            let handed = l.handed.get(&m.chat).filter(|h| h.topic.is_none() || h.topic == m.topic).map(|h| h.session.clone());
             l.sessions
                 .iter()
                 .filter(|(_, s)| desk.is_none_or(|d| s.desk.as_deref() == Some(d)))

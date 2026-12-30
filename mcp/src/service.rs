@@ -125,6 +125,14 @@ pub(crate) struct Saved {
     pub desks: BTreeMap<String, Vec<Watch>>,
 }
 
+/// The topic of a group that is on the screen, so an answer goes there and not to the whole group.
+pub fn topic_on_screen(e: &Engine, chat: i64) -> Result<Option<i64>, String> {
+    match e.thread(chat) {
+        Some(t) if t.comments => Err("Assistants can't answer in comments yet.".into()),
+        t => Ok(t.map(|t| t.id)),
+    }
+}
+
 /// What a session is told.
 pub(crate) struct News {
     pub text: String,
@@ -167,14 +175,22 @@ pub(crate) struct Sent {
     pub at: i64,
 }
 
+/// A chat a session answers in for a while.
+#[derive(Clone, Debug)]
+pub(crate) struct Handed {
+    pub session: String,
+    pub until: i64,
+    /// Only in this topic of the group.
+    pub topic: Option<i64>,
+}
+
 #[derive(Default)]
 pub(crate) struct Live {
     pub saved: Saved,
     pub sessions: BTreeMap<String, Session>,
     /// Sessions that take chats handed over with /reply, the latest last.
     pub takers: Vec<String>,
-    /// Chat, session, and until when.
-    pub handed: HashMap<i64, (String, i64)>,
+    pub handed: HashMap<i64, Handed>,
     /// Chats somebody may send one message to, because the user asked for it.
     pub asked: HashMap<i64, asking::Ask>,
     pub waits: Vec<sending::Wait>,
@@ -300,7 +316,7 @@ impl Service {
         let l = self.live();
         let there = |s: &Session| s.link.is_some();
         l.saved.on
-            && (l.handed.get(&chat).is_some_and(|(s, until)| *until > self.now() && l.sessions.get(s).is_some_and(there))
+            && (l.handed.get(&chat).is_some_and(|h| h.until > self.now() && l.sessions.get(&h.session).is_some_and(there))
                 || l.sessions.values().any(|s| there(s) && s.watches.iter().any(|w| w.chat == chat)))
     }
 
@@ -324,7 +340,7 @@ impl Service {
             self.keep(&mut l);
         }
         drop(l);
-        self.hand(chat, "stop");
+        self.hand(chat, None, "stop");
         self.note(Note::Changed);
     }
 
@@ -575,7 +591,7 @@ impl Service {
         self.tick_held(now);
         let mut l = self.live();
         l.sessions.retain(|_, s| s.link.is_some() || s.desk.is_some() || now - s.left < 10 * 60_000);
-        l.handed.retain(|_, (_, until)| *until > now);
+        l.handed.retain(|_, h| h.until > now);
         l.asked.retain(|_, a| a.until > now);
         let before = l.saved.pauses.len();
         l.saved.pauses.retain(|p| p.until > now);
