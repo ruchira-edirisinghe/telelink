@@ -815,6 +815,8 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
                     UpdateStep::Idle if u.digest.is_empty() => (format!("Download TeleLink {}", u.version), "Opens in your browser".to_owned()),
                     UpdateStep::Idle => (format!("Download TeleLink {}", u.version), format!("{} MB", u.size.div_ceil(1_000_000))),
                     UpdateStep::Loading { percent } => (format!("Loading TeleLink {}", u.version), format!("{percent} percent")),
+                    // A Mac and Linux packages are not installed by TeleLink itself, it only opens them.
+                    UpdateStep::Ready if [".dmg", ".deb", ".rpm", ".gz"].iter().any(|e| u.file.ends_with(e)) => (format!("Install TeleLink {}", u.version), "Opens it, and you put it in place".to_owned()),
                     UpdateStep::Ready => (format!("Install TeleLink {}", u.version), "TeleLink closes for a moment".to_owned()),
                     UpdateStep::Failed { why } => ("Try the download again".to_owned(), why),
                 };
