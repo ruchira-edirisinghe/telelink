@@ -55,14 +55,18 @@ impl Inner {
     /// Asks for the commands of the bots in a chat.
     pub(super) fn load_commands(&self, chat_id: i64) {
         let request = {
-            let s = lock(&self.state);
+            let mut s = lock(&self.state);
             let Some(c) = s.chats.get(&chat_id) else { return };
-            match s.kind(c) {
+            let request = match s.kind(c) {
                 ChatKind::Bot => json!({"@type": "getUserFullInfo", "user_id": c.user_id}),
                 ChatKind::Group | ChatKind::Channel if c.supergroup != 0 => json!({"@type": "getSupergroupFullInfo", "supergroup_id": c.supergroup}),
                 ChatKind::Group => json!({"@type": "getBasicGroupFullInfo", "basic_group_id": -chat_id}),
                 _ => return,
-            }
+            };
+            // From now on updates count for this chat, also if there are no commands yet. TDLib answers with what
+            // it had last time and sends what is new afterwards.
+            s.commands.entry(chat_id).or_default();
+            request
         };
         self.call(request, move |me, v| {
             if kind(v) != "error" {

@@ -24,3 +24,4 @@
 - What you had begun to write in the open chat was lost when you closed the window
 - Emoji lay on top of each other and on the words next to them with some fonts
 - The panel with emoji, stickers and GIFs stayed open when you clicked next to it
+- "/" did not show the commands of a bot that had just joined a group or got new ones
