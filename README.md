@@ -144,6 +144,8 @@ flow around the message field.
 **On Android it works without a computer too.** Switch it on in **Settings, AI assistants** and enter an API key of your
 own; **How to get a key** there leads you through it step by step. Then the robot answers once, or keeps answering in a
 chat for up to two hours. The chats it answers in go to the company the key is from, and each answer costs a little there.
+If you run a [TeamClaude](https://github.com/iddhi-sulakshana/teamclaude) server with its ask endpoint, enter its address
+and a key for it instead.
 
 By default every message waits until you say yes. Files always do. The same page has saved names, guides, a line under
 each message, away replies, urgent alarms, and desks for several assistants. The rules and tools follow

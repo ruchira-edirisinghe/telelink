@@ -27,6 +27,8 @@ mod files;
 mod link;
 #[cfg(feature = "phone")]
 mod mind;
+#[cfg(feature = "phone")]
+mod own;
 mod pages;
 #[cfg(feature = "phone")]
 mod phone;

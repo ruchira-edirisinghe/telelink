@@ -2,7 +2,7 @@
 //! away replies. Nothing a stranger writes becomes more here than a text that is passed on.
 
 use super::sending::Place;
-use super::{Note, Pause, Service, long, short};
+use super::{Job, Note, Pause, Service, long, short};
 use crate::config::{Config, Kind, List, Peer, with_footer};
 use crate::text::{body, cut, field, minutes, one_line, quoted};
 use serde_json::{Value, json};
@@ -219,7 +219,8 @@ impl Service {
             let wish = if words.is_empty() { "They said nothing more: read the latest messages and answer the way they would.".into() } else { format!("What they want: {}", one_line(words)) };
             format!("The user handed you {place} with /reply. {wish}\nRead it with telegram_read_messages and answer with telegram_send_message. New messages there come to you, and your answers go out without asking, until they type /reply stop or two hours are over.")
         };
-        self.tell_session(&mut l, &session, text);
+        let job = (!stop).then(|| Job { chat, topic: None, wish: Some(one_line(words)) });
+        self.tell_job(&mut l, &session, text, job);
         drop(l);
         self.note(Note::Changed);
         true
@@ -287,7 +288,7 @@ impl Service {
         for (id, note) in who {
             let note = if note.is_empty() { String::new() } else { format!(" (watching because: {})", one_line(&note)) };
             live |= l.sessions.get(&id).is_some_and(|s| s.link.is_some());
-            self.tell_session(&mut l, &id, format!("{head}{note}:\n{}", quoted(&m.text)));
+            self.tell_job(&mut l, &id, format!("{head}{note}:\n{}", quoted(&m.text)), Some(Job { chat: m.chat, topic: m.topic, wish: None }));
         }
         live
     }

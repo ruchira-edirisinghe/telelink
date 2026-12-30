@@ -153,7 +153,7 @@ impl Service {
             }
             "get_events" => {
                 let (all, lost) = self.news(session, Duration::from_secs(a.within("waitSeconds", 0, 50, 0) as u64), 25);
-                let mut out = all;
+                let mut out: Vec<String> = all.into_iter().map(|n| n.text).collect();
                 if lost > 0 {
                     out.insert(0, format!("({lost} older messages were dropped, because nobody collected them.)"));
                 }

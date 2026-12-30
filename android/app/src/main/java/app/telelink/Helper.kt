@@ -43,13 +43,14 @@ import uniffi.telelink_mcp.WaitView
 import uniffi.telelink_mcp.Wire
 import uniffi.telelink_mcp.WireReply
 
-/** Carries the assistant's requests with the phone's own network code. It talks to one address only. */
-class Web(app: Context) : Wire {
+/** Carries the assistant's requests with the phone's own network code. It talks to Anthropic and to the user's [own] server only. */
+class Web(app: Context, private val own: () -> String?) : Wire {
     private val awake = app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "telelink:assistant")
 
     override fun post(url: String, headers: Map<String, String>, body: ByteArray): WireReply? {
         val to = URL(url)
-        if (to.protocol != "https" || to.host != "api.anthropic.com") return null
+        val mine = own().orEmpty()
+        if (to.protocol != "https" || to.authority != "api.anthropic.com" && (mine.isEmpty() || !url.startsWith("$mine/"))) return null
         awake.acquire(6 * 60_000L)
         return try {
             val c = to.openConnection() as HttpsURLConnection

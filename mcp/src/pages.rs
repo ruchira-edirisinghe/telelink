@@ -328,15 +328,27 @@ impl Service {
         }
         let mut out = vec![section("", if phone { "Claude can then answer for you in TeleLink itself, within the rules below. The chats it answers in are sent to Anthropic, the company behind it, and only when you ask for an answer or let it keep answering. Secret chats and login codes are never shown to it." } else { concat!("An assistant on this ", pc!(), " that speaks MCP can then read your chats, look for messages and write for you, within the rules below. What it reads goes to the company that runs it. Secret chats and login codes are never shown to it.") }, first)];
         if on && phone {
-            let (key, chosen) = {
+            let (key, chosen, server, server_key) = {
                 let l = self.live();
-                (l.saved.key.clone(), model(&l.saved.model))
+                (l.saved.key.clone(), model(&l.saved.model), l.saved.server.clone(), l.saved.server_key.clone())
             };
-            let end: String = key.chars().skip(key.chars().count().saturating_sub(4)).collect();
+            let end = |key: &str| key.chars().skip(key.chars().count().saturating_sub(4)).collect::<String>();
             let field = Field { label: "sk-ant-… or empty to remove it".into(), value: String::new(), secret: true };
-            out.push(section("Your key", "The assistant here is Claude, so it takes an API key for Claude, made at platform.claude.com. It begins with sk-ant-. Every answer costs a little there, and a Claude subscription does not cover it. The key stays on this phone, encrypted.", vec![
-                row("ai-key", "Claude API key", if key.is_empty() { "Not set. The assistant can't work without it".into() } else { format!("Saved, ends in {end}") }, "key", RowKind::Form { fields: vec![field], submit: "Save".into() }),
+            out.push(section("Your key", "The assistant here is Claude, so it takes an API key for Claude, made at platform.claude.com. It begins with sk-ant-. Every answer costs a little there, and a Claude subscription does not cover it. If you run a TeamClaude server, it can answer instead: the chat then goes there. Give the phone a key that can only ask, never an admin key. Keys stay on this phone, encrypted.", vec![
+                row("ai-key", "Claude API key", match (key.is_empty(), server.is_empty()) {
+                    (true, true) => "Not set. The assistant needs it, or a server of your own".into(),
+                    (true, false) => "Not set, and not needed: your own server answers".into(),
+                    (false, true) => format!("Saved, ends in {}", end(&key)),
+                    (false, false) => format!("Ends in {}. Not used while your own server answers", end(&key)),
+                }, "key", RowKind::Form { fields: vec![field], submit: "Save".into() }),
                 link("ai-key-help", "How to get a key", "Step by step, with links", "question"),
+                row("ai-server", "TeamClaude server", if server.is_empty() { "Your own server instead of a key, if you have one".into() } else { format!("{}, key ends in {}", server.trim_start_matches("https://"), end(&server_key)) }, "globe", RowKind::Form {
+                    fields: vec![
+                        Field { label: "https://… or empty to remove it".into(), value: server.clone(), secret: false },
+                        Field { label: if server.is_empty() { "Key for this server" } else { "Key, or empty to keep it" }.into(), value: String::new(), secret: true },
+                    ],
+                    submit: "Save".into(),
+                }),
                 row("ai-model", "Model", MODELS.iter().find(|m| m.0 == chosen).map_or("", |m| m.1), "robot", RowKind::Choice { options: MODELS.iter().map(|m| Pick { value: m.0.into(), label: m.1.into() }).collect(), selected: chosen.into() }),
             ]));
         }
@@ -469,6 +481,27 @@ impl Service {
                     }.into());
                 }
                 s.key = key.into();
+            }
+            #[cfg(feature = "phone")]
+            "ai-server" => {
+                if v(0).is_empty() {
+                    (s.server, s.server_key) = (String::new(), String::new());
+                } else {
+                    let (to, key) = (crate::own::address(v(0))?, v(1));
+                    if key.is_empty() && to != s.server {
+                        return Err("Enter the key for this server too.".into());
+                    }
+                    if key.starts_with("sk-ant-") {
+                        return Err("This is a key from Anthropic. Only put it in at \"Claude API key\", and never give it to another server.".into());
+                    }
+                    if !key.is_empty() && (key.len() < 8 || !key.chars().all(|c| c.is_ascii_graphic())) {
+                        return Err("This key is not complete. Copy it again.".into());
+                    }
+                    if !key.is_empty() {
+                        s.server_key = key.into();
+                    }
+                    s.server = to;
+                }
             }
             "ai-model" => s.model = model(v(0)).into(),
             "ai-helper" => s.no_helper = !on,

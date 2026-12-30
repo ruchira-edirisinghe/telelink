@@ -1,7 +1,7 @@
 //! "/tgmcp say I'll be late": one wish of the user for one chat. An assistant that listens takes it, or the
 //! user's own assistant program is started for it. One message to that chat then goes out without asking.
 
-use super::{Live, Note, Service};
+use super::{Job, Live, Note, Service};
 use crate::config::List;
 use crate::text::{field, one_line};
 use serde_json::json;
@@ -96,7 +96,7 @@ impl Service {
         if let Some(session) = taker {
             let who = l.sessions.get(&session).map(|s| s.label.clone()).unwrap_or_default();
             l.asked.insert(chat, Ask { session: session.clone(), until, strayed: false });
-            self.tell_session(&mut l, &session, text);
+            self.tell_job(&mut l, &session, text, Some(Job { chat, topic: None, wish: Some(one_line(words)) }));
             return Ok(Note::Tell(format!("{who} is on it.")));
         }
         if desk.is_some() || l.saved.no_helper || !self.helper.load(Ordering::Relaxed) {
