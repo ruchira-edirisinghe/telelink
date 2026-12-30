@@ -60,3 +60,51 @@ fn two_accounts_start_side_by_side() {
     std::fs::remove_dir_all(format!("{}-2", folder.display())).ok();
     std::fs::remove_dir_all(folder).ok();
 }
+
+/// TDLib remembers this choice. A program that ended in the middle of an outage left it on for ever.
+#[test]
+#[ignore = "needs a built TDLib"]
+fn a_choice_of_addresses_ends_with_the_program() {
+    struct Told(std::sync::mpsc::Sender<String>);
+    impl Answer for Told {
+        fn done(&self, json: String) {
+            let _ = self.0.send(json);
+        }
+    }
+    let folder = std::env::temp_dir().join(format!("telelink-addresses-{}", std::process::id()));
+    let config = || Config {
+        demo: false,
+        api_id: 1,
+        api_hash: "not-a-real-hash".into(),
+        data_dir: folder.to_string_lossy().into_owned(),
+        account: 0,
+        key: "bm90LWEtcmVhbC1rZXk=".into(),
+        tdlib_path: std::env::var("TDJSON").expect("set TDJSON"),
+        device: "Test".into(),
+        system: "Test".into(),
+        version: "0".into(),
+    };
+    let ask = |e: &Engine, what: &str| {
+        let (to, from) = std::sync::mpsc::channel();
+        e.ask(what.into(), Arc::new(Told(to)));
+        from.recv_timeout(Duration::from_secs(10)).unwrap()
+    };
+    let seen: Vec<bool> = (0..2)
+        .map(|_| {
+            let e = Engine::new(config(), Arc::new(Quiet));
+            e.set_network(Network::None);
+            let start = Instant::now();
+            while e.login() != Login::Phone && start.elapsed() < Duration::from_secs(15) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let left = ask(&e, r#"{"@type":"getOption","name":"prefer_ipv6"}"#).contains("true");
+            assert!(ask(&e, r#"{"@type":"setOption","name":"prefer_ipv6","value":{"@type":"optionValueBoolean","value":true}}"#).contains("\"ok\""));
+            assert!(ask(&e, r#"{"@type":"getOption","name":"prefer_ipv6"}"#).contains("true"));
+            e.shut_down();
+            std::thread::sleep(Duration::from_millis(800));
+            left
+        })
+        .collect();
+    std::fs::remove_dir_all(folder).ok();
+    assert_eq!(seen, [false, false]);
+}
