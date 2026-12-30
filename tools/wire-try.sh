@@ -35,6 +35,7 @@ server.serve_forever()
 END
 (cd "$place" && exec "$python" -I server.py) &
 server=$!
-trap 'kill "$server" 2>/dev/null || true; rm -rf "$place"' EXIT
+# Windows removes the folder only when the server is really gone.
+trap 'kill "$server" 2>/dev/null || true; for _ in 1 2 3 4 5 6; do rm -rf "$place" 2>/dev/null && break; sleep 0.5; done' EXIT
 for _ in $(seq 100); do [ -f "$place/port" ] && break; sleep 0.1; done
 WIRE="https://127.0.0.1:$(cat "$place/port")" cargo test --locked -p telelink-desktop "$@" a_server_gets_what_was_said -- --ignored
