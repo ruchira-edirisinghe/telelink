@@ -810,7 +810,7 @@ class Store(private val app: Application) {
 
     private fun heard(note: HelperNote) {
         when (note) {
-            is HelperNote.Tell -> if (front) problem = note.text else alerts.helper(note.text)
+            is HelperNote.Tell -> if (front) problem = note.text else alerts.helper(if (shut) "Your assistant has something to tell you" else note.text)
             is HelperNote.Waiting -> { waitsAgain(); if (!front) alerts.helper(if (shut) "Something waits for your yes" else "Your assistant wants to send a message. Tap to look at it.") }
             is HelperNote.Changed -> waitsAgain()
         }
