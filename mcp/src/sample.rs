@@ -75,6 +75,16 @@ impl Sample {
         m
     }
 
+    /// The same in a topic of a group.
+    #[cfg(all(test, feature = "phone"))]
+    pub(crate) fn put_in(&self, chat: i64, topic: i64, from: i64, text: &str, time: i64) -> Value {
+        let id = self.put(chat, from, text, time)["id"].clone();
+        let mut all = self.chats.lock().unwrap();
+        let m = all.get_mut(&chat).and_then(|c| c.messages.iter_mut().find(|m| m["id"] == id)).unwrap();
+        m["topic_id"] = json!({"@type": "messageTopicForum", "forum_topic_id": topic});
+        m.clone()
+    }
+
     #[cfg(test)]
     pub(crate) fn texts(&self, chat: i64) -> Vec<String> {
         self.chats.lock().unwrap()[&chat].messages.iter().map(|m| m["content"]["text"]["text"].as_str().unwrap_or_default().into()).collect()
@@ -101,10 +111,11 @@ impl Telegram for Sample {
             "searchChats" | "searchPublicChats" => json!({"chat_ids": named(&all, r["query"].as_str().unwrap_or_default())}),
             "searchContacts" => json!({"user_ids": []}),
             "searchPublicChat" => error("Chat not found"),
-            "getChatHistory" => {
+            "getChatHistory" | "getForumTopicHistory" => {
                 let Some(c) = all.get(&chat) else { return error("Chat not found") };
                 let (from, most) = (r["from_message_id"].as_i64().unwrap_or(0), r["limit"].as_u64().unwrap_or(0) as usize);
-                let some: Vec<_> = c.messages.iter().rev().filter(|m| from == 0 || m["id"].as_i64().unwrap_or(0) < from).take(most).cloned().collect();
+                let there = |m: &&Value| r["forum_topic_id"].is_null() || m["topic_id"]["forum_topic_id"] == r["forum_topic_id"];
+                let some: Vec<_> = c.messages.iter().rev().filter(there).filter(|m| from == 0 || m["id"].as_i64().unwrap_or(0) < from).take(most).cloned().collect();
                 json!({"@type": "messages", "messages": some})
             }
             "getMessage" => all.get(&chat).and_then(|c| c.messages.iter().find(|m| m["id"] == id)).cloned().unwrap_or_else(|| error("Message not found")),
@@ -116,7 +127,14 @@ impl Telegram for Sample {
                 drop(all);
                 (self.sent)(chat, &text);
                 let last = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs() as i64);
-                self.put(chat, self.me, &text, last)
+                let mut m = self.put(chat, self.me, &text, last);
+                if r["topic_id"].is_object() {
+                    m["topic_id"] = r["topic_id"].clone();
+                    if let Some(kept) = self.chats.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&chat).and_then(|c| c.messages.last_mut()) {
+                        *kept = m.clone();
+                    }
+                }
+                m
             }
             "editMessageText" => {
                 let Some(m) = all.get_mut(&chat).and_then(|c| c.messages.iter_mut().find(|m| m["id"] == id)) else { return error("Message not found") };

@@ -294,7 +294,11 @@ impl TeleLink {
         if s.account() != self.choices.now {
             return self.tell("Your assistants work with your other account. You can change that in Settings, AI assistants.", cx);
         }
-        s.wish(chat, &words);
+        let topic = match self.engine.as_ref().map_or(Ok(None), |e| telelink_mcp::topic_on_screen(e, chat)) {
+            Ok(t) => t,
+            Err(why) => return self.tell(why, cx),
+        };
+        s.wish(chat, topic, &words);
         self.draft.update(cx, |d, cx| d.set_value("", window, cx));
         cx.notify();
     }

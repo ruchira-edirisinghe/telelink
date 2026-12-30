@@ -865,7 +865,9 @@ class Store(private val app: Application) {
     fun wish(chat: Long, words: String) {
         if (helperReady) { helper?.ask(chat, words); return }
         if (demo) { problem = "Switch on the assistant in Settings, AI assistants, to see how it answers."; return }
-        engine?.sendText(myId(), "/tgmcp #$chat $words")
+        val part = engine?.thread(chat)
+        if (part?.comments == true) { problem = "Assistants can't answer in comments yet."; return }
+        engine?.sendText(myId(), "/tgmcp #$chat${part?.let { "/${it.id}" }.orEmpty()} $words")
         problem = "Asked. The answer comes from TeleLink on your computer, if it is open there."
     }
 

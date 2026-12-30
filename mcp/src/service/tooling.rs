@@ -122,7 +122,7 @@ impl Service {
                     l.takers.push(session.into());
                     return Ok("This session takes the chats the user hands over with /reply. Call telegram_get_events with waitSeconds to hear about them.".into());
                 }
-                l.handed.retain(|_, (s, _)| s != session);
+                l.handed.retain(|_, h| h.session != session);
                 Ok("This session no longer takes chats.".into())
             }
             "page" => {
@@ -394,7 +394,7 @@ impl Service {
         let s = l.sessions.get(session);
         let who = Who {
             watching: s.is_some_and(|s| s.watches.iter().any(|w| w.chat == t.peer.id)),
-            handed: l.handed.get(&t.peer.id).is_some_and(|(by, _)| by == session),
+            handed: l.handed.get(&t.peer.id).is_some_and(|h| h.session == session && h.topic.is_none()),
             asked: false,
             desk: s.and_then(|s| s.desk.as_deref()),
             file: false,

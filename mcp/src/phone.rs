@@ -4,7 +4,7 @@
 use crate::{mind, own};
 use crate::pages::{Act, Around};
 use crate::sample::Sample;
-use crate::service::{News, Note, Real, Service, Setup, Telegram, WaitView};
+use crate::service::{News, Note, Real, Service, Setup, Telegram, WaitView, topic_on_screen};
 use serde_json::json;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -199,17 +199,24 @@ impl Helper {
     /// One answer in this chat, the way the user says.
     pub fn ask(&self, chat: i64, words: String) {
         self.wake();
-        self.service.wish(chat, &words);
+        match self.topic(chat) {
+            Ok(topic) => self.service.wish(chat, topic, &words),
+            Err(text) => self.news.came(HelperNote::Tell { text }),
+        }
     }
 
     /// From now on it answers in this chat by itself, for two hours at most.
     pub fn keep_answering(&self, chat: i64, words: String) {
         self.wake();
+        let topic = match self.topic(chat) {
+            Ok(t) => t,
+            Err(text) => return self.news.came(HelperNote::Tell { text }),
+        };
         let me = self.me.clone();
         // It asks Telegram about the chat first.
         std::thread::spawn(move || {
             if let Some(me) = me.upgrade() {
-                me.service.hand(chat, &words);
+                me.service.hand(chat, topic, &words);
             }
         });
     }
@@ -248,6 +255,11 @@ impl Helper {
         let engine = lock(&self.engine).clone();
         let accounts: Vec<(u8, String)> = accounts.into_iter().map(|a| (a.slot, a.name)).collect();
         what(&Around { accounts: &accounts, names: &|id| engine.as_ref()?.chat(id).map(|c| c.title), program: "" })
+    }
+
+    fn topic(&self, chat: i64) -> Result<Option<i64>, String> {
+        let engine = lock(&self.engine).clone();
+        engine.map_or(Ok(None), |e| topic_on_screen(&e, chat))
     }
 
     /// Starts its thread, or lets it end.

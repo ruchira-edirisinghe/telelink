@@ -81,13 +81,16 @@ fn digest(o: &Out) -> Result<Vec<u8>, String> {
 }
 
 impl Service {
-    fn rule(&self, session: &str, t: &Target, file: bool) -> (Say, String) {
+    /// `place` is where in the chat it goes, for something new.
+    fn rule(&self, session: &str, t: &Target, place: Option<&Place>, file: bool) -> (Say, String) {
         let l = self.live();
+        // What was freed for one topic is not free in the others.
+        let fits = |topic: Option<i64>| topic.is_none() || place.is_none_or(|p| p.topic == topic);
         let s = l.sessions.get(session);
         let who = Who {
             watching: s.is_some_and(|s| s.watches.iter().any(|w| w.chat == t.peer.id)),
-            handed: l.handed.get(&t.peer.id).is_some_and(|(by, _)| by == session),
-            asked: l.asked.get(&t.peer.id).is_some_and(|a| a.session == session && !a.strayed),
+            handed: l.handed.get(&t.peer.id).is_some_and(|h| h.session == session && fits(h.topic)),
+            asked: l.asked.get(&t.peer.id).is_some_and(|a| a.session == session && !a.strayed && fits(a.topic)),
             desk: s.and_then(|s| s.desk.as_deref()),
             file,
         };
@@ -144,7 +147,7 @@ impl Service {
             Draft::Delete { message } => !self.live().recent.iter().any(|r| r.chat == t.peer.id && r.message == *message && r.is_text),
             _ => false,
         };
-        let (say, why) = if matches!(draft, Draft::Create { .. }) { (Say::Ask, "a new chat always needs your yes".into()) } else { self.rule(session, t, file) };
+        let (say, why) = if matches!(draft, Draft::Create { .. }) { (Say::Ask, "a new chat always needs your yes".into()) } else { self.rule(session, t, if let Draft::Send { place, .. } = &draft { Some(place) } else { None }, file) };
         match say {
             Say::Refuse => Err(format!("Not done, {}: {why}.", t.label)),
             Say::Send => self.carry_out(session, &t.label, t.peer.id, &draft, &shown).map(|done| format!("{done} Allowed because {why}.")),
@@ -240,7 +243,7 @@ impl Service {
             return Err("Not done: the chat was hidden from assistants meanwhile.".into());
         }
         let t = Target { label: field(&peer.name), peer, topic: None };
-        if let (Say::Refuse, why) = self.rule(session, &t, false) {
+        if let (Say::Refuse, why) = self.rule(session, &t, None, false) {
             return Err(format!("Not done: {why}."));
         }
         if let Draft::Send { file: Some((o, was)), .. } = draft

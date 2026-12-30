@@ -44,7 +44,7 @@ pub use pages::{Act, Around};
 pub use sample::Sample;
 #[cfg(feature = "phone")]
 pub use phone::{Account, Changed, Helper, HelperNews, HelperNote, Wire, WireReply};
-pub use service::{Note, Real, RingView, Service, Setup, Telegram, WaitView};
+pub use service::{Note, Real, RingView, Service, Setup, Telegram, WaitView, topic_on_screen};
 
 #[cfg(feature = "phone")]
 uniffi::setup_scaffolding!();

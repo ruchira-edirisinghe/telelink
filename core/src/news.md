@@ -29,3 +29,4 @@
 - Emoji lay on top of each other and on the words next to them with some fonts
 - The panel with emoji, stickers and GIFs stayed open when you clicked next to it
 - "/" did not show the commands of a bot that had just joined a group or got new ones
+- An assistant that you asked in a topic of a group answered in the whole group instead of in that topic
