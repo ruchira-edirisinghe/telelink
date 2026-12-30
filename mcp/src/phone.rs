@@ -306,6 +306,8 @@ impl Helper {
                 let short: String = said.trim().chars().take(300).collect();
                 if short.is_empty() { "Your assistant sent nothing.".into() } else { format!("Your assistant sent nothing: {short}") }
             }
+            // It keeps answering in a chat, and this time it did not. The user waits for the other side otherwise.
+            Ok(why) if !why.is_empty() && !self.service.server().0.is_empty() => format!("Your assistant sent nothing: {}", why.chars().take(300).collect::<String>()),
             Ok(_) => return self.news.came(HelperNote::Changed),
         };
         self.news.came(HelperNote::Tell { text });

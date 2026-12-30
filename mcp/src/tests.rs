@@ -597,7 +597,7 @@ mod phone {
         let r = served("own");
         r.set("ai-list/send", &["11"]);
         let f = fake(vec![own_says("SEND: On my way\nSee you"), own_says("NOTHING: It was only a thank you.")]);
-        own::work(&r.s, "one", &*f, "Monday", &[job(ANNA, None), job(ANNA, Some("say I come")), job(ANNA, None)]).unwrap();
+        assert_eq!(own::work(&r.s, "one", &*f, "Monday", &[job(ANNA, None), job(ANNA, Some("say I come")), job(ANNA, None)]).unwrap(), "");
         let sent = r.ok("read_messages", json!({"chat": ANNA}));
         assert!(sent.contains("> On my way\n> See you"), "{sent}");
         assert_eq!(own::work(&r.s, "one", &*f, "Monday", &[job(ANNA, None)]).unwrap(), "It was only a thank you.");
@@ -647,7 +647,8 @@ mod phone {
         }
         assert!(work(&fake(vec![])).contains("reached"));
         assert!(work(&fake(vec![no(429), no(429), no(429)])).contains("busy"));
-        own::work(&r.s, "one", &*fake(vec![no(429), own_says("NOTHING")]), "Monday", &[job(ANNA, None)]).unwrap();
+        // Whatever the reason, the user hears that nothing went out.
+        assert!(!own::work(&r.s, "one", &*fake(vec![no(429), own_says("NOTHING")]), "Monday", &[job(ANNA, None)]).unwrap().is_empty());
     }
 
     #[test]
