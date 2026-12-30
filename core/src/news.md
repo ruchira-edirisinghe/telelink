@@ -18,6 +18,7 @@
 
 - TeleLink no longer drops a good connection. It did that after a short outage and when you came back to it, so it kept connecting and messages and files waited with a clock
 - On a computer it notices at once when the network changes, or when it wakes from sleep
+- After a slow moment, TeleLink could stay on "Connecting" for minutes, even after a new start. It then only tried the newer internet addresses (IPv6), also in networks without them
 - A chat sometimes showed only its newest message until you scrolled
 - There is more room to tap and write a message; "/" has a button only in chats with bots
 - On the phone, a message you swiped to answer could stay at the side

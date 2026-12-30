@@ -381,6 +381,10 @@ impl Engine {
 
     pub fn set_network(&self, network: Network) {
         *lock(&self.inner.network) = network;
+        // What helped in the last network may be what stops everything in this one.
+        if std::mem::take(&mut lock(&self.inner.td).prefer_ipv6) {
+            self.inner.choose_addresses();
+        }
         let action = lock(&self.inner.supervisor).network(self.inner.now(), network);
         if network == Network::None {
             self.inner.send(json!({"@type": "setNetworkType", "type": {"@type": "networkTypeNone"}}));
@@ -1298,6 +1302,11 @@ impl Engine {
     }
 }
 
+/// Whether this network has a way to the newer addresses. Nothing is sent for it.
+fn has_ipv6() -> bool {
+    std::net::UdpSocket::bind("[::]:0").and_then(|s| s.connect("[2001:67c:4e8:f002::a]:443")).is_ok()
+}
+
 impl Inner {
     /// Secret chats know no quotes, and with one the message would not go out.
     fn unquoted(&self, chat_id: i64, how: &mut SendOptions) {
@@ -1847,17 +1856,22 @@ impl Inner {
         }
     }
 
+    /// With this on, TDLib tries nothing but the newer addresses. It also remembers it after the program has ended.
+    fn choose_addresses(&self) {
+        let v6 = lock(&self.td).prefer_ipv6;
+        self.option("prefer_ipv6", json!({"@type": "optionValueBoolean", "value": v6}));
+    }
+
     fn act(&self, action: Option<Action>) {
         let Some(action) = action else { return };
         match action {
             Action::Reopen => {}
             Action::SwitchIp => {
-                let v6 = {
+                {
                     let mut td = lock(&self.td);
-                    td.prefer_ipv6 = !td.prefer_ipv6;
-                    td.prefer_ipv6
-                };
-                self.option("prefer_ipv6", json!({"@type": "optionValueBoolean", "value": v6}));
+                    td.prefer_ipv6 = !td.prefer_ipv6 && has_ipv6();
+                }
+                self.choose_addresses();
             }
             Action::Restart => {
                 lock(&self.td).restarting = true;
@@ -2009,6 +2023,7 @@ impl Inner {
                 for (name, n) in [("notification_group_count_max", 20), ("notification_group_size_max", 10)] {
                     self.option(name, json!({"@type": "optionValueInteger", "value": n}));
                 }
+                self.choose_addresses();
                 let (c, api) = (&self.config, lock(&self.api).clone());
                 self.ask("login", json!({
                     "@type": "setTdlibParameters", "use_test_dc": false,

@@ -184,6 +184,29 @@ fn a_dead_connection_restarts_the_engine_and_keeps_the_chats() {
     assert_eq!(r.engine.reconnects().last().unwrap().step, 3);
 }
 
+/// TDLib keeps this choice after the program has ended, and tries nothing else with it. In a network without the newer
+/// addresses it never connected again.
+#[test]
+fn the_newer_addresses_are_only_a_try() {
+    let there = std::net::UdpSocket::bind("[::]:0").and_then(|s| s.connect("[2001:67c:4e8:f002::a]:443")).is_ok();
+    let r = Rig::new();
+    let told = || r.sent.lock().unwrap().iter().filter(|(_, v)| v["name"] == "prefer_ipv6").map(|(_, v)| v["value"]["value"] == true).collect::<Vec<_>>();
+    // Whatever was left from the last time ends with the start.
+    r.push(1, auth("authorizationStateWaitTdlibParameters"));
+    r.until(2, "parameters", || r.count("setTdlibParameters") == 1);
+    assert_eq!(told(), [false]);
+    r.push(1, auth("authorizationStateReady"));
+    r.engine.set_network(Network::Wifi);
+    r.engine.hurry(100);
+    r.engine.set_foreground(true);
+    r.push(1, json!({"@type": "updateConnectionState", "state": {"@type": "connectionStateConnecting"}}));
+    r.until(4, "other addresses", || told().len() == 2);
+    assert_eq!(told()[1], there);
+    // Another network begins with the usual ones.
+    r.engine.set_network(Network::Mobile);
+    r.until(2, "a new network", || told().last() == Some(&false));
+}
+
 /// TDLib says nothing about a connection that is back in a moment. That must not count as an outage.
 #[test]
 fn a_good_connection_is_left_alone() {
