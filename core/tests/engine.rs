@@ -249,6 +249,18 @@ fn a_restart_never_swaps_pictures() {
     r.push(1, json!({"@type": "updateNewMessage", "message": photo(11, file(6, ""), file(7, ""))}));
     r.until(2, "two photos", || r.engine.messages(1).len() == 2);
     let old = shown(11).file;
+    // The reactions and the emoji in a text have pictures too.
+    let moving = |id: i64, path: &str| json!({"@type": "animatedEmoji", "sticker": {"@type": "sticker", "emoji": "❤", "width": 512, "height": 512, "format": {"@type": "stickerFormatTgs"}, "sticker": file(id, path)}});
+    let art = |key: &str| r.engine.art(key.into()).and_then(|s| s.path);
+    for (key, id, path) in [("❤", 8, "heart.tgs"), ("👍", 9, "")] {
+        assert_eq!(art(key), None);
+        r.until(2, "the question for the emoji", || r.sent.lock().unwrap().iter().any(|(_, v)| v["@type"] == "getAnimatedEmoji" && v["emoji"] == key));
+        let ask = r.sent.lock().unwrap().iter().rfind(|(_, v)| v["emoji"] == key).unwrap().1.clone();
+        let mut said = moving(id, path);
+        said["@extra"] = ask["@extra"].clone();
+        r.push(1, said);
+    }
+    r.until(2, "the heart", || art("❤").as_deref() == Some("heart.tgs"));
 
     r.engine.set_network(Network::Wifi);
     r.engine.hurry(20);
@@ -259,7 +271,7 @@ fn a_restart_never_swaps_pictures() {
     r.until(2, "a new client", || r.clients.load(Ordering::SeqCst) == 2);
 
     // The same numbers, for a sticker and something else.
-    for (id, path) in [(4, "x.webp"), (5, "sticker.webp"), (6, "y.webp"), (7, "z.webp")] {
+    for (id, path) in [(4, "x.webp"), (5, "sticker.webp"), (6, "y.webp"), (7, "z.webp"), (8, "lucky.webp"), (9, "lucky.webp")] {
         r.push(2, json!({"@type": "updateFile", "file": file(id, path)}));
     }
     r.push(2, auth("authorizationStateReady"));
@@ -267,6 +279,7 @@ fn a_restart_never_swaps_pictures() {
     assert_eq!(shown(10).path.as_deref(), Some("a.jpg"));
     assert_eq!(shown(10).thumb.as_deref(), Some("a-small.jpg"));
     assert_eq!((shown(11).path, shown(11).thumb), (None, None));
+    assert_eq!((art("❤").as_deref(), art("👍")), (Some("heart.tgs"), None));
     let last = |kind: &str| r.sent.lock().unwrap().iter().rfind(|(_, v)| v["@type"] == kind).unwrap().1.clone();
     r.engine.download(old);
     r.until(2, "a download", || last("downloadFile")["file_id"] == 0);

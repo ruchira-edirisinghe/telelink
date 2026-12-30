@@ -1165,3 +1165,23 @@ fn knows_who_has_seen_a_message() {
     rig.push(json!({"@type": "messageReadDateRead", "@extra": asked["@extra"], "read_date": 77}));
     assert_eq!(rig.wait("the time", |r| r.engine.seen(7, 9)).at, 77);
 }
+
+#[test]
+fn a_part_of_a_message_is_answered() {
+    let r = Rig::new();
+    r.push(json!({"@type": "updateNewChat", "chat": {"id": -900, "title": "Hidden", "type": {"@type": "chatTypeSecret", "secret_chat_id": 5, "user_id": 2}, "positions": []}}));
+    r.wait("the secret chat", |r| r.engine.chat(-900));
+    r.push(json!({"@type": "updateNewMessage", "message": {"@type": "message", "id": 4, "chat_id": 7, "date": 5, "sender_id": {"@type": "messageSenderUser", "user_id": 2},
+        "content": {"@type": "messageText", "text": {"text": "Bring the red towel", "entities": [{"offset": 10, "length": 3, "type": {"@type": "textEntityTypeBold"}}]}}}}));
+    let m = r.wait("the message", |r| r.engine.messages(7).into_iter().find(|m| m.id == 4));
+    let how = SendOptions { reply_to: 4, quote: telelink_core::quote(&m, 6, 19), ..Default::default() };
+    r.engine.send(7, Outgoing::Text { text: "Which one?".into() }, how.clone());
+    let q = r.request("sendMessage");
+    let part = &q["reply_to"]["quote"];
+    assert_eq!((&part["text"]["text"], &part["position"]), (&json!("the red towel"), &json!(6)));
+    assert_eq!((&part["text"]["entities"][0]["offset"], &part["text"]["entities"][0]["type"]["@type"]), (&json!(4), &json!("textEntityTypeBold")));
+    // A secret chat would refuse it, so only the answer itself goes out.
+    r.engine.send(-900, Outgoing::Text { text: "Yes".into() }, how);
+    let q = r.wait("the second message", |r| r.sent.lock().unwrap().iter().find(|v| v["@type"] == "sendMessage" && v["chat_id"] == -900).cloned());
+    assert_eq!((&q["reply_to"]["message_id"], &q["reply_to"]["quote"]), (&json!(4), &Value::Null));
+}

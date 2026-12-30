@@ -1,6 +1,6 @@
 //! Builds the requests that send messages.
 
-use crate::model::{CustomEmoji, Outgoing, SendOptions};
+use crate::model::{CustomEmoji, Mark, MessageRow, Outgoing, Quote, SendOptions, Span};
 use crate::parse;
 use serde_json::{Value, json};
 
@@ -167,11 +167,64 @@ pub fn fitting(mut what: Outgoing, how: &SendOptions) -> Vec<(Outgoing, SendOpti
     out
 }
 
-pub fn reply_to(message_id: i64) -> Value {
-    if message_id == 0 {
+/// Telegram takes no longer ones.
+const QUOTE: usize = 1024;
+
+/// The part of a message from `start` to `end`, in UTF-16 units, for an answer to just that. Telegram compares it
+/// with the message, styles included, so it is cut out exactly. Nothing if only spaces were chosen.
+#[uniffi::export]
+pub fn quote(m: &MessageRow, start: u32, end: u32) -> Option<Quote> {
+    let words: Vec<u16> = m.text.encode_utf16().collect();
+    let (mut from, mut to) = ((start.min(end) as usize).min(words.len()), (start.max(end) as usize).min(words.len()));
+    let half = |at: usize| words.get(at).is_some_and(|w| (0xDC00..0xE000).contains(w));
+    // Half a letter or half a custom emoji is not in the message.
+    from -= half(from) as usize;
+    to += half(to) as usize;
+    for s in m.spans.iter().filter(|s| matches!(s.mark, Mark::Emoji { .. })) {
+        let (a, b) = (s.start as usize, (s.end as usize).min(words.len()));
+        from = if a < from && from < b { a } else { from };
+        to = if a < to && to < b { b } else { to };
+    }
+    let blank = |w: &u16| char::from_u32(*w as u32).is_some_and(char::is_whitespace);
+    let space = |from: usize, to: usize| words[from..to].iter().rev().take_while(|w| blank(w)).count();
+    from += words[from..to].iter().take_while(|w| blank(w)).count();
+    if to - from > QUOTE {
+        to = from + QUOTE;
+        to -= half(to) as usize;
+        to = m.spans.iter().filter(|s| matches!(s.mark, Mark::Emoji { .. }) && (s.start as usize) < to && to < s.end as usize).map(|s| s.start as usize).min().unwrap_or(to);
+    }
+    to -= space(from, to);
+    if from >= to {
+        return None;
+    }
+    let kept = |mark: &Mark| matches!(mark, Mark::Bold | Mark::Italic | Mark::Underline | Mark::Strike | Mark::Spoiler | Mark::Emoji { .. });
+    let spans = m.spans.iter().filter(|s| kept(&s.mark)).filter_map(|s| {
+        let (a, b) = ((s.start as usize).max(from), (s.end as usize).min(to));
+        (a < b).then(|| Span { start: (a - from) as u32, end: (b - from) as u32, mark: s.mark.clone() })
+    });
+    Some(Quote { text: String::from_utf16_lossy(&words[from..to]), at: from as u32, spans: spans.collect() })
+}
+
+fn quoted(q: &Quote) -> Value {
+    let mut said = formatted(&q.text);
+    let style = |mark: &Mark| match mark {
+        Mark::Bold => json!({"@type": "textEntityTypeBold"}),
+        Mark::Italic => json!({"@type": "textEntityTypeItalic"}),
+        Mark::Underline => json!({"@type": "textEntityTypeUnderline"}),
+        Mark::Strike => json!({"@type": "textEntityTypeStrikethrough"}),
+        Mark::Spoiler => json!({"@type": "textEntityTypeSpoiler"}),
+        Mark::Emoji { id } => json!({"@type": "textEntityTypeCustomEmoji", "custom_emoji_id": id.to_string()}),
+        _ => Value::Null,
+    };
+    said["entities"] = q.spans.iter().map(|s| json!({"@type": "textEntity", "offset": s.start, "length": s.end - s.start, "type": style(&s.mark)})).filter(|e| !e["type"].is_null()).collect();
+    json!({"@type": "inputTextQuote", "text": said, "position": q.at})
+}
+
+fn reply_to(how: &SendOptions) -> Value {
+    if how.reply_to == 0 {
         return Value::Null;
     }
-    json!({"@type": "inputMessageReplyToMessage", "message_id": message_id})
+    json!({"@type": "inputMessageReplyToMessage", "message_id": how.reply_to, "quote": how.quote.as_ref().map(quoted)})
 }
 
 fn options(how: &SendOptions) -> Value {
@@ -185,7 +238,7 @@ fn options(how: &SendOptions) -> Value {
 
 pub fn request(chat_id: i64, thread: &Value, what: &Outgoing, how: &SendOptions) -> Value {
     json!({
-        "@type": "sendMessage", "chat_id": chat_id, "topic_id": thread, "reply_to": reply_to(how.reply_to),
+        "@type": "sendMessage", "chat_id": chat_id, "topic_id": thread, "reply_to": reply_to(how),
         "options": options(how), "input_message_content": content(what, how)
     })
 }
@@ -193,7 +246,7 @@ pub fn request(chat_id: i64, thread: &Value, what: &Outgoing, how: &SendOptions)
 /// Up to ten pictures, or ten files, that stay together.
 pub fn album(chat_id: i64, thread: &Value, all: &[Outgoing], how: &SendOptions) -> Value {
     json!({
-        "@type": "sendMessageAlbum", "chat_id": chat_id, "topic_id": thread, "reply_to": reply_to(how.reply_to),
+        "@type": "sendMessageAlbum", "chat_id": chat_id, "topic_id": thread, "reply_to": reply_to(how),
         "options": options(how), "input_message_contents": all.iter().map(|w| content(w, how)).collect::<Vec<_>>()
     })
 }
@@ -220,6 +273,42 @@ mod tests {
         let all = fitting(Outgoing::Text { text: faces.clone() }, &how);
         assert_eq!(texts(&all).concat(), faces);
         assert!(texts(&all).iter().all(|t| long(t) <= LETTERS));
+    }
+
+    fn row(text: &str, spans: &[(u32, u32, Mark)]) -> MessageRow {
+        let mut m = crate::demo::blank(1, 2, "Anna", false, 0);
+        (m.text, m.spans) = (text.into(), spans.iter().map(|(start, end, mark)| Span { start: *start, end: *end, mark: mark.clone() }).collect());
+        m
+    }
+
+    #[test]
+    fn a_quote_is_an_exact_part_of_the_message() {
+        // "🌊" counts twice, as Telegram counts.
+        let m = row("Hi 🌊 meet at six, ok?", &[(6, 17, Mark::Bold), (11, 13, Mark::Link { url: "https://a.b".into() }), (14, 17, Mark::Spoiler)]);
+        let q = quote(&m, 11, 19).unwrap();
+        assert_eq!((q.text.as_str(), q.at), ("at six,", 11));
+        assert_eq!(q.spans, [Span { start: 0, end: 6, mark: Mark::Bold }, Span { start: 3, end: 6, mark: Mark::Spoiler }]);
+        // Backwards, with spaces around it, and beginning in the middle of the emoji.
+        assert_eq!(quote(&m, 11, 5).map(|q| (q.text, q.at)), Some(("meet".into(), 6)));
+        assert_eq!(quote(&m, 4, 10).map(|q| (q.text, q.at)), Some(("🌊 meet".into(), 3)));
+        assert_eq!(quote(&m, 5, 6), None);
+        assert_eq!(quote(&m, 900, 950), None);
+        let v = reply_to(&SendOptions { reply_to: 7, quote: Some(q), ..Default::default() });
+        assert_eq!((&v["message_id"], &v["quote"]["position"], &v["quote"]["text"]["text"]), (&json!(7), &json!(11), &json!("at six,")));
+        assert_eq!(v["quote"]["text"]["entities"][1], json!({"@type": "textEntity", "offset": 3, "length": 3, "type": {"@type": "textEntityTypeSpoiler"}}));
+        assert_eq!(reply_to(&SendOptions { reply_to: 7, ..Default::default() })["quote"], Value::Null);
+        assert_eq!(reply_to(&SendOptions { quote: quote(&m, 0, 2), ..Default::default() }), Value::Null);
+    }
+
+    #[test]
+    fn a_custom_emoji_is_quoted_whole_and_a_long_quote_is_cut() {
+        let m = row("a 👨‍👩‍👧 b", &[(2, 10, Mark::Emoji { id: 9 })]);
+        let q = quote(&m, 4, 12).unwrap();
+        assert_eq!((q.at, q.spans[0].clone()), (2, Span { start: 0, end: 8, mark: Mark::Emoji { id: 9 } }));
+        assert_eq!(q.text, "👨‍👩‍👧 b");
+        let long = row(&"😀".repeat(900), &[]);
+        assert_eq!(quote(&long, 0, 1800).unwrap().text.encode_utf16().count(), QUOTE);
+        assert_eq!(quote(&row(&format!("a{}", "😀".repeat(900)), &[]), 0, 1801).unwrap().text.encode_utf16().count(), QUOTE - 1);
     }
 
     #[test]

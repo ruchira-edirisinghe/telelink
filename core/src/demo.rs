@@ -13,7 +13,7 @@ pub(crate) fn now() -> i64 {
 }
 
 /// An empty message, for the samples to fill in.
-fn blank(chat_id: i64, id: i64, sender: &str, outgoing: bool, time: i64) -> MessageRow {
+pub(crate) fn blank(chat_id: i64, id: i64, sender: &str, outgoing: bool, time: i64) -> MessageRow {
     MessageRow {
         id,
         chat_id,
@@ -118,7 +118,7 @@ pub fn add(s: &mut State, chat_id: i64, id: i64, what: &Outgoing, how: &SendOpti
     m.reply = s.messages.get(&chat_id).and_then(|l| l.get(&reply_to)).map(|r| Reply {
         message_id: reply_to,
         sender: if r.outgoing { "You".into() } else { r.sender.clone() },
-        text: line(r),
+        text: how.quote.as_ref().map_or_else(|| line(r), |q| crate::veiled(&q.text, &q.spans)),
     });
     let said = line(&m);
     if let Some(c) = s.chats.get_mut(&chat_id) {

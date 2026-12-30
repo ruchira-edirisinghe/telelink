@@ -477,7 +477,8 @@ impl Engine {
         self.send(chat_id, Outgoing::Text { text }, SendOptions::default());
     }
 
-    pub fn send(&self, chat_id: i64, what: Outgoing, how: SendOptions) {
+    pub fn send(&self, chat_id: i64, what: Outgoing, mut how: SendOptions) {
+        self.inner.unquoted(chat_id, &mut how);
         // An own message belongs at the end of the chat, so that is shown again.
         self.go_to_newest(chat_id);
         let what = match what {
@@ -1298,6 +1299,13 @@ impl Engine {
 }
 
 impl Inner {
+    /// Secret chats know no quotes, and with one the message would not go out.
+    fn unquoted(&self, chat_id: i64, how: &mut SendOptions) {
+        if how.quote.is_some() && lock(&self.state).chats.get(&chat_id).is_some_and(|c| c.secret != 0) {
+            how.quote = None;
+        }
+    }
+
     fn now(&self) -> u64 {
         self.started.elapsed().as_millis() as u64
     }

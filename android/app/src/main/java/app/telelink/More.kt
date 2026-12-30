@@ -211,7 +211,7 @@ fun count(s: StickerSet) = if (s.count == 1u) "1 sticker" else "${s.count} stick
 
 /** What can be done with a sticker that is held down in the shelf. */
 @Composable
-fun StickerSheet(store: Store, reply: Long, sent: () -> Unit) {
+fun StickerSheet(store: Store, reply: Long, quote: uniffi.telelink_core.Quote?, sent: () -> Unit) {
     var last by remember { mutableStateOf(store.held) }
     store.held?.let { last = it }
     var later by remember(store.held) { mutableStateOf(false) }
@@ -220,12 +220,12 @@ fun StickerSheet(store: Store, reply: Long, sent: () -> Unit) {
         val s = last ?: return@Sheet
         if (later) {
             SheetTitle("Send later")
-            Moments { at -> close(); if (give(store, s, SendOptions(reply, false, at))) sent() }
+            Moments { at -> close(); if (give(store, s, SendOptions(reply, false, at, quote = quote))) sent() }
             return@Sheet
         }
         Box(Modifier.fillMaxWidth().height(130.dp), Alignment.Center) { StickerView(s.path, s.thumb, s.format, "${s.emoji} Sticker", Modifier.size(124.dp)) }
         if (store.open?.canSend == true) {
-            SheetRow(R.drawable.ic_bell_slash, "Send without a sound") { close(); if (give(store, s, SendOptions(reply, true, 0))) sent() }
+            SheetRow(R.drawable.ic_bell_slash, "Send without a sound") { close(); if (give(store, s, SendOptions(reply, true, 0, quote = quote))) sent() }
             if (store.open?.secret == null) SheetRow(R.drawable.ic_clock_bold, "Send later") { later = true }
         }
         Favourite(store, s.file, close)

@@ -71,6 +71,8 @@ pub struct Picked {
     to: usize,
     pub held: bool,
     pub words: String,
+    /// Where they stand in the message itself.
+    pub place: Range<usize>,
 }
 
 /// What a part of a text does when it is clicked.
@@ -343,7 +345,7 @@ impl TeleLink {
                 // One begins a little before the first letter as often as on it, so the edge of the bubble counts too.
                 d.mx(px(-12.)).px(px(12.)).cursor_text().on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                     let at = begin.index_for_position(e.position).unwrap_or_else(|near| near);
-                    this.x.picked = Some(Picked { message: here, from: at, to: at, held: true, words: String::new() });
+                    this.x.picked = Some(Picked { message: here, from: at, to: at, held: true, words: String::new(), place: 0..0 });
                     this.parts.again(crate::part::Place::Chat, cx);
                 }))
             })
@@ -359,7 +361,8 @@ impl TeleLink {
                             let _ = me.update(cx, |this, cx| {
                                 if let Some(p) = this.x.picked.as_mut().filter(|p| p.held && p.message == here && p.to != at) {
                                     p.to = at;
-                                    p.words = old[marked(&old, &places, p.from, at).1].to_owned();
+                                    p.place = marked(&old, &places, p.from, at).1;
+                                    p.words = old[p.place.clone()].to_owned();
                                     this.parts.again(crate::part::Place::Chat, cx);
                                 }
                             });
