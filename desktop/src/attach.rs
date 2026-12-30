@@ -64,7 +64,14 @@ fn left_out(path: &Path) -> bool {
         const OUT: u32 = 0x2 | 0x4 | 0x1000 | 0x4_0000 | 0x40_0000;
         std::fs::symlink_metadata(path).is_ok_and(|m| m.file_attributes() & OUT != 0)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        // Hidden, and the mark of files whose content is only in iCloud or another cloud.
+        const OUT: u32 = 0x8000 | 0x4000_0000;
+        std::fs::symlink_metadata(path).is_ok_and(|m| m.st_flags() & OUT != 0)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     false
 }
 
