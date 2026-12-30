@@ -117,10 +117,20 @@ impl Service {
 
     /// The program that was started has ended. True if its message never went out and does not wait either.
     pub fn wish_over(&self, session: &str) -> bool {
+        self.over(session, |_| true)
+    }
+
+    /// The same for one that goes on: only these chats are done. A wish for another one may have come meanwhile.
+    #[cfg(feature = "phone")]
+    pub(crate) fn wishes_over(&self, session: &str, chats: &[i64]) -> bool {
+        self.over(session, |chat| chats.contains(&chat))
+    }
+
+    fn over(&self, session: &str, done: impl Fn(i64) -> bool) -> bool {
         let mut l = self.live();
-        let waits = l.waits.iter().any(|w| w.session == session);
+        let waits = l.waits.iter().any(|w| w.session == session && done(w.chat));
         let before = l.asked.len();
-        l.asked.retain(|_, a| a.session != session);
+        l.asked.retain(|chat, a| a.session != session || !done(*chat));
         l.asked.len() != before && !waits
     }
 }
