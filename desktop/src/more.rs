@@ -48,6 +48,8 @@ pub struct Extras {
     pub later: Option<Outgoing>,
     /// What was in the message field when a change of an old message began.
     pub begun: String,
+    /// What the empty message field says now.
+    pub hinted: &'static str,
     /// Where the press was that closed the panel with the emoji.
     pub shut_at: Option<Point<gpui_kit::Pixels>>,
     pub picked: Option<Picked>,
@@ -697,13 +699,18 @@ impl TeleLink {
         })
     }
 
-    /// The caption of what is about to be sent, while its sheet is open.
+    /// The caption of what is about to be sent, when it has a field of its own.
     fn caption(&self) -> Option<&Entity<InputState>> {
         self.fields.first().filter(|_| matches!(self.sheet, Some(Sheet::Files(_))))
     }
 
+    /// Whether the message field is in the sheet with the files now, as their caption.
+    pub fn lent(&self) -> bool {
+        self.fields.is_empty() && matches!(self.sheet, Some(Sheet::Files(_)))
+    }
+
     /// The text that is being written, and where in it.
-    fn writing(&self, cx: &App) -> (String, usize) {
+    pub fn writing(&self, cx: &App) -> (String, usize) {
         match self.caption() {
             Some(f) => {
                 let f = f.read(cx);

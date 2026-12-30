@@ -356,7 +356,7 @@ pub enum Outgoing {
     Video { path: String, caption: String, seconds: u32, width: u32, height: u32 },
     VideoNote { path: String, seconds: u32, length: u32 },
     Voice { path: String, seconds: u32, waveform: Vec<u8> },
-    Audio { path: String, title: String, artist: String, seconds: u32 },
+    Audio { path: String, caption: String, title: String, artist: String, seconds: u32 },
     File { path: String, caption: String },
     Sticker { file: i64, width: u32, height: u32, emoji: String },
     Gif { file: i64, width: u32, height: u32, seconds: u32 },
@@ -970,6 +970,8 @@ pub(crate) struct State {
     pub groups: HashMap<i64, serde_json::Value>,
     /// The topic or comments a chat shows now.
     pub threads: HashMap<i64, Thread>,
+    /// How long a caption may be, which is more with Premium. Zero until Telegram has said it.
+    pub caption: usize,
     /// Who has seen the message whose menu is open: its chat, itself, and the answer.
     pub seen: Option<(i64, i64, Seen)>,
     pub pins: HashMap<i64, Vec<MessageRow>>,

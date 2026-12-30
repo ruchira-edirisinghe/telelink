@@ -4,7 +4,7 @@ use crate::style::*;
 use crate::window::{TeleLink, first_name, many};
 use crate::{files, wall};
 use chrono::{Local, NaiveDateTime, TimeZone};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::json;
@@ -174,7 +174,10 @@ impl TeleLink {
             Sheet::Files(all) => {
                 // Pictures stand together unless the user wants them one by one.
                 self.x.flags[2] = all.len() > 1;
-                add("Add a caption", "")
+                // What is being written goes under them. A change of an old message and a wish stay where they are.
+                if self.edit.is_some() || crate::assist::wish_in(&self.draft.read(cx).value()).is_some() {
+                    add("Add a caption", "")
+                }
             }
             Sheet::Tags(_) => add("New tag", ""),
             Sheet::TagEdit(id) => {
@@ -217,10 +220,12 @@ impl TeleLink {
         for (label, value, secret) in want {
             self.add_field(label, value, secret, window, cx);
         }
+        self.sheet = Some(sheet);
         if let Some(first) = self.fields.first() {
             first.update(cx, |f, cx| f.focus(window, cx));
+        } else if self.lent() {
+            self.draft.update(cx, |d, cx| d.focus(window, cx));
         }
-        self.sheet = Some(sheet);
         cx.notify();
     }
 
@@ -266,7 +271,7 @@ impl TeleLink {
     }
 
     /// The main button of a sheet, also reached with enter.
-    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(sheet), Some(e)) = (self.sheet.clone(), self.engine.clone()) else { return };
         let text = |i: usize| self.typed(i, cx).trim().to_owned();
         match sheet {
@@ -325,9 +330,14 @@ impl TeleLink {
                 None => return self.tell("Type a time to come, like 2027-01-31 18:30.", cx),
             },
             Sheet::Files(all) => {
-                let (caption, whole) = (text(0), self.flag);
+                let (caption, whole) = (self.writing(cx).0.trim().to_owned(), self.flag);
                 let f = self.x.flags;
-                let how = SendOptions { spoiler: f[0], above: f[1], silent: f[3], vanish: self.x.vanish, ..Default::default() };
+                let mut how = SendOptions { spoiler: f[0], above: f[1], silent: f[3], vanish: self.x.vanish, ..Default::default() };
+                if self.lent() {
+                    how.emoji = std::mem::take(&mut self.x.custom);
+                    self.write(String::new(), window, cx);
+                    self.with_chat(|e, id| e.keep_draft(id, String::new()));
+                }
                 self.send_files(all, caption, whole, how, f[2], window, cx);
             }
             Sheet::Tags(id) => {
@@ -441,6 +451,14 @@ impl TeleLink {
     pub fn form_field(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(f) = self.fields.get(i) else { return div().into_any_element() };
         div().flex_none().mx(px(6.)).my(px(3.)).h(px(44.)).px(px(12.)).rounded(px(16.)).bg(alpha(self.p.muted, 0.14)).flex().items_center().gap(px(6.)).child(div().flex_1().min_w_0().child(Input::new(f).appearance(false))).children(self.eraser(f, cx)).into_any_element()
+    }
+
+    /// The words under files. Usually it is the message field itself, so nothing gets lost on the way there and back.
+    fn caption_field(&self, cx: &mut Context<Self>) -> AnyElement {
+        if !self.lent() {
+            return self.form_field(0, cx);
+        }
+        div().flex_none().mx(px(6.)).my(px(3.)).min_h(px(44.)).px(px(12.)).py(px(6.)).rounded(px(16.)).bg(alpha(self.p.muted, 0.14)).flex().items_center().child(div().flex_1().min_w_0().child(Textarea::new(&self.draft).appearance(false))).into_any_element()
     }
 
     fn go_button(&self, text: impl Into<SharedString>, cx: &mut Context<Self>) -> AnyElement {
@@ -910,14 +928,18 @@ impl TeleLink {
                 if all.len() > 9 {
                     rows.push(self.small(format!("and {} more", all.len() - 9)));
                 }
-                rows.push(self.form_field(0, cx));
+                rows.push(self.caption_field(cx));
                 rows.extend(self.hint_list(cx));
+                let words = self.writing(cx).0;
+                if e.too_long_below(&words) {
+                    rows.push(self.small("This is too long for a caption. It is sent as its own message right after."));
+                }
                 if photos > 0 {
                     rows.push(self.flag_row("whole", "Send as files, without making them smaller", self.flag, cx));
                 }
                 if !self.flag && (photos > 0 || all.iter().any(|f| files::is_film(f))) {
                     rows.push(self.flag_line(0, "eye-slash", "Hide as a spoiler", cx));
-                    if !self.typed(0, cx).trim().is_empty() {
+                    if !words.trim().is_empty() {
                         rows.push(self.flag_line(1, "text-aa", "Caption above the picture", cx));
                     }
                     if person {

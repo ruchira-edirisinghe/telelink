@@ -82,8 +82,8 @@ pub fn add(s: &mut State, chat_id: i64, id: i64, what: &Outgoing, how: &SendOpti
         Outgoing::Voice { path, seconds, waveform } => {
             (m.body, m.seconds, m.media) = (Body::Voice, seconds, Some(Media { waveform, ..own(&path) }));
         }
-        Outgoing::Audio { path, title, artist, seconds } => {
-            (m.body, m.seconds) = (Body::Audio, seconds);
+        Outgoing::Audio { path, caption, title, artist, seconds } => {
+            (m.body, m.text, m.seconds) = (Body::Audio, caption, seconds);
             m.media = Some(Media { name: title, detail: artist, ..own(&path) });
         }
         Outgoing::File { path, caption } => {

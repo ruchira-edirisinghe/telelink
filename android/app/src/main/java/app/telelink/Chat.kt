@@ -50,6 +50,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -491,6 +492,12 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
     val (busy, helped) = store.helped(chat)
     /** What is for the assistant is not typed to the other person. */
     fun wishes(text: String) = text.trimStart().let { it.startsWith("/tgmcp", true) && it.getOrNull(6)?.isWhitespace() != false }
+    fun changed(to: TextFieldValue) {
+        val new = to.text != text
+        field = to
+        val now = System.currentTimeMillis()
+        if (new && !wishing && !wishes(to.text) && to.text.isNotEmpty() && now - typed > 4000) { typed = now; store.doing(uniffi.telelink_core.Act.TYPE) }
+    }
     fun options(silent: Boolean = false, at: Long = 0) = SendOptions(reply?.id ?: 0, silent, at, quote = quote)
     fun go(how: SendOptions = options()) {
         if (text.isBlank()) return
@@ -569,12 +576,7 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
                     field, if (wishing) "What to say?" else "Message", Modifier.weight(1f).focusRequester(typing), lines = 6,
                     keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = if (store.pref("enter") == "1") androidx.compose.ui.text.input.ImeAction.Send else androidx.compose.ui.text.input.ImeAction.Default, platformImeOptions = if (store.pref("private-keys") == "1" || row.secret != null) androidx.compose.ui.text.input.PlatformImeOptions("nm") else null),
                     send = { if (text.isNotBlank()) go(options()) },
-                ) {
-                    val new = it.text != text
-                    field = it
-                    val now = System.currentTimeMillis()
-                    if (new && !wishing && !wishes(it.text) && it.text.isNotEmpty() && now - typed > 4000) { typed = now; store.doing(uniffi.telelink_core.Act.TYPE) }
-                }
+                ) { changed(it) }
                 // One button at most next to the smiley, so there is room to write. In a group "/" is typed.
                 val slash = row.kind == ChatKind.BOT && commands.isNotEmpty()
                 if (slash && (text.isEmpty() || text == "/")) Box(
@@ -622,11 +624,18 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
                 if (all.isEmpty()) Txt("Write down what you send often, and it is one tap away here.", Modifier.padding(horizontal = 6.dp), color = look.muted)
                 all.forEach { SheetRow(R.drawable.ic_lightning, it) { shut(); insert(it) } }
                 SheetRow(R.drawable.ic_pencil_simple_bold, "Change your quick replies") { shut(); store.card("quick") }
-            } else Attach(store, row, { attach = false }, { quick = true }) { what, together, how -> scope.launch {
-                var next = how.copy(replyTo = reply?.id ?: 0, quote = quote)
-                if (together && what.size > 1) store.sendAlbum(what, next) else what.forEach { store.send(it, next); next = next.copy(replyTo = 0) }
-                done()
-            } }
+            } else {
+                // The words under files are those of the message field, so nothing gets lost on the way there and back.
+                // A change of an old message and a wish stay where they are.
+                val lent = remember { edit == null && !wishing && !wishes(text) }
+                var apart by remember { mutableStateOf(TextFieldValue("")) }
+                Attach(store, row, if (lent) field else apart, { if (lent) changed(it) else apart = it }, { attach = false }, { quick = true }) { what, words, together, how -> scope.launch {
+                    var next = how.copy(replyTo = reply?.id ?: 0, quote = quote, emoji = if (words && lent) custom.toList() else emptyList())
+                    if (words && lent) { custom.clear(); write(""); store.keepDraft(chat, "") }
+                    if (together && what.size > 1) store.sendAlbum(what, next) else what.forEach { store.send(it, next); next = next.copy(replyTo = 0) }
+                    done()
+                } }
+            }
         }
     }
 }
@@ -671,8 +680,8 @@ private fun MarkSheet(store: Store, m: MessageRow?, quotes: Boolean, close: () -
 }
 
 @Composable
-private fun ColumnScope.Attach(store: Store, chat: uniffi.telelink_core.ChatRow, close: () -> Unit, quick: () -> Unit, give: (List<Outgoing>, Boolean, SendOptions) -> Unit) {
-    val send = { all: List<Outgoing> -> give(all, false, plainly) }
+private fun ColumnScope.Attach(store: Store, chat: uniffi.telelink_core.ChatRow, words: TextFieldValue, write: (TextFieldValue) -> Unit, close: () -> Unit, quick: () -> Unit, give: (List<Outgoing>, Boolean, Boolean, SendOptions) -> Unit) {
+    val send = { all: List<Outgoing> -> give(all, false, false, plainly) }
     /** What was picked, waiting for its last touches. */
     var ready by remember { mutableStateOf<List<File>>(emptyList()) }
     var kinds by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -702,7 +711,7 @@ private fun ColumnScope.Attach(store: Store, chat: uniffi.telelink_core.ChatRow,
             val all = withContext(Dispatchers.IO) { what.mapIndexed { i, f -> outgoing(context, f, types[i], if (i == 0) caption else "", plain) } }
             // Pictures and files can't stand in one album.
             val one = all.all { it is Outgoing.Photo || it is Outgoing.Video } || all.all { it is Outgoing.File } || all.all { it is Outgoing.Audio }
-            give(all, together && one, how)
+            give(all, true, together && one, how)
             close()
         }
     }
@@ -747,7 +756,7 @@ private fun ColumnScope.Attach(store: Store, chat: uniffi.telelink_core.ChatRow,
         return
     }
     if (busy) { SheetTitle("One moment"); Txt("Getting it ready to send.", Modifier.padding(6.dp), color = look.muted); return }
-    if (ready.isNotEmpty()) return Ready(store, chat, ready, kinds, raw, { raw = it }, { i, f -> ready = ready.toMutableList().also { it[i] = f }; kinds = kinds.toMutableList().also { it[i] = "image/jpeg" } }) { caption, together, how -> send(ready, kinds, caption, raw, together, how) }
+    if (ready.isNotEmpty()) return Ready(store, chat, words, write, ready, kinds, raw, { raw = it }, { i, f -> ready = ready.toMutableList().also { it[i] = f }; kinds = kinds.toMutableList().also { it[i] = "image/jpeg" } }) { caption, together, how -> send(ready, kinds, caption, raw, together, how) }
     val pick = { media.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
     val ways = listOf(
         Way(R.drawable.ic_map_pin_fill, "Location") { place.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) },
@@ -762,9 +771,8 @@ private fun ColumnScope.Attach(store: Store, chat: uniffi.telelink_core.ChatRow,
 /** The last look at pictures and files before they are sent. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun ColumnScope.Ready(store: Store, chat: uniffi.telelink_core.ChatRow, all: List<File>, kinds: List<String>, raw: Boolean, plain: (Boolean) -> Unit, changed: (Int, File) -> Unit, send: (String, Boolean, SendOptions) -> Unit) {
+private fun ColumnScope.Ready(store: Store, chat: uniffi.telelink_core.ChatRow, words: TextFieldValue, write: (TextFieldValue) -> Unit, all: List<File>, kinds: List<String>, raw: Boolean, plain: (Boolean) -> Unit, changed: (Int, File) -> Unit, send: (String, Boolean, SendOptions) -> Unit) {
     val person = chat.kind == ChatKind.PERSON
-    var words by remember { mutableStateOf(TextFieldValue("")) }
     val caption = words.text
     // The field below the sheet asks for its own word, so only what is asked here is shown here.
     val word = if (words.selection.collapsed) wordAt(caption, words.selection.min) else null
@@ -777,6 +785,9 @@ private fun ColumnScope.Ready(store: Store, chat: uniffi.telelink_core.ChatRow, 
     var silent by remember { mutableStateOf(false) }
     var vanish by remember { mutableStateOf(0) }
     val pictures = kinds.any { it.startsWith("image/") || it.startsWith("video/") }
+    // Whoever was writing goes on writing here.
+    val typing = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { if (caption.isNotBlank()) runCatching { typing.requestFocus() } }
     SheetTitle(if (all.size == 1) "Send this?" else "Send ${all.size} files?")
     Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(bottom = 6.dp), Arrangement.spacedBy(7.dp)) {
         all.forEachIndexed { i, f ->
@@ -794,13 +805,22 @@ private fun ColumnScope.Ready(store: Store, chat: uniffi.telelink_core.ChatRow, 
             }
         }
     }
-    Field(
-        words, "Add a caption", Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(look.muted.copy(alpha = .14f)), lines = 5,
-        keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-    ) { words = it }
+    fun go() {
+        val soft = !raw && pictures
+        send(caption.trim(), together, SendOptions(0, silent, 0, spoiler = hide && soft, above = above && soft && caption.isNotBlank(), vanish = if (soft) vanish else 0))
+    }
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.Bottom) {
+        Field(
+            words, "Add a caption", Modifier.weight(1f).focusRequester(typing).clip(RoundedCornerShape(20.dp)).background(look.muted.copy(alpha = .14f)), lines = 5,
+            keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+        ) { write(it) }
+        // The large button is behind the keyboard then.
+        if (WindowInsets.isImeVisible) Round(R.drawable.ic_paper_plane_tilt_fill, "Send now", size = 50.dp, tint = look.onAccent, fill = look.accent) { go() }
+    }
+    if (store.tooLongBelow(caption)) Txt("This is too long for a caption. It is sent as its own message right after.", Modifier.padding(horizontal = 14.dp), 14, color = look.muted)
     // Below the field, which would go behind the keyboard otherwise.
     if (word != null && store.hints.isNotEmpty()) Hints(store, Modifier.arrive(), look.accent.copy(alpha = .1f)) { new ->
-        words = TextFieldValue(caption.replaceRange(word.first, words.selection.min, "$new "), TextRange(word.first + new.length + 1))
+        write(TextFieldValue(caption.replaceRange(word.first, words.selection.min, "$new "), TextRange(word.first + new.length + 1)))
         store.lookFor(chat.id, "")
     }
     if (kinds.any { it.startsWith("image/") }) SwitchRow(R.drawable.ic_file, "Send as files, without making them smaller", raw) { plain(!raw) }
@@ -818,10 +838,7 @@ private fun ColumnScope.Ready(store: Store, chat: uniffi.telelink_core.ChatRow, 
     editing?.let { i -> PhotoEditor(all[i], { editing = null }) { f -> changed(i, f); editing = null } }
     if (all.size > 1) SwitchRow(R.drawable.ic_squares_four, "Keep them together", together) { together = !together }
     SwitchRow(R.drawable.ic_bell_slash, "Send without a sound", silent) { silent = !silent }
-    Pill("Send", Modifier.fillMaxWidth().padding(top = 6.dp)) {
-        val soft = !raw && pictures
-        send(caption.trim(), together, SendOptions(0, silent, 0, spoiler = hide && soft, above = above && soft && caption.isNotBlank(), vanish = if (soft) vanish else 0))
-    }
+    Pill("Send", Modifier.fillMaxWidth().padding(top = 6.dp)) { go() }
 }
 
 @android.annotation.SuppressLint("MissingPermission")

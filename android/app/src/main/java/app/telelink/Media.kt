@@ -305,7 +305,7 @@ fun outgoing(context: Context, file: File, mime: String, caption: String, asFile
                 val artist = m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST).orEmpty()
                 val s = (m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toIntOrNull() ?: 0) / 1000
                 m.release()
-                return Outgoing.Audio(file.path, title, artist, s.toUInt())
+                return Outgoing.Audio(file.path, caption, title, artist, s.toUInt())
             }
         }
     }

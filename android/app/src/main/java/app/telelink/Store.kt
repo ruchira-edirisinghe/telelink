@@ -571,6 +571,7 @@ class Store(private val app: Application) {
         if (engine?.draft(chat).orEmpty().trim() != text.trim() && !secret) engine?.keepDraft(chat, text)
         if (text.isBlank()) drafts.remove(chat) else if (secret) drafts[chat] = text
     }
+    fun tooLongBelow(text: String) = engine?.tooLongBelow(text) == true
     fun lookFor(chat: Long, word: String) { if (word.isEmpty()) hints = emptyList(); engine?.lookFor(chat, word) }
     fun deletable(messages: List<Long>) = open?.let { engine?.deletable(it.id, messages) }
     fun delete(messages: List<Long>, everyone: Boolean) = open?.let { engine?.deleteMessages(it.id, messages, everyone) }

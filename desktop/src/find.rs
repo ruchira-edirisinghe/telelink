@@ -264,7 +264,7 @@ impl TeleLink {
         let p = self.p;
         let text = self.draft.read(cx).value();
         let fits = fitting(&self.commands, &text);
-        if fits.is_empty() || self.edit.is_some() {
+        if fits.is_empty() || self.edit.is_some() || self.lent() {
             return None;
         }
         let several = self.commands.iter().any(|c| c.bot_id != self.commands[0].bot_id);
@@ -305,7 +305,7 @@ impl TeleLink {
     pub fn command_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let text = self.draft.read(cx).value().to_string();
         let fits: Vec<String> = fitting(&self.commands, &text).into_iter().map(|c| c.text.clone()).collect();
-        if fits.is_empty() || self.edit.is_some() {
+        if fits.is_empty() || self.edit.is_some() || self.lent() {
             return false;
         }
         let at = self.command_at.min(fits.len() - 1);

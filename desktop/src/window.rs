@@ -157,7 +157,7 @@ pub struct TeleLink {
     pub edit: Option<MessageRow>,
     typed: Option<Instant>,
     /// What was written but not sent, by chat.
-    drafts: HashMap<i64, String>,
+    pub drafts: HashMap<i64, String>,
     pub style: Style,
     /// The open part of the picker, and the one to open next time.
     pub shelf: Option<Shelf>,
@@ -332,6 +332,9 @@ impl TeleLink {
                     return;
                 }
                 if *secondary || (!shift && this.on("enter")) {
+                    if this.lent() {
+                        return this.submit(window, cx);
+                    }
                     this.send(SendOptions::default(), window, cx);
                 }
             }
@@ -1180,6 +1183,11 @@ impl TeleLink {
         self.with_chat(|e, id| e.close_chat(id));
         if self.profile {
             self.close_profile();
+        }
+        // These files were meant for this chat, and their words have become its draft.
+        if matches!(self.sheet, Some(Sheet::Files(_))) {
+            self.sheet = None;
+            self.fields.clear();
         }
         self.open = None;
         self.messages.clear();
@@ -2166,6 +2174,11 @@ impl Render for TeleLink {
         self.assist_locked(locked);
         let ready = self.engine.clone().filter(|_| login == Some(Login::Ready) && self.choices.welcomed && self.choices.agreed && !locked);
         self.narrow = window.viewport_size().width < px(crate::part::BOTH);
+        let hint = if self.lent() { "Add a caption" } else { "Message" };
+        if self.x.hinted != hint {
+            self.x.hinted = hint;
+            self.draft.update(cx, |d, cx| d.set_placeholder(hint, window, cx));
+        }
         // Dots instead of the typed password.
         let secret = matches!(login, Some(Login::Password { .. }));
         if ready.is_none() {

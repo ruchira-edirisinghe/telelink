@@ -99,6 +99,7 @@ pub fn outgoing(path: &Path, caption: &str, whole: bool) -> Option<Outgoing> {
         },
         "mp3" | "m4a" | "flac" | "ogg" | "wav" => Outgoing::Audio {
             path: at,
+            caption,
             title: path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
             artist: String::new(),
             seconds: crate::sound::length(path).unwrap_or(0),
