@@ -365,6 +365,15 @@ pub enum Outgoing {
     Poll { question: String, options: Vec<String>, multiple: bool, anonymous: bool },
 }
 
+/// The part of a message that is answered, as `quote` cuts it out.
+#[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
+pub struct Quote {
+    pub text: String,
+    /// Where it begins in the message, in UTF-16 units.
+    pub at: u32,
+    pub spans: Vec<Span>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
 pub struct SendOptions {
     /// The message being answered, or 0.
@@ -390,6 +399,9 @@ pub struct SendOptions {
     /// One of `Engine::message_effects`, or 0. Only between two people.
     #[uniffi(default = 0)]
     pub effect: i64,
+    /// Only this part of the message is answered.
+    #[uniffi(default = None)]
+    pub quote: Option<Quote>,
 }
 
 /// What a forwarded message says about where it is from.

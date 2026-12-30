@@ -1218,7 +1218,7 @@ impl TeleLink {
             );
         }
         let about = self.edit.as_ref().map(|m| ("pencil-simple-bold", "Editing".to_owned(), in_short(m))).or_else(|| {
-            self.reply.as_ref().map(|m| ("arrow-bend-up-left", format!("Replying to {}", if m.outgoing { "yourself" } else { &m.sender }), in_short(m)))
+            self.reply.as_ref().map(|m| ("arrow-bend-up-left", format!("Replying to {}", if m.outgoing { "yourself" } else { &m.sender }), self.quote.as_ref().map_or_else(|| in_short(m), |q| format!("“{}”", telelink_core::veiled(&q.text, &q.spans).replace('\n', " ")))))
         });
         let typed = !self.draft.read(cx).value().trim().is_empty();
         let wishing = self.wishing(cx).filter(|_| self.edit.is_none());
@@ -2100,7 +2100,7 @@ impl TeleLink {
         // Another chat may be open by the time they are ready.
         let Some(to) = self.open else { return };
         let account = self.choices.now;
-        how.reply_to = self.reply.take().map_or(0, |m| m.id);
+        (how.reply_to, how.quote) = (self.reply.take().map_or(0, |m| m.id), self.quote.take());
         cx.spawn_in(window, async move |this, cx| {
             let count = all.len();
             let made: Vec<Outgoing> = cx

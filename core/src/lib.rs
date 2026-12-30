@@ -30,6 +30,7 @@ pub use emoji::{Emoji, EmojiGroup, EmojiSpot, emoji_groups, emoji_in, find_emoji
 pub use film::{Film, film};
 pub use look::{Colors, Official, Theme, contrast, plain_theme};
 pub use model::*;
+pub use outgoing::quote;
 pub use report::{ReportOption, ReportStep, report_request, report_step};
 pub use safety::{paper, safe_link};
 pub use settings::{Field, Page, Pick, Row, RowKind, Section, SettingHit, Slice};

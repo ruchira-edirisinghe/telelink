@@ -152,6 +152,8 @@ pub struct TeleLink {
     /// The newest message when the chat was opened. Only what comes after it moves.
     pub known: i64,
     pub reply: Option<MessageRow>,
+    /// The part of it that is answered, if it is not the whole.
+    pub quote: Option<Quote>,
     pub edit: Option<MessageRow>,
     typed: Option<Instant>,
     /// What was written but not sent, by chat.
@@ -488,6 +490,7 @@ impl TeleLink {
             command_scroll: ScrollHandle::new(),
             known: 0,
             reply: None,
+            quote: None,
             edit: None,
             typed: None,
             drafts: HashMap::new(),
@@ -1026,7 +1029,7 @@ impl TeleLink {
             let begun = std::mem::take(&mut self.x.begun);
             self.write(begun, window, cx);
         }
-        (self.edit, self.reply) = (None, None);
+        (self.edit, self.reply, self.quote) = (None, None, None);
     }
 
     /// Puts this into the message field, with the cursor behind it.
@@ -1184,6 +1187,7 @@ impl TeleLink {
         self.history.reset(0);
         (self.target, self.lit, self.apart) = (None, None, false);
         (self.reply, self.edit, self.finding, self.viewing, self.recorder) = (None, None, None, None, None);
+        self.quote = None;
         self.shelf = None;
         self.x = crate::more::Extras { cards: std::mem::take(&mut self.x.cards), passed: self.x.passed, ..Default::default() };
     }
@@ -1228,7 +1232,7 @@ impl TeleLink {
 
     /// Sends anything, as an answer if one was started.
     pub fn give(&mut self, what: Outgoing, mut how: SendOptions) {
-        how.reply_to = self.reply.take().map_or(0, |m| m.id);
+        (how.reply_to, how.quote) = (self.reply.take().map_or(0, |m| m.id), self.quote.take());
         self.with_chat(|e, id| e.send(id, what, how));
         self.history.scroll_to_end();
     }

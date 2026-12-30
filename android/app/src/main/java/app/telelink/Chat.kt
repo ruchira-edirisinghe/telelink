@@ -140,6 +140,9 @@ fun ChatScreen(store: Store, call: (Talk) -> Unit) {
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     var menu by remember(chat.id) { mutableStateOf<MessageRow?>(null) }
     var reply by remember(chat.id) { mutableStateOf<MessageRow?>(null) }
+    // Only this part of it is answered.
+    var quote by remember(chat.id) { mutableStateOf<uniffi.telelink_core.Quote?>(null) }
+    var marking by remember(chat.id) { mutableStateOf<MessageRow?>(null) }
     var edit by remember(chat.id) { mutableStateOf<MessageRow?>(null) }
     var forward by remember(chat.id) { mutableStateOf<List<Long>?>(null) }
     var deleting by remember(chat.id) { mutableStateOf<List<Long>?>(null) }
@@ -210,7 +213,7 @@ fun ChatScreen(store: Store, call: (Talk) -> Unit) {
                             if (picked.isNotEmpty() && m.body != Body.NOTICE) Icon(if (m.id in picked) R.drawable.ic_check_circle_fill else R.drawable.ic_check_circle, if (m.id in picked) "Chosen" else null, if (m.id in picked) look.accent else look.muted, 25.dp, Modifier.padding(end = 6.dp))
                             Box(Modifier.weight(1f).grow(fresh, m.outgoing)) {
                                 Bubble(
-                                    m, follows, !joined(m, list.getOrNull(i - 1)), chat.kind == ChatKind.GROUP, store, false, album, ::jump, { if (chat.canSend) { reply = it; edit = null } }, { forward = ids },
+                                    m, follows, !joined(m, list.getOrNull(i - 1)), chat.kind == ChatKind.GROUP, store, false, album, ::jump, { if (chat.canSend) { reply = it; quote = null; edit = null } }, { forward = ids },
                                 ) { if (it.body != Body.NOTICE) menu = it }
                                 if (picked.isNotEmpty() && m.body != Body.NOTICE) Box(Modifier.matchParentSize().clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) { if (m.id in picked) picked.removeAll(ids) else picked += ids })
                             }
@@ -266,16 +269,17 @@ fun ChatScreen(store: Store, call: (Talk) -> Unit) {
             if (!chat.canSend && chat.secret != null) SecretState(chat, wait) else if (!writes) JoinBar(store, chat, wait)
             if (writes) Column(wait) {
                 BusyRow(store, chat)
-                Composer(Modifier, store, chat, reply, edit, commands) { reply = null; edit = null }
+                Composer(Modifier, store, chat, reply, quote, edit, commands) { reply = null; quote = null; edit = null }
             }
         }
         OverAll(store)
         // Before the sheets, because the last one here hears it first.
         BackHandler(finding) { finding = false }
         BackHandler(picked.isNotEmpty()) { picked.clear() }
-        MessageMenu(store, menu, chat, { menu = null }, { reply = it; edit = null }, { edit = it; reply = null }, { forward = listOf(it.id) }, { reported = it.id }, { picked += it.id }, { deleting = listOf(it.id) }) { words = it }
+        MessageMenu(store, menu, chat, { menu = null }, { reply = it; quote = null; edit = null }, { marking = it }, { edit = it; reply = null; quote = null }, { forward = listOf(it.id) }, { reported = it.id }, { picked += it.id }, { deleting = listOf(it.id) }) { words = it }
         DeleteSheet(store, chat, deleting, { picked.clear() }) { deleting = null }
-        StickerSheet(store, reply?.id ?: 0) { reply = null }
+        StickerSheet(store, reply?.id ?: 0, quote) { reply = null; quote = null }
+        MarkSheet(store, marking, chat.canSend && chat.secret == null, { marking = null }) { m, part -> reply = m; quote = part; edit = null }
         ReportSheet(store, chat.id, reported?.let(::listOf)) { reported = null }
         CallChoice(calling, chat, { calling = false }, call)
         ForwardSheet(store, forward, { picked.clear() }) { forward = null }
@@ -334,7 +338,7 @@ private val written = setOf(Body.TEXT, Body.EMOJI, Body.PHOTO, Body.VIDEO, Body.
 
 @Composable
 private fun MessageMenu(
-    store: Store, m: MessageRow?, chat: uniffi.telelink_core.ChatRow, close: () -> Unit, reply: (MessageRow) -> Unit, edit: (MessageRow) -> Unit,
+    store: Store, m: MessageRow?, chat: uniffi.telelink_core.ChatRow, close: () -> Unit, reply: (MessageRow) -> Unit, mark: (MessageRow) -> Unit, edit: (MessageRow) -> Unit,
     forward: (MessageRow) -> Unit, report: (MessageRow) -> Unit, pick: (MessageRow) -> Unit, delete: (MessageRow) -> Unit, words: (String) -> Unit,
 ) {
     var last by remember { mutableStateOf(m) }
@@ -379,6 +383,8 @@ private fun MessageMenu(
         if (chat.canSend) SheetRow(R.drawable.ic_arrow_bend_up_left, "Reply") { reply(it); close() }
         if (it.outgoing && !it.once && it.body in written) SheetRow(R.drawable.ic_pencil_simple_bold, if (text) "Edit" else "Edit Caption") { edit(it); close() }
         if (free && it.text.isNotBlank()) SheetRow(R.drawable.ic_copy, "Copy") { store.copy(it.text); close() }
+        // Hidden words could be read by marking them.
+        if (free && it.text.isNotBlank() && it.spans.none { s -> s.mark is uniffi.telelink_core.Mark.Spoiler }) SheetRow(R.drawable.ic_text_t, "Select text") { close(); mark(it) }
         if (chat.secret == null && it.text.isNotBlank() && it.body != Body.CALL) SheetRow(R.drawable.ic_translate, "Translate") {
             close()
             val ask = JSONObject().put("@type", "translateMessageText").put("chat_id", it.chatId).put("message_id", it.id).put("to_language_code", store.pref("translate")).put("tone", "")
@@ -420,7 +426,7 @@ private suspend fun heard(store: Store, m: MessageRow): String? {
 }
 
 @Composable
-private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core.ChatRow, reply: MessageRow?, edit: MessageRow?, commands: List<uniffi.telelink_core.Command>, done: () -> Unit) {
+private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core.ChatRow, reply: MessageRow?, quote: uniffi.telelink_core.Quote?, edit: MessageRow?, commands: List<uniffi.telelink_core.Command>, done: () -> Unit) {
     val chat = row.id
     var field by rememberSaveable(chat, stateSaver = TextFieldValue.Saver) { mutableStateOf(store.draft(chat).let { TextFieldValue(it, TextRange(it.length)) }) }
     val text = field.text
@@ -476,13 +482,13 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
     }
     val keys = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     // Once the menu it was chosen in has gone.
-    LaunchedEffect(edit?.id, reply?.id) { if (edit != null || reply != null) { kotlinx.coroutines.delay(300); runCatching { typing.requestFocus() }; keys?.show() } }
+    LaunchedEffect(edit?.id, reply?.id, quote) { if (edit != null || reply != null) { kotlinx.coroutines.delay(300); runCatching { typing.requestFocus() }; keys?.show() } }
     androidx.compose.runtime.DisposableEffect(chat) { onDispose { recorder.stop(false) } }
 
     val (busy, helped) = store.helped(chat)
     /** What is for the assistant is not typed to the other person. */
     fun wishes(text: String) = text.trimStart().let { it.startsWith("/tgmcp", true) && it.getOrNull(6)?.isWhitespace() != false }
-    fun options(silent: Boolean = false, at: Long = 0) = SendOptions(reply?.id ?: 0, silent, at)
+    fun options(silent: Boolean = false, at: Long = 0) = SendOptions(reply?.id ?: 0, silent, at, quote = quote)
     fun go(how: SendOptions = options()) {
         if (text.isBlank()) return
         haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
@@ -515,7 +521,7 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
             Icon(if (edit != null) R.drawable.ic_pencil_simple_bold else R.drawable.ic_arrow_bend_up_left, null, look.accent, 18.dp)
             Column(Modifier.weight(1f)) {
                 Txt(if (edit != null) "Editing" else "Replying to ${if (about.outgoing) "yourself" else about.sender}", size = 13, weight = FontWeight.SemiBold, color = look.accent, lines = 1)
-                Hushed(inShort(about), size = 14)
+                if (quote != null && edit == null) Hushed("“${uniffi.telelink_core.veiled(quote.text, quote.spans).replace('\n', ' ')}”", size = 14) else Hushed(inShort(about), size = 14)
             }
             Round(R.drawable.ic_x, "Cancel", fill = androidx.compose.ui.graphics.Color.Transparent) { if (edit != null) write(""); done() }
         } }
@@ -614,11 +620,50 @@ private fun Composer(modifier: Modifier, store: Store, row: uniffi.telelink_core
                 all.forEach { SheetRow(R.drawable.ic_lightning, it) { shut(); insert(it) } }
                 SheetRow(R.drawable.ic_pencil_simple_bold, "Change your quick replies") { shut(); store.card("quick") }
             } else Attach(store, row, { attach = false }, { quick = true }) { what, together, how -> scope.launch {
-                var next = how.copy(replyTo = reply?.id ?: 0)
+                var next = how.copy(replyTo = reply?.id ?: 0, quote = quote)
                 if (together && what.size > 1) store.sendAlbum(what, next) else what.forEach { store.send(it, next); next = next.copy(replyTo = 0) }
                 done()
             } }
         }
+    }
+}
+
+/** Android's own view for text: it has the handles everybody knows, and says what is marked. */
+private class Markable(context: android.content.Context) : android.widget.TextView(context) {
+    var told: ((Int, Int) -> Unit)? = null
+    override fun onSelectionChanged(from: Int, to: Int) {
+        super.onSelectionChanged(from, to)
+        told?.invoke(minOf(from, to), maxOf(from, to))
+    }
+}
+
+/** Marks a part of a message, to copy it or to answer just that. */
+@Composable
+private fun MarkSheet(store: Store, m: MessageRow?, quotes: Boolean, close: () -> Unit, answer: (MessageRow, uniffi.telelink_core.Quote) -> Unit) {
+    var last by remember { mutableStateOf(m) }
+    if (m != null) last = m
+    Sheet(m != null, close) {
+        val it = last ?: return@Sheet
+        var part by remember(m?.id) { mutableStateOf(0 to 0) }
+        val (ink, light) = with(look) { android.graphics.Color.argb(1f, text.red, text.green, text.blue) to android.graphics.Color.argb(.3f, accent.red, accent.green, accent.blue) }
+        val face = androidx.compose.ui.platform.LocalFontFamilyResolver.current.resolve(type).value as? android.graphics.Typeface
+        val tall = with(androidx.compose.ui.platform.LocalDensity.current) { 300.dp.roundToPx() }
+        SheetTitle("Select text")
+        Txt("Hold a word, then drag the handles.", Modifier.padding(horizontal = 6.dp), 14, color = look.muted)
+        androidx.compose.ui.viewinterop.AndroidView(
+            { context -> Markable(context).apply { setTextIsSelectable(true); textSize = 17f; setLineSpacing(0f, 1.15f); maxHeight = tall } },
+            Modifier.padding(vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(look.muted.copy(alpha = .13f)).padding(16.dp, 12.dp),
+        ) { view ->
+            view.told = { from, to -> part = maxOf(from, 0) to maxOf(to, 0) }
+            view.setTextColor(ink)
+            view.highlightColor = light
+            view.typeface = face
+            if (view.text.toString() != it.text) view.text = it.text
+        }
+        val (from, to) = part
+        val chosen = if (from == to) null else uniffi.telelink_core.quote(it, from.toUInt(), to.toUInt())
+        if (quotes && chosen != null) SheetRow(R.drawable.ic_arrow_bend_up_left, "Quote and reply") { answer(it, chosen); close() }
+        SheetRow(R.drawable.ic_copy, if (from == to) "Copy everything" else "Copy") { store.copy(if (from == to) it.text else it.text.substring(from, minOf(to, it.text.length))); close() }
     }
 }
 

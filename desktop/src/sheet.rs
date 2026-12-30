@@ -1349,7 +1349,7 @@ impl TeleLink {
             rows.push(self.deed("reply", "arrow-bend-up-left", "Reply", false, cx, {
                 let row = row.clone();
                 move |this, window, cx| {
-                    (this.reply, this.edit) = (Some(row.clone()), None);
+                    (this.reply, this.edit, this.quote) = (Some(row.clone()), None, None);
                     this.draft.update(cx, |d, cx| d.focus(window, cx));
                 }
             }));
@@ -1362,7 +1362,7 @@ impl TeleLink {
                     if this.edit.is_none() {
                         this.x.begun = this.draft.read(cx).value().to_string();
                     }
-                    (this.edit, this.reply) = (Some(row.clone()), None);
+                    (this.edit, this.reply, this.quote) = (Some(row.clone()), None, None);
                     let text = this.engine.as_ref().map(|e| e.editable(row.chat_id, row.id)).unwrap_or_default();
                     this.write(text, window, cx);
                     this.draft.update(cx, |d, cx| d.focus(window, cx));
@@ -1372,7 +1372,15 @@ impl TeleLink {
         if free && text {
             let words = m.text.clone();
             // What is marked in it comes first.
-            if let Some(part) = self.x.picked.as_ref().filter(|p| p.message == (m.chat_id, m.id) && !p.words.is_empty()).map(|p| p.words.clone()) {
+            if let Some((part, place)) = self.x.picked.as_ref().filter(|p| p.message == (m.chat_id, m.id) && !p.words.is_empty()).map(|p| (p.words.clone(), p.place.clone())) {
+                let units = |at: usize| m.text.get(..at).map_or(0, |t| t.encode_utf16().count() as u32);
+                if chat.can_send && !secret && let Some(q) = telelink_core::quote(m, units(place.start), units(place.end)) {
+                    let row = row.clone();
+                    rows.push(self.deed("quote", "arrow-bend-up-left", "Quote and reply", false, cx, move |this, window, cx| {
+                        (this.reply, this.edit, this.quote) = (Some(row.clone()), None, Some(q.clone()));
+                        this.draft.update(cx, |d, cx| d.focus(window, cx));
+                    }));
+                }
                 rows.push(self.deed("copy-marked", "copy", "Copy selected text", false, cx, move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(part.clone()))));
             }
             rows.push(self.deed("copy", "copy", "Copy", false, cx, move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(words.clone()))));

@@ -313,7 +313,8 @@ impl Engine {
     // Messages
 
     /// Up to ten photos, videos or files that stay together. The first one carries the caption.
-    pub fn send_album(&self, chat_id: i64, all: Vec<Outgoing>, how: SendOptions) {
+    pub fn send_album(&self, chat_id: i64, all: Vec<Outgoing>, mut how: SendOptions) {
+        self.inner.unquoted(chat_id, &mut how);
         if self.inner.config.demo {
             let sent: Vec<i64> = all.iter().map(|what| Inner::demo_send(&self.inner, chat_id, what, &how)).collect();
             if let (true, Some(l)) = (sent.len() > 1, lock(&self.inner.state).messages.get_mut(&chat_id)) {
