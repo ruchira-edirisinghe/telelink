@@ -18,6 +18,7 @@
 - On a computer it notices at once when the network changes, or when it wakes from sleep
 - A chat sometimes showed only its newest message until you scrolled
 - There is more room to tap and write a message; "/" has a button only in chats with bots
+- On the phone, a message you swiped to answer could stay at the side
 - After the connection was lost, photos and stickers could show a wrong picture
 - On a Mac, closing the window was reported as a crash
 - The button for a new version only opened a browser, where the download often did not finish or could not be started

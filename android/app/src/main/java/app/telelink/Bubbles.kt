@@ -344,27 +344,33 @@ fun Bubble(
     }
     val plain = store.pref("bubbles") == "0"
     val haptic = LocalHapticFeedback.current
-    val pull = remember { androidx.compose.animation.core.Animatable(0f) }
+    // Set right away while the finger moves. Steps that wait for their turn could come after it has left, and stop the way back.
+    var pull by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var back by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val most = with(androidx.compose.ui.platform.LocalDensity.current) { 72.dp.toPx() }
     val swipe = if (still) Modifier else Modifier.draggable(
         androidx.compose.foundation.gestures.rememberDraggableState { d ->
-            val was = pull.value
+            val was = pull
             // It gets heavier the further it goes.
             val now = (was + d * (1f - (-was / most) * .6f)).coerceIn(-most, 0f)
             if (was > -most * .7f && now <= -most * .7f) haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-            scope.launch { pull.snapTo(now) }
+            pull = now
         },
         Orientation.Horizontal,
-        onDragStopped = { if (pull.value <= -most * .7f) reply(m); pull.animateTo(0f, androidx.compose.animation.core.spring(.7f, 500f)) },
+        onDragStarted = { back?.cancel() },
+        onDragStopped = {
+            if (pull <= -most * .7f) reply(m)
+            back = scope.launch { androidx.compose.animation.core.animate(pull, 0f, animationSpec = androidx.compose.animation.core.spring(.7f, 500f)) { now, _ -> pull = now } }
+        },
     )
     Box(Modifier.fillMaxWidth().then(swipe)) {
-        if (pull.value < 0f) Box(
-            Modifier.align(Alignment.CenterEnd).graphicsLayer { val s = (-pull.value / (most * .7f)).coerceIn(0f, 1f); scaleX = s; scaleY = s; alpha = s }
+        if (pull < 0f) Box(
+            Modifier.align(Alignment.CenterEnd).graphicsLayer { val s = (-pull / (most * .7f)).coerceIn(0f, 1f); scaleX = s; scaleY = s; alpha = s }
                 .size(34.dp).clip(CircleShape).background(look.solid), Alignment.Center,
         ) { Icon(R.drawable.ic_arrow_bend_up_left, null, look.accent, 18.dp) }
         Row(
-            Modifier.fillMaxWidth().graphicsLayer { translationX = pull.value }.padding(top = if (follows) 3.dp else 9.dp)
+            Modifier.fillMaxWidth().graphicsLayer { translationX = pull }.padding(top = if (follows) 3.dp else 9.dp)
                 // Without bubbles every message still lies on a card of its own, or light looks would run together.
                 .then(if (plain) Modifier.resting(RoundedCornerShape(18.dp)).then(if (m.outgoing) Modifier.background(look.accent.copy(alpha = if (look.dark) .2f else .13f)) else Modifier).padding(10.dp, 7.dp) else Modifier),
             verticalAlignment = if (plain) Alignment.Top else Alignment.Bottom,
