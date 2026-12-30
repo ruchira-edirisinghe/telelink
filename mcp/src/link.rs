@@ -187,6 +187,7 @@ fn guest(service: &Arc<Service>, socket: TcpStream, secret: &str, stop: &Arc<Ato
 fn listen(service: &Service, session: &str, to: &Mutex<TcpStream>, gone: &dyn Fn() -> bool) -> Option<()> {
     while !gone() {
         let (all, lost) = service.news(session, Duration::from_secs(1), 25);
+        let all: Vec<String> = all.into_iter().map(|n| n.text).collect();
         // An empty line shows whether the other side still listens.
         if !say(to, &json!({"news": all, "lost": lost})) {
             return None;

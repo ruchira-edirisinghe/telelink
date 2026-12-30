@@ -789,7 +789,7 @@ class Store(private val app: Application) {
 
     private fun startHelper() {
         val sample = demo
-        helper = Helper(folder, DatabaseKey.get(app), app.filesDir.resolve("assistant").path, sample, Web(app), object : HelperNews {
+        helper = Helper(folder, DatabaseKey.get(app), app.filesDir.resolve("assistant").path, sample, Web(app) { helper?.server() }, object : HelperNews {
             override fun came(note: HelperNote) { main.post { if (demo == sample) heard(note) } }
         })
         connectHelper()

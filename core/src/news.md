@@ -10,6 +10,7 @@
 - Answer just a part of a message: mark it and choose **Quote and reply**
 - Select a part of a message on the phone: hold the message and choose **Select text**
 - Mention people in the caption of a photo, video or file: type @ and choose
+- The assistant on the phone can use a TeamClaude server of your own instead of an API key
 - Drag files over a chat on a computer and it shows where to drop them: as files, or as photos and videos
 - Edit a photo before you send it: crop, turn, mirror, draw, write on it, and change its light and colours
 - On a computer, make photos larger with the wheel, two fingers, a double click, + and -

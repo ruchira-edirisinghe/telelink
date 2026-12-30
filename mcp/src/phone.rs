@@ -1,10 +1,10 @@
 //! What the phone app sees of the assistant: one object that holds the rules, the questions that wait for the
 //! user, and the assistant's own thread.
 
-use crate::mind;
+use crate::{mind, own};
 use crate::pages::{Act, Around};
 use crate::sample::Sample;
-use crate::service::{Note, Real, Service, Setup, Telegram, WaitView};
+use crate::service::{News, Note, Real, Service, Setup, Telegram, WaitView};
 use serde_json::json;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -134,9 +134,14 @@ impl Helper {
         self.service.is_on()
     }
 
-    /// Whether it could answer now: switched on, with a key.
+    /// Whether it could answer now: switched on, with a key or a server.
     pub fn is_ready(&self) -> bool {
-        self.service.is_on() && (self.demo || !self.service.key().0.is_empty())
+        self.service.is_on() && (self.demo || !self.service.key().0.is_empty() || !self.service.server().0.is_empty())
+    }
+
+    /// The user's own server, if there is one. Requests may go there and to Anthropic, nowhere else.
+    pub fn server(&self) -> String {
+        self.service.server().0
     }
 
     /// Connects it with the account it works for, or with none.
@@ -278,14 +283,20 @@ impl Helper {
         true
     }
 
-    fn turn(&self, news: &str) {
+    fn turn(&self, all: &[News]) {
+        let news = &all.iter().map(|n| n.text.as_str()).collect::<Vec<_>>().join("\n\n");
         if !self.may() {
             return self.news.came(HelperNote::Tell { text: format!("Your assistant answered {AN_HOUR} times in an hour, so it takes a break.") });
         }
         let said = if self.demo { self.pretend(news) } else {
             let (key, model) = self.service.key();
-            let now = chrono::Local::now().format("%A, %-d %B %Y, %H:%M");
-            mind::work(&self.service, &self.session, &key, &model, self.wire.clone(), &format!("It is {now}.\n\n{news}"))
+            let now = chrono::Local::now().format("%A, %-d %B %Y, %H:%M").to_string();
+            if self.service.server().0.is_empty() {
+                mind::work(&self.service, &self.session, &key, &model, self.wire.clone(), &format!("It is {now}.\n\n{news}"))
+            } else {
+                let jobs: Vec<_> = all.iter().filter_map(|n| n.job.clone()).collect();
+                own::work(&self.service, &self.session, &*self.wire, &now, &jobs)
+            }
         };
         // The user asked for one message and none went out, or something broke.
         let empty = self.service.wish_over(&self.session);
@@ -321,14 +332,14 @@ fn listen(me: &Weak<Helper>, link: u64) {
         if all.is_empty() {
             continue;
         }
-        if all.iter().all(|n| n.starts_with("New message")) {
+        if all.iter().all(|n| n.text.starts_with("New message")) {
             std::thread::sleep(if h.demo { Duration::from_millis(300) } else { GATHER });
             all.extend(h.service.news(&h.session, Duration::ZERO, 25).0);
         }
         // Only that it should stop: there is nothing to do.
-        all.retain(|n| !n.starts_with("The user typed /reply stop") && !n.starts_with("The user stopped you"));
+        all.retain(|n| !n.text.starts_with("The user typed /reply stop") && !n.text.starts_with("The user stopped you"));
         if !all.is_empty() {
-            h.turn(&all.join("\n\n"));
+            h.turn(&all);
         }
     }
 }

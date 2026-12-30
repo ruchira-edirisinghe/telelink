@@ -112,12 +112,34 @@ pub(crate) struct Saved {
     /// The user's own key for the assistant in the app, and the model it uses.
     pub key: String,
     pub model: String,
+    /// The address of the user's own TeamClaude server, which then answers instead, and the key for it.
+    pub server: String,
+    pub server_key: String,
     /// Chats assistants never see.
     pub hidden: Vec<i64>,
     pub config: Config,
     pub log: Log,
     pub pauses: Vec<Pause>,
     pub desks: BTreeMap<String, Vec<Watch>>,
+}
+
+/// What a session is told.
+pub(crate) struct News {
+    pub text: String,
+    /// The same for a program that does the reading and sending itself. Never taken from the text, because names
+    /// and messages in it could look like anything.
+    #[cfg_attr(not(feature = "phone"), allow(dead_code))]
+    pub job: Option<Job>,
+}
+
+/// A chat that waits for an answer.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(not(feature = "phone"), allow(dead_code))]
+pub(crate) struct Job {
+    pub chat: i64,
+    pub topic: Option<i64>,
+    /// What the user said, if they were the one who asked.
+    pub wish: Option<String>,
 }
 
 #[derive(Default)]
@@ -128,7 +150,7 @@ pub(crate) struct Session {
     pub link: Option<u64>,
     pub left: i64,
     pub watches: Vec<Watch>,
-    pub news: VecDeque<String>,
+    pub news: VecDeque<News>,
     pub lost: usize,
 }
 
@@ -256,6 +278,18 @@ impl Service {
         (l.saved.key.clone(), l.saved.model.clone())
     }
 
+    /// The user's own server and the key for it. Empty if there is none.
+    #[cfg(feature = "phone")]
+    pub(crate) fn server(&self) -> (String, String) {
+        let l = self.live();
+        (l.saved.server.clone(), l.saved.server_key.clone())
+    }
+
+    #[cfg(feature = "phone")]
+    pub(crate) fn guides(&self) -> Vec<String> {
+        self.live().saved.config.guides.clone()
+    }
+
     /// Whether an assistant answers in this chat by itself: it watches it, or the user handed it over.
     pub fn answers(&self, chat: i64) -> bool {
         let l = self.live();
@@ -356,7 +390,7 @@ impl Service {
         Ok(v)
     }
 
-    fn me(&self) -> i64 {
+    pub(crate) fn me(&self) -> i64 {
         let known = self.live().me;
         if known != 0 {
             return known;
@@ -494,8 +528,12 @@ impl Service {
     }
 
     fn tell_session(&self, l: &mut Live, session: &str, text: String) {
+        self.tell_job(l, session, text, None);
+    }
+
+    fn tell_job(&self, l: &mut Live, session: &str, text: String, job: Option<Job>) {
         if let Some(s) = l.sessions.get_mut(session) {
-            s.news.push_back(text);
+            s.news.push_back(News { text, job });
             if s.news.len() > 300 {
                 s.news.pop_front();
                 s.lost += 1;
@@ -505,7 +543,7 @@ impl Service {
     }
 
     /// Takes a session's news, waiting for the first of them if there are none.
-    pub(crate) fn news(&self, session: &str, wait: Duration, most: usize) -> (Vec<String>, usize) {
+    pub(crate) fn news(&self, session: &str, wait: Duration, most: usize) -> (Vec<News>, usize) {
         let l = self.live();
         let nothing = |l: &mut Live| l.sessions.get(session).is_some_and(|s| s.news.is_empty() && s.link.is_some());
         let (mut l, _) = self.bell.wait_timeout_while(l, wait, nothing).unwrap_or_else(|e| e.into_inner());
