@@ -12,9 +12,16 @@ const RESTART_AT: u64 = 120_000;
 const MAX_WAIT: u64 = 600_000;
 /// Longer than this without a connection is worth telling.
 const SLOW_AFTER: u64 = 3_000;
-/// The clock went on for so long while the program stood still: the computer or the phone slept.
-pub const SLEPT: u64 = 15_000;
+/// The clock went on for so long while the program stood still: the computer slept.
+const SLEPT: u64 = 15_000;
 const LOG_SIZE: usize = 200;
+
+/// Whether the connections are dead after the program stood still for `gap`. A phone does that all day long with
+/// its screen off, for minutes at a time, but it stays in the network, and the next message wakes it. There,
+/// reopening would drop a good connection each time. A dead one is found by TDLib two seconds after coming back.
+pub fn slept(gap: u64, phone: bool) -> bool {
+    !phone && gap >= SLEPT
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum Network {
@@ -218,6 +225,13 @@ mod tests {
         s.background();
         s.foreground(3_600_000);
         assert_eq!(s.tick(3_900_000), None);
+    }
+
+    #[test]
+    fn only_a_computer_loses_its_connections_in_its_sleep() {
+        assert!(slept(SLEPT, false));
+        assert!(!slept(SLEPT - 1, false));
+        assert!(!slept(3_600_000, true));
     }
 
     #[test]

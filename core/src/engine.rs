@@ -15,7 +15,7 @@ use crate::outgoing::{self, dressed, formatted};
 use crate::parse::{self, int, kind, text};
 use crate::spam;
 use crate::settings::{self, Cache, Do, Page, Prefs};
-use crate::supervisor::{Action, Network, Reconnect, SLEPT, Supervisor};
+use crate::supervisor::{Action, Network, Reconnect, Supervisor, slept};
 use crate::tdjson::{TdJson, Transport};
 use crate::updates::{self, Update, UpdateStep};
 use crate::vault;
@@ -1839,8 +1839,8 @@ impl Inner {
                 since = None;
                 self.tell_all();
             }
-            // The usual clock stands still while a phone or a computer sleeps, this one does not.
-            let slept = clock.elapsed().is_ok_and(|t| t.as_millis() as u64 >= SLEPT);
+            // The usual clock stands still while a computer sleeps, this one does not.
+            let slept = clock.elapsed().is_ok_and(|t| slept(t.as_millis() as u64, cfg!(target_os = "android")));
             clock = SystemTime::now();
             let (action, slow) = {
                 let now = self.now();
