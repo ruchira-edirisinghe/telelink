@@ -99,6 +99,8 @@ struct Inner {
     supervisor: Mutex<Supervisor>,
     /// File id to the chat whose picture it is.
     photos: Mutex<HashMap<i64, i64>>,
+    /// Pictures that notifications wait for: the file, the chat, the message, and who wrote it.
+    due: Mutex<Vec<(i64, i64, i64, Value)>>,
     /// File id to the chat that shows it, or 0 for the sticker panel.
     shown_in: Mutex<HashMap<i64, i64>>,
     index: Mutex<search::Index>,
@@ -130,6 +132,8 @@ struct Inner {
 /// While TDLib is busy, for example right after a start, the apps hear about it this often.
 /// How many chats can stay on top. Telegram itself has room for five, or ten with Premium.
 const PINNED_MOST: usize = 8;
+/// How many pictures notifications may wait for.
+const MOST_DUE: usize = 50;
 const CALM: Duration = Duration::from_millis(100);
 
 /// These only say that something should be read again, so ten of them mean no more than one.
@@ -1268,6 +1272,7 @@ impl Engine {
             state: Mutex::new(state),
             supervisor: Mutex::default(),
             photos: Mutex::default(),
+            due: Mutex::default(),
             shown_in: Mutex::default(),
             index: Mutex::default(),
             hunting: Mutex::default(),
@@ -1714,10 +1719,16 @@ impl Inner {
             if kind(&n["type"]) != "notificationTypeNewMessage" || m["is_outgoing"] == true {
                 continue;
             }
+            let mut missing = [0; 2];
             let change = {
                 let s = lock(&self.state);
                 let Some(chat) = s.row(chat_id) else { continue };
+                // A locked chat does not show who is in it.
+                let (photo, face) = if chat.locked { (None, None) } else { faces(&s, chat_id, &m["sender_id"], &mut missing) };
                 Change::Notify {
+                    who: sender_id(&m["sender_id"]),
+                    photo,
+                    face,
                     chat_id,
                     message_id: int(&m["id"]),
                     title: chat.title,
@@ -1731,6 +1742,38 @@ impl Inner {
                 }
             };
             self.emit(change);
+            // It does not wait for a picture. That is added when it is here.
+            for file in missing.into_iter().filter(|f| *f != 0) {
+                {
+                    let mut due = lock(&self.due);
+                    due.push((file, chat_id, int(&m["id"]), m["sender_id"].clone()));
+                    // Pictures that never come must not pile up.
+                    let old = due.len().saturating_sub(MOST_DUE);
+                    due.drain(..old);
+                }
+                self.fetch(file, 20);
+            }
+        }
+    }
+
+    /// Hands a picture that has just arrived to the notifications that came without it.
+    fn pictured(&self, file: i64) {
+        let ready: Vec<_> = {
+            let mut due = lock(&self.due);
+            if !due.iter().any(|d| d.0 == file) || lock(&self.state).files.get(&file).is_none_or(|f| f.path.is_none()) {
+                return;
+            }
+            due.extract_if(.., |d| d.0 == file).collect()
+        };
+        for (_, chat_id, message_id, who) in ready {
+            let (photo, face) = {
+                let s = lock(&self.state);
+                if s.locked.contains(&chat_id) {
+                    continue;
+                }
+                faces(&s, chat_id, &who, &mut [0; 2])
+            };
+            self.emit(Change::NotifyPhoto { chat_id, message_id, photo, face });
         }
     }
 
@@ -1924,6 +1967,7 @@ impl Inner {
                     self.still_leaving();
                 }
                 self.arrived(int(&v["file"]["id"]));
+                self.pictured(int(&v["file"]["id"]));
                 change
             }
             "updateCall" => return self.on_call(&v["call"]),
@@ -2662,6 +2706,25 @@ fn positions(c: &mut ChatRec, v: &Value) {
 /// A person's or a chat's number. Chats have negative ones, so the two never meet.
 fn sender_id(v: &Value) -> i64 {
     if v["user_id"].is_null() { int(&v["chat_id"]) } else { int(&v["user_id"]) }
+}
+
+/// The picture of a chat and of who wrote in it. The files of those that are not here yet go into `missing`.
+fn faces(s: &State, chat_id: i64, who: &Value, missing: &mut [i64; 2]) -> (Option<String>, Option<String>) {
+    let id = sender_id(who);
+    let photo = s.chats.get(&chat_id).and_then(|c| c.avatar.clone());
+    let face = s.person(id).avatar;
+    let of_chat = |id: i64| s.chats.get(&id).map_or(0, |c| c.photo_file);
+    if photo.is_none() {
+        missing[0] = of_chat(chat_id);
+    }
+    if face.is_none() {
+        let file = s.users.get(&id).map_or(0, |u| u.photo_file);
+        missing[1] = if file == 0 { of_chat(id) } else { file };
+    }
+    if missing[0] == missing[1] {
+        missing[1] = 0;
+    }
+    (photo, face)
 }
 
 fn sender(s: &State, m: &Value) -> String {

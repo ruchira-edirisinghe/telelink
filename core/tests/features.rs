@@ -169,6 +169,38 @@ fn notifies_and_clears() {
 }
 
 #[test]
+fn a_notification_shows_who_wrote() {
+    let r = Rig::new();
+    let news = |message: i64| {
+        json!({"@type": "updateNotificationGroup", "chat_id": -30, "total_count": 1, "notification_sound_id": "-1", "type": {"@type": "notificationGroupTypeMessages"},
+            "added_notifications": [{"id": 1, "is_silent": false, "type": {"@type": "notificationTypeNewMessage", "show_preview": true, "message": {"id": message, "chat_id": -30, "date": 5,
+                "sender_id": {"@type": "messageSenderUser", "user_id": 8}, "content": {"@type": "messageText", "text": {"text": "ready"}}}}}]})
+    };
+    let shown = |r: &Rig, message: i64| {
+        r.change("the notification", |c| match c {
+            Change::Notify { message_id, photo, face, .. } if *message_id == message => Some((photo.clone(), face.clone())),
+            _ => None,
+        })
+    };
+    r.push(json!({"@type": "updateUser", "user": {"id": 8, "first_name": "Kasun", "last_name": "", "profile_photo": {"small": file(80, "")}}}));
+    r.push(json!({"@type": "updateNewChat", "chat": {"id": -30, "title": "Team", "photo": {"small": file(90, "/team.jpg")}, "type": {"@type": "chatTypeBasicGroup", "basic_group_id": 30},
+        "positions": [{"list": {"@type": "chatListMain"}, "order": "5"}]}}));
+    r.wait("the group", |r| r.engine.chat(-30)?.avatar);
+    // The group's picture is here, that of who wrote is not. The notification comes at once, and the picture later.
+    r.push(news(1));
+    assert_eq!(shown(&r, 1), (Some("/team.jpg".into()), None));
+    r.push(json!({"@type": "updateFile", "file": file(80, "/kasun.jpg")}));
+    let late = r.change("the picture", |c| if let Change::NotifyPhoto { chat_id, message_id, photo, face } = c { Some((*chat_id, *message_id, photo.clone(), face.clone())) } else { None });
+    assert_eq!(late, (-30, 1, Some("/team.jpg".into()), Some("/kasun.jpg".into())));
+    r.push(news(2));
+    assert_eq!(shown(&r, 2), (Some("/team.jpg".into()), Some("/kasun.jpg".into())));
+    // A locked chat keeps to itself who is in it.
+    r.engine.lock_chat(-30, true);
+    r.push(news(3));
+    assert_eq!(shown(&r, 3), (None, None));
+}
+
+#[test]
 fn an_incoming_call_rings_and_ends() {
     let r = Rig::new();
     let call = |state: Value| json!({"@type": "updateCall", "call": {"id": 3, "user_id": 7, "is_outgoing": false, "is_video": true, "state": state}});

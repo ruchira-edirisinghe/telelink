@@ -11,17 +11,31 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Shader
+import android.graphics.Typeface
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import androidx.core.app.ServiceCompat
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
+import androidx.core.content.LocusIdCompat
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.drawable.IconCompat
 import uniffi.telelink_core.Change
 import uniffi.telelink_core.LiveCall
 import uniffi.telelink_core.Login
@@ -29,10 +43,24 @@ import uniffi.telelink_core.Login
 /** Everything that appears in the notification shade. */
 class Alerts(private val app: Context) {
     private val manager = NotificationManagerCompat.from(app)
-    private val threads = HashMap<String, NotificationCompat.MessagingStyle>()
+    private val threads = HashMap<String, Thread>()
     private val me = Person.Builder().setName("You").build()
+    private val later = Handler(Looper.getMainLooper())
+    private val tidy = Runnable { runCatching { ShortcutManagerCompat.removeAllDynamicShortcuts(app) } }
+
+    /** What the notification of one chat says. Kept, because a picture may come after the words. */
+    private class Thread(val slot: Int, val chat: Long, val title: String, val group: Boolean) {
+        val lines = ArrayList<Line>()
+        var photo: String? = null
+        var channel = "messages"
+        var open = false
+        var account: String? = null
+    }
+    private class Line(val message: Long, val text: String, val at: Long, val who: Long, val name: String, var face: String?)
 
     init {
+        // In case the app was stopped before it could do that.
+        tidy.run()
         val ring = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
         val calls = NotificationChannel("calls", "Incoming calls", NotificationManager.IMPORTANCE_HIGH).apply {
             setSound(ring, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build())
@@ -101,21 +129,68 @@ class Alerts(private val app: Context) {
                     .setCategory(NotificationCompat.CATEGORY_MESSAGE).build(),
             )
         }
-        val style = threads.getOrPut(key) { NotificationCompat.MessagingStyle(me) }
-        if (n.sender.isNotEmpty()) style.setConversationTitle(n.title).setGroupConversation(true)
-        val from = Person.Builder().setName(n.sender.ifEmpty { n.title }.ifEmpty { "Someone" }).setKey("${n.chatId}${n.sender}").build()
-        style.addMessage(n.text, System.currentTimeMillis(), from)
-        val avatar = store.chats.find { it.id == n.chatId }?.avatar
-        val answer = NotificationCompat.Action.Builder(R.drawable.ic_arrow_bend_up_left, "Reply", act("reply", slot, n.chatId, n.messageId, true))
+        val t = threads.getOrPut(key) { Thread(slot, n.chatId, n.title.ifEmpty { "Someone" }, n.sender.isNotEmpty()) }
+        // Android shows no more than this many.
+        while (t.lines.size >= NotificationCompat.MessagingStyle.MAXIMUM_RETAINED_MESSAGES) t.lines.removeAt(0)
+        t.lines += Line(n.messageId, n.text, System.currentTimeMillis(), n.who, n.sender.ifEmpty { t.title }, n.face)
+        t.photo = n.photo
+        t.channel = low
+        t.open = showOnLock
+        t.account = account
+        show(t, false)
+    }
+
+    /** A picture that was still missing when the words came. */
+    fun picture(slot: Int, n: Change.NotifyPhoto) {
+        val key = key(slot, n.chatId)
+        val t = threads[key] ?: return
+        val who = t.lines.find { it.message == n.messageId }?.who
+        if (n.face != null) t.lines.forEach { if (it.who == who) it.face = n.face }
+        t.photo = n.photo ?: t.photo
+        // What was swiped away does not come back for a picture.
+        if (!(app as TeleLinkApp).store.shut && manager.activeNotifications.any { it.id == key.hashCode() }) show(t, true)
+    }
+
+    private fun show(t: Thread, again: Boolean) {
+        val key = key(t.slot, t.chat)
+        val style = NotificationCompat.MessagingStyle(me)
+        if (t.group) style.setConversationTitle(t.title).setGroupConversation(true)
+        val people = t.lines.associate { it.who to Person.Builder().setName(it.name).setKey("${it.who}").setIcon(face(app, it.face, it.who, it.name)).build() }
+        t.lines.forEach { style.addMessage(it.text, it.at, people[it.who]) }
+        // Only what belongs to a conversation has its picture in front, instead of the sign of the app.
+        val chat = ShortcutInfoCompat.Builder(app, key).setLongLived(true).setShortLabel(t.title).setIcon(face(app, t.photo, t.chat, t.title)).setLocusId(LocusIdCompat(key))
+            .setIntent(Intent(app, MainActivity::class.java).setAction(Intent.ACTION_VIEW).putExtra("chat", t.chat).putExtra("account", t.slot))
+        if (!t.group) people.values.last().let(chat::setPerson)
+        val talk = chat.build()
+        runCatching { ShortcutManagerCompat.pushDynamicShortcut(app, talk) }
+        val last = t.lines.last().message
+        val answer = NotificationCompat.Action.Builder(R.drawable.ic_arrow_bend_up_left, "Reply", act("reply", t.slot, t.chat, last, true))
             .addRemoteInput(RemoteInput.Builder("text").setLabel("Reply").build()).setAllowGeneratedReplies(true).build()
         post(
             key.hashCode(),
-            NotificationCompat.Builder(app, low)
-                .setSmallIcon(R.drawable.ic_paper_plane_tilt_fill).setStyle(style).setContentIntent(tap(slot, n.chatId)).setAutoCancel(true).setSubText(account)
-                .setLargeIcon(avatar?.let(BitmapFactory::decodeFile)).setCategory(NotificationCompat.CATEGORY_MESSAGE)
-                .setVisibility(if (showOnLock) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)
-                .addAction(answer).addAction(R.drawable.ic_checks_bold, "Mark as read", act("read", slot, n.chatId, n.messageId)).build(),
+            NotificationCompat.Builder(app, t.channel).setShortcutInfo(talk)
+                .setSmallIcon(R.drawable.ic_paper_plane_tilt_fill).setStyle(style).setContentIntent(tap(t.slot, t.chat)).setAutoCancel(true).setSubText(t.account)
+                .setLargeIcon(t.photo?.let(::round)).setCategory(NotificationCompat.CATEGORY_MESSAGE).setSilent(again)
+                .setVisibility(if (t.open) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)
+                .addAction(answer).addAction(R.drawable.ic_checks_bold, "Mark as read", act("read", t.slot, t.chat, last)).build(),
         )
+        // Android has its own copy for the notification now. The list behind the sign of the app on the home screen
+        // must not say who was written with.
+        later.removeCallbacks(tidy)
+        later.postDelayed(tidy, 3000)
+    }
+
+    /** The names and pictures of an account that was left do not stay behind in Android. */
+    fun forget(slot: Int) {
+        threads.values.filter { it.slot == slot }.forEach { clear(slot, it.chat) }
+        val all = ShortcutManagerCompat.getShortcuts(app, ShortcutManagerCompat.FLAG_MATCH_DYNAMIC or ShortcutManagerCompat.FLAG_MATCH_CACHED)
+        ShortcutManagerCompat.removeLongLivedShortcuts(app, all.map { it.id }.filter { it.startsWith("$slot:") })
+    }
+
+    /** A chat that was just locked: Android must not know it any longer. */
+    fun hide(slot: Int, chat: Long) {
+        clear(slot, chat)
+        ShortcutManagerCompat.removeLongLivedShortcuts(app, listOf(key(slot, chat)))
     }
 
     fun clear(slot: Int, chat: Long) {
@@ -124,7 +199,7 @@ class Alerts(private val app: Context) {
     }
 
     fun incoming(call: LiveCall) {
-        val who = Person.Builder().setName(call.name.ifEmpty { "Someone" }).setImportant(true).build()
+        val who = caller(call)
         val open = PendingIntent.getActivity(
             app, 7, Intent(app, MainActivity::class.java).putExtra("answer", PASS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -144,9 +219,11 @@ class Alerts(private val app: Context) {
 
     fun stopRinging() = manager.cancel(RINGING)
 
+    private fun caller(call: LiveCall) = call.name.ifEmpty { "Someone" }.let { Person.Builder().setName(it).setImportant(true).setIcon(face(app, call.avatar, call.userId, it)).build() }
+
     /** Stays in the notification bar during a call: who it is, how long it takes, and a button to hang up. */
     fun ongoing(call: LiveCall, since: Long): Notification {
-        val who = Person.Builder().setName(call.name.ifEmpty { "Someone" }).setImportant(true).build()
+        val who = caller(call)
         val back = PendingIntent.getActivity(app, 8, Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(app, "ongoing").setSmallIcon(R.drawable.ic_phone_fill)
             .setStyle(NotificationCompat.CallStyle.forOngoingCall(who, act("decline", 0, call.id.toLong(), 0)))
@@ -175,6 +252,30 @@ class Alerts(private val app: Context) {
          */
         val PASS: String = java.util.UUID.randomUUID().toString()
     }
+}
+
+/** A picture from Telegram as a circle, as Android wants it for people. */
+private fun round(path: String): Bitmap? {
+    val from = BitmapFactory.decodeFile(path) ?: return null
+    val side = minOf(from.width, from.height)
+    val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = BitmapShader(from, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+    return createBitmap(side, side).also { Canvas(it).drawCircle(side / 2f, side / 2f, side / 2f, ink) }
+}
+
+/** The same picture as in the list of chats: the photo, or else the first letter on a colour. */
+private fun face(app: Context, path: String?, id: Long, name: String): IconCompat {
+    val picture = path?.let(::round) ?: createBitmap(160, 160).also {
+        val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = faceColor(id).toArgb() }
+        val paper = Canvas(it)
+        paper.drawCircle(80f, 80f, 80f, ink)
+        // A bare phone number has no letter to show.
+        if (name.trim().firstOrNull() == '+') ContextCompat.getDrawable(app, R.drawable.ic_user)?.mutate()?.apply { setTint(android.graphics.Color.WHITE); setBounds(43, 43, 117, 117); draw(paper) }
+        else {
+            ink.apply { color = android.graphics.Color.WHITE; textSize = 66f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD }
+            paper.drawText(name.initial(), 80f, 80f - (ink.ascent() + ink.descent()) / 2, ink)
+        }
+    }
+    return IconCompat.createWithBitmap(picture)
 }
 
 /** The buttons on a notification. */

@@ -307,12 +307,13 @@ class Store(private val app: Application) {
         val e = engines[slot] ?: return
         when (change) {
             is Change.Notify -> alerts.message(slot, change, pref("previews") == "1" && e.chat(change.chatId)?.secret == null, e.myName())
+            is Change.NotifyPhoto -> alerts.picture(slot, change)
             is Change.Unnotify -> alerts.clear(slot, change.chatId)
             is Change.Call -> e.liveCall()?.let { c ->
                 // A phone rings for one call at a time. The free one is answered in its own account.
                 if (live == null) switchTo(slot) else if (c.stage is CallStage.Incoming) e.endCall(c.id, 0, false)
             }
-            is Change.Login -> if (e.login() == Login.LoggedOut) forget(slot)
+            is Change.Login -> if (e.login() == Login.LoggedOut) { alerts.forget(slot); forget(slot) }
             is Change.Chats, is Change.Settings -> elsewhere++
             else -> {}
         }
@@ -440,6 +441,7 @@ class Store(private val app: Application) {
                 showNews(e)
                 if (login == Login.Ready && !demo) Stay.update(app, this)
                 if (login == Login.LoggedOut) {
+                    alerts.forget(account)
                     pages.clear()
                     open = null
                     Stay.update(app, this)
@@ -485,6 +487,7 @@ class Store(private val app: Application) {
             is Change.Web -> leaving = change.url
             is Change.CallSignal -> calling.signal(change.callId, change.data)
             is Change.Notify -> if (!front || open?.id != change.chatId) alerts.message(account, change, pref("previews") == "1" && e.chat(change.chatId)?.secret == null, if (accounts.size > 1) e.myName() else null)
+            is Change.NotifyPhoto -> alerts.picture(account, change)
             is Change.Unnotify -> alerts.clear(account, change.chatId)
         }
     }
@@ -657,6 +660,7 @@ class Store(private val app: Application) {
         }
         val go = {
             engine?.lockChat(c.id, !c.locked)
+            if (!c.locked) alerts.hide(account, c.id)
             problem = if (c.locked) "This chat opens like the others again" else "Locked. TeleLink asks who you are before it opens this chat"
         }
         if (demo) go() else knocking = Knock(go)
