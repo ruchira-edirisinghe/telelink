@@ -34,7 +34,7 @@ pub fn content(what: &Outgoing, how: &SendOptions) -> Value {
     if !how.emoji.is_empty() {
         match what {
             Outgoing::Text { text } if c["@type"] == "inputMessageText" => c["text"] = dressed(text, &how.emoji),
-            Outgoing::Photo { caption, .. } | Outgoing::Video { caption, .. } | Outgoing::File { caption, .. } => c["caption"] = dressed(caption, &how.emoji),
+            Outgoing::Photo { caption, .. } | Outgoing::Video { caption, .. } | Outgoing::File { caption, .. } | Outgoing::Audio { caption, .. } => c["caption"] = dressed(caption, &how.emoji),
             _ => {}
         }
     }
@@ -77,8 +77,8 @@ fn plain(what: &Outgoing) -> Value {
             "voice_note": {"@type": "inputVoiceNote", "voice_note": local(path), "duration": seconds,
                 "waveform": parse::base64(&parse::pack_waveform(waveform))}
         }),
-        Outgoing::Audio { path, title, artist, seconds } => json!({
-            "@type": "inputMessageAudio", "caption": formatted(""),
+        Outgoing::Audio { path, caption, title, artist, seconds } => json!({
+            "@type": "inputMessageAudio", "caption": formatted(caption),
             "audio": {"@type": "inputAudio", "audio": local(path), "duration": seconds, "title": title, "performer": artist}
         }),
         Outgoing::File { path, caption } => json!({
@@ -114,9 +114,10 @@ fn plain(what: &Outgoing) -> Value {
 
 /// What Telegram takes in one message, counted in UTF-16 as it does.
 const LETTERS: usize = 4096;
-const CAPTION: usize = 1024;
+/// Everyone may write this much under a picture.
+pub const CAPTION: usize = 1024;
 
-fn long(s: &str) -> usize {
+pub fn long(s: &str) -> usize {
     s.encode_utf16().count()
 }
 
@@ -145,10 +146,10 @@ fn parts(text: &str, most: usize) -> Vec<String> {
 
 /// The messages it takes to send this. A long text becomes several, and a long caption follows its picture as a
 /// text, so nothing that was written is refused and lost.
-pub fn fitting(mut what: Outgoing, how: &SendOptions) -> Vec<(Outgoing, SendOptions)> {
+pub fn fitting(mut what: Outgoing, how: &SendOptions, most: usize) -> Vec<(Outgoing, SendOptions)> {
     let words = match &mut what {
         Outgoing::Text { text } if long(text) > LETTERS => std::mem::take(text),
-        Outgoing::Photo { caption, .. } | Outgoing::Video { caption, .. } | Outgoing::File { caption, .. } if long(caption) > CAPTION => std::mem::take(caption),
+        Outgoing::Photo { caption, .. } | Outgoing::Video { caption, .. } | Outgoing::File { caption, .. } | Outgoing::Audio { caption, .. } if long(caption) > most => std::mem::take(caption),
         _ => return vec![(what, how.clone())],
     };
     let mut emoji = how.emoji.clone();
@@ -262,15 +263,15 @@ mod tests {
     #[test]
     fn a_long_text_becomes_several_messages() {
         let how = SendOptions { reply_to: 7, ..Default::default() };
-        assert_eq!(fitting(Outgoing::Text { text: "Hello".into() }, &how).len(), 1);
+        assert_eq!(fitting(Outgoing::Text { text: "Hello".into() }, &how, CAPTION).len(), 1);
         let text = "one two three ".repeat(900);
-        let all = fitting(Outgoing::Text { text: text.clone() }, &how);
+        let all = fitting(Outgoing::Text { text: text.clone() }, &how, CAPTION);
         assert_eq!((all.len(), all[0].1.reply_to, all[1].1.reply_to), (4, 7, 0));
         assert!(texts(&all).iter().all(|t| long(t) <= LETTERS && !t.starts_with(' ')));
         assert_eq!(texts(&all).join(" "), text.trim());
         // Without any gaps, and with letters that count twice.
         let faces = "😀".repeat(3000);
-        let all = fitting(Outgoing::Text { text: faces.clone() }, &how);
+        let all = fitting(Outgoing::Text { text: faces.clone() }, &how, CAPTION);
         assert_eq!(texts(&all).concat(), faces);
         assert!(texts(&all).iter().all(|t| long(t) <= LETTERS));
     }
@@ -315,8 +316,24 @@ mod tests {
     fn a_long_caption_follows_its_picture() {
         let words = "word ".repeat(400);
         let emoji = vec![CustomEmoji { id: 5, emoji: "🌊".into() }];
-        let all = fitting(Outgoing::File { path: "a".into(), caption: format!("{words}🌊") }, &SendOptions { emoji, ..Default::default() });
+        let all = fitting(Outgoing::File { path: "a".into(), caption: format!("{words}🌊") }, &SendOptions { emoji, ..Default::default() }, CAPTION);
         assert!(matches!(&all[0].0, Outgoing::File { caption, .. } if caption.is_empty()));
         assert_eq!((texts(&all).len(), all[1].1.emoji.len()), (1, 1));
+    }
+
+    #[test]
+    fn music_takes_its_caption_along() {
+        let song = Outgoing::Audio { path: "a.mp3".into(), caption: "🌊 for you".into(), title: "a".into(), artist: String::new(), seconds: 1 };
+        assert_eq!(content(&song, &SendOptions::default())["caption"]["text"], "🌊 for you");
+        let how = SendOptions { emoji: vec![CustomEmoji { id: 5, emoji: "🌊".into() }], ..Default::default() };
+        assert_eq!(content(&song, &how)["caption"]["entities"].as_array().map(Vec::len), Some(1));
+    }
+
+    #[test]
+    fn a_caption_may_be_longer_with_premium() {
+        let one = |n: usize| Outgoing::File { path: "a".into(), caption: "a".repeat(n) };
+        let count = |n, most| fitting(one(n), &SendOptions::default(), most).len();
+        assert_eq!((count(1024, CAPTION), count(1025, CAPTION)), (1, 2));
+        assert_eq!((count(1025, 2048), count(2049, 2048)), (1, 2));
     }
 }

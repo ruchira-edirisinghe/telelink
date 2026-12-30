@@ -491,7 +491,7 @@ impl Engine {
             return;
         }
         let thread = self.inner.topic(chat_id);
-        for (what, how) in outgoing::fitting(what, &how) {
+        for (what, how) in outgoing::fitting(what, &how, self.inner.caption_room()) {
             self.inner.ask("send", outgoing::request(chat_id, &thread, &what, &how));
             self.inner.leaves(chat_id, &what);
         }
@@ -2378,6 +2378,12 @@ impl Inner {
                 s.me = int(&v["id"]);
                 let (me, user) = (s.me, parse::user(v));
                 s.users.insert(me, user);
+            }
+            "updateOption" => {
+                if v["name"] == "message_caption_length_max" {
+                    s.caption = int(&v["value"]["value"]).max(0) as usize;
+                }
+                return None;
             }
             "updateUser" => {
                 let (id, small) = (int(&v["user"]["id"]), &v["user"]["profile_photo"]["small"]);

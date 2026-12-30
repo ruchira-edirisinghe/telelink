@@ -7,6 +7,7 @@
 - A right click on an open picture copies it, saves it or shows it in its folder
 - The window can be made as narrow as a single chat
 - The paperclip opens your gallery and your files right in TeleLink, on the phone with the camera in it. Several can be chosen at once
+- What you were writing becomes the caption when you add a photo, video or file. If you change your mind, it is back in the message field
 - Answer just a part of a message: mark it and choose **Quote and reply**
 - Select a part of a message on the phone: hold the message and choose **Select text**
 - Mention people in the caption of a photo, video or file: type @ and choose

@@ -1260,10 +1260,12 @@ impl TeleLink {
             let slash = chat.kind == ChatKind::Bot && !self.commands.is_empty();
             bar.on_mouse_down(MouseButton::Left, move |_, window, cx| draft.update(cx, |d, cx| d.focus(window, cx)))
                 .child(self.round("attach", "paperclip", "Attach", 44.).on_click(cx.listener(|this, _, window, cx| this.open_sheet(Sheet::Attach, window, cx))))
-                .child(div().flex_1().min_w_0().py(px(6.)).child(Textarea::new(&self.draft).appearance(false).on_paste({
+                .child(div().flex_1().min_w_0().py(px(6.)).map(|d| if self.lent() {
+                    d.px(px(12.)).text_color(p.muted).child("Message")
+                } else {
                     let this = cx.entity().downgrade();
-                    move |item, window, cx| this.update(cx, |this, cx| this.paste(item, window, cx)).unwrap_or(false)
-                })))
+                    d.child(Textarea::new(&self.draft).appearance(false).on_paste(move |item, window, cx| this.update(cx, |this, cx| this.paste(item, window, cx)).unwrap_or(false)))
+                }))
                 // One button at most next to the smiley, so there is room to write. In a group "/" is typed.
                 .when(slash && matches!(self.draft.read(cx).value().as_ref(), "" | "/"), |d| {
                     let on = !self.draft.read(cx).value().is_empty();
@@ -2082,6 +2084,22 @@ impl TeleLink {
         }
     }
 
+    /// What was written under files that were not sent is there to go on with.
+    fn give_back(&mut self, e: &Engine, to: i64, words: String, emoji: Vec<CustomEmoji>, here: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if here && self.open == Some(to) {
+            let field = if self.edit.is_some() { self.x.begun.clone() } else { self.draft.read(cx).value().to_string() };
+            let all = if field.trim().is_empty() { words } else { format!("{words}\n{field}") };
+            self.x.custom.extend(emoji);
+            return if self.edit.is_some() { self.x.begun = all } else { self.write(all, window, cx) };
+        }
+        let now = self.drafts.get(&to).filter(|_| here).cloned().unwrap_or_else(|| e.draft(to));
+        let all = if now.trim().is_empty() { words } else { format!("{words}\n{now}") };
+        if here {
+            self.drafts.insert(to, all.clone());
+        }
+        e.keep_draft(to, all);
+    }
+
     /// Asks for files and shows them before they are sent.
     pub fn choose_files(&mut self, whole: bool, window: &mut Window, cx: &mut Context<Self>) {
         let asked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Send".into()) });
@@ -2098,24 +2116,31 @@ impl TeleLink {
 
     pub fn send_files(&mut self, all: Vec<PathBuf>, caption: String, whole: bool, mut how: SendOptions, together: bool, window: &mut Window, cx: &mut Context<Self>) {
         // Another chat may be open by the time they are ready.
-        let Some(to) = self.open else { return };
-        let account = self.choices.now;
+        let (Some(to), Some(engine)) = (self.open, self.engine.clone()) else { return };
+        let (account, words) = (self.choices.now, caption.clone());
         (how.reply_to, how.quote) = (self.reply.take().map_or(0, |m| m.id), self.quote.take());
         cx.spawn_in(window, async move |this, cx| {
             let count = all.len();
             let made: Vec<Outgoing> = cx
                 .background_executor()
-                // The words go with the first one, as in other apps.
-                .spawn(async move { all.iter().enumerate().filter_map(|(i, f)| files::outgoing(f, if i == 0 { &caption } else { "" }, whole)).collect() })
+                // The words go with the first one that can be read, as in other apps.
+                .spawn(async move {
+                    let mut caption = caption.as_str();
+                    all.iter().filter_map(|f| files::outgoing(f, caption, whole).inspect(|_| caption = "")).collect()
+                })
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 if made.len() < count {
                     this.tell("Some files could not be read.", cx);
                 }
-                if this.choices.now == account {
-                    this.give_all(to, made, how, together);
-                } else {
+                let here = this.choices.now == account;
+                if !here {
                     this.tell("Nothing was sent, because you switched to another account.", cx);
+                }
+                if here && !made.is_empty() {
+                    this.give_all(to, made, how, together);
+                } else if !words.is_empty() {
+                    this.give_back(&engine, to, words, how.emoji, here, window, cx);
                 }
                 cx.notify();
             });

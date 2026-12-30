@@ -295,3 +295,25 @@ fn a_restart_never_swaps_pictures() {
     r.push(2, json!({"@type": "updateFile", "file": file(17, "b.jpg")}));
     r.until(2, "the photo", || shown(11).path.as_deref() == Some("b.jpg"));
 }
+
+#[test]
+fn a_caption_has_the_room_telegram_gives_and_its_draft_goes_with_it() {
+    let r = Rig::new();
+    let words = "a".repeat(1500);
+    let file = || Outgoing::File { path: "a".into(), caption: words.clone() };
+    r.push(1, auth("authorizationStateReady"));
+    r.push(1, chat(1, "A", "1", 0, json!({"@type": "chatTypePrivate", "user_id": 2})));
+    r.push(1, json!({"@type": "updateChatDraftMessage", "chat_id": 1, "positions": [],
+        "draft_message": {"@type": "draftMessage", "content": {"@type": "draftMessageContentText", "text": {"text": words}}}}));
+    r.until(2, "the draft", || r.engine.draft(1) == words);
+    assert!(r.engine.too_long_below(&words) && !r.engine.too_long_below(&words[..1024]));
+    r.engine.send(1, file(), SendOptions::default());
+    r.until(2, "a picture and a message", || r.count("sendMessage") == 2);
+    r.push(1, json!({"@type": "updateOption", "name": "message_caption_length_max", "value": {"@type": "optionValueInteger", "value": "2048"}}));
+    r.until(2, "Premium", || !r.engine.too_long_below(&words));
+    r.engine.send(1, file(), SendOptions::default());
+    r.until(2, "one message", || r.count("sendMessage") == 3);
+    r.engine.keep_draft(1, String::new());
+    assert_eq!(r.engine.draft(1), "");
+    r.until(2, "no draft anywhere", || r.sent.lock().unwrap().iter().any(|(_, v)| v["@type"] == "setChatDraftMessage" && v["draft_message"].is_null()));
+}

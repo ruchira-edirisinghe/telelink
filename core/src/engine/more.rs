@@ -312,6 +312,11 @@ impl Engine {
 
     // Messages
 
+    /// Whether this is more than Telegram takes under a picture. It is then sent as a message behind it.
+    pub fn too_long_below(&self, text: &str) -> bool {
+        outgoing::long(text.trim()) > self.inner.caption_room()
+    }
+
     /// Up to ten photos, videos or files that stay together. The first one carries the caption.
     pub fn send_album(&self, chat_id: i64, all: Vec<Outgoing>, mut how: SendOptions) {
         self.inner.unquoted(chat_id, &mut how);
@@ -331,7 +336,7 @@ impl Engine {
         // Words that are too long for a caption come after the pictures.
         let (mut all, mut words) = (all, vec![]);
         for one in &mut all {
-            let mut fits = outgoing::fitting(one.clone(), &how).into_iter();
+            let mut fits = outgoing::fitting(one.clone(), &how, self.inner.caption_room()).into_iter();
             if let Some((first, _)) = fits.next() {
                 *one = first;
             }
@@ -552,6 +557,13 @@ impl Inner {
                 user => me.emit(Change::Card { page: format!("person/{user}") }),
             }
         });
+    }
+
+    pub(super) fn caption_room(&self) -> usize {
+        match lock(&self.state).caption {
+            0 => outgoing::CAPTION,
+            most => most,
+        }
     }
 
     /// Where new messages of a chat go, as TDLib wants it.
