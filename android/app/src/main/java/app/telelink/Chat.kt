@@ -279,7 +279,10 @@ fun ChatScreen(store: Store, call: (Talk) -> Unit) {
         MessageMenu(store, menu, chat, { menu = null }, { reply = it; quote = null; edit = null }, { marking = it }, { edit = it; reply = null; quote = null }, { forward = listOf(it.id) }, { reported = it.id }, { picked += it.id }, { deleting = listOf(it.id) }) { words = it }
         DeleteSheet(store, chat, deleting, { picked.clear() }) { deleting = null }
         StickerSheet(store, reply?.id ?: 0, quote) { reply = null; quote = null }
-        MarkSheet(store, marking, chat.canSend && chat.secret == null, { marking = null }) { m, part -> reply = m; quote = part; edit = null }
+        MarkSheet(store, marking, chat.canSend && chat.secret == null, { marking = null }) { m, part ->
+            // The words of an album may belong to another picture than the one that stands for it. Telegram looks for them there.
+            reply = albums[m.album]?.takeIf { all -> all.any { it.id == m.id } }?.find { it.text.isNotBlank() } ?: m; quote = part; edit = null
+        }
         ReportSheet(store, chat.id, reported?.let(::listOf)) { reported = null }
         CallChoice(calling, chat, { calling = false }, call)
         ForwardSheet(store, forward, { picked.clear() }) { forward = null }
