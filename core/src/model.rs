@@ -826,7 +826,10 @@ pub enum Change {
     Web { url: String },
     /// Connection data for the call engine.
     CallSignal { call_id: i32, data: Vec<u8> },
-    Notify { chat_id: i64, message_id: i64, title: String, sender: String, text: String, silent: bool },
+    /// `who` wrote it. `photo` is the picture of the chat and `face` theirs, if they are on this device already.
+    Notify { chat_id: i64, message_id: i64, title: String, sender: String, text: String, silent: bool, who: i64, photo: Option<String>, face: Option<String> },
+    /// The pictures for a notification that came without one of them.
+    NotifyPhoto { chat_id: i64, message_id: i64, photo: Option<String>, face: Option<String> },
     /// The chat was read, here or on another device.
     Unnotify { chat_id: i64 },
 }

@@ -204,7 +204,7 @@ impl Engine {
 }
 
 impl Inner {
-    fn fetch(&self, file: i64, priority: i32) {
+    pub(super) fn fetch(&self, file: i64, priority: i32) {
         let new = {
             let mut s = lock(&self.state);
             s.files.get_mut(&file).is_some_and(|f| f.path.is_none() && !std::mem::replace(&mut f.active, true))

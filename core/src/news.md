@@ -6,6 +6,7 @@
 - Mark a part of a message with the mouse and copy it
 - A right click on an open picture copies it, saves it or shows it in its folder
 - The window can be made as narrow as a single chat
+- Notifications on the phone show the picture of the person or the group, also those of calls
 - The paperclip opens your gallery and your files right in TeleLink, on the phone with the camera in it. Several can be chosen at once
 - Answer just a part of a message: mark it and choose **Quote and reply**
 - Select a part of a message on the phone: hold the message and choose **Select text**
