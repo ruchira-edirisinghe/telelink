@@ -29,6 +29,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -377,7 +378,10 @@ private fun Segments(r: Setting, k: RowKind.Choice, pick: (String) -> Unit) = Co
         k.options.forEach { o ->
             val on = o.value == k.selected
             Box(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).selectable(on, role = Role.RadioButton) { pick(o.value) }.heightIn(min = 40.dp).padding(3.dp), Alignment.Center) {
-                Txt(o.label, size = 13, weight = FontWeight.SemiBold, color = if (on) look.onAccent else look.text, lines = 1)
+                // They share one line, so they grow less than the rest.
+                CompositionLocalProvider(LocalTextScale provides LocalTextScale.current.coerceAtMost(1.1f)) {
+                    Txt(o.label, size = 13, weight = FontWeight.SemiBold, color = if (on) look.onAccent else look.text, lines = 1)
+                }
             }
         }
     }
