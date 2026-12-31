@@ -256,7 +256,8 @@ impl TeleLink {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(self.t(13.))
+                    // They share one line, so they grow less than the rest.
+                    .text_size(px(13. * self.scale.min(1.1)))
                     .font_weight(FontWeight::SEMIBOLD)
                     .map(|d| if on { d.bg(p.accent).text_color(p.on_accent) } else { d.hover(|s| s.bg(alpha(p.muted, 0.14))) })
                     .child(o.label.clone())

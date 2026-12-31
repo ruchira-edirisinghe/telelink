@@ -1623,7 +1623,7 @@ impl TeleLink {
                             .min_w_0()
                             .child(div().text_size(px(if sub.is_some() { 22. } else if catching || stored { 26. } else { 30. })).line_height(px(38.)).font_weight(FontWeight::BOLD).truncate().child(title))
                             .when_some(note, |d, (name, text)| {
-                                d.child(div().flex().items_center().gap(px(6.)).text_size(self.t(13.)).text_color(p.muted).child(icon(name, p.muted, 15.)).child(text))
+                                d.child(div().flex().items_center().gap(px(6.)).text_size(self.t(13.)).text_color(p.muted).child(icon(name, p.muted, 15.)).child(div().min_w_0().truncate().child(text)))
                             }),
                     )
                     .child(picture),
