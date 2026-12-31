@@ -257,6 +257,15 @@ private fun SettingLine(store: Store, page: String, r: Setting, ask: (Pair<Strin
             Switch(k.on)
         }
         is RowKind.Link -> Line(icon(if (r.tint > 0u) r.icon + "-fill" else r.icon) ?: icon(r.icon), r.title, r.detail, tint = r.tint.toInt(), face = who, store = store) { lead(store, context, k.page) }
+        is RowKind.Action if r.id == "settings-save" -> {
+            val go = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { if (it != null) store.saveSettings(it) }
+            Line(icon(r.icon), r.title, r.detail, store = store) { store.pick { go.launch("TeleLink settings.json") } }
+        }
+        // Some file managers call it a text and some nothing at all, so every file can be picked.
+        is RowKind.Action if r.id == "settings-load" -> {
+            val go = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) store.loadSettings(it) }
+            Line(icon(r.icon), r.title, r.detail, store = store) { store.pick { go.launch(arrayOf("*/*")) } }
+        }
         is RowKind.Action -> Line(icon(r.icon), r.title, r.detail, k.danger, r.tint.toInt(), who, store) { if (k.confirm.isEmpty()) store.set(page, r.id, emptyList()) else ask(page to r) }
         is RowKind.Info -> Line(icon(r.icon), r.title, r.detail, face = who, store = store)
         else -> Line(icon(r.icon), r.title, r.detail, face = who, store = store) { ask(page to r) }

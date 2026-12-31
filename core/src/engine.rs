@@ -1,4 +1,5 @@
 mod bots;
+mod carry;
 pub(crate) mod doing;
 mod lively;
 mod media;
@@ -1345,10 +1346,14 @@ impl Inner {
     }
 
     fn keep_pref(&self, name: String, value: String) {
+        self.keep_prefs(Prefs::from([(name, value)]));
+    }
+
+    fn keep_prefs(&self, new: Prefs) {
         let c = &self.config;
         let saved = {
             let mut prefs = lock(&self.prefs);
-            prefs.insert(name, value);
+            prefs.extend(new);
             // Still held, so two accounts never write the file at the same time. Tests have no folder or key.
             if c.data_dir.is_empty() || c.key.is_empty() { Ok(()) } else { vault::save(&c.data_dir, &c.key, &prefs) }
         };

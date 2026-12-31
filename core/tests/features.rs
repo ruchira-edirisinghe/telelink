@@ -1228,3 +1228,55 @@ fn a_part_of_a_message_is_answered() {
     let q = r.wait("the second message", |r| r.sent.lock().unwrap().iter().find(|v| v["@type"] == "sendMessage" && v["chat_id"] == -900).cloned());
     assert_eq!((&q["reply_to"]["message_id"], &q["reply_to"]["quote"]), (&json!(4), &Value::Null));
 }
+
+#[test]
+fn a_settings_file_brings_the_same_settings_to_another_device() {
+    let (here, there) = (Rig::new(), Rig::new());
+    let set = |r: &Rig, name: &str, value: &str| r.engine.set_pref(name.into(), value.into());
+    for (name, value) in [("text", "115"), ("mode", "hours"), ("night-hours", "22-8"), ("get-photos-groups", "0"), ("heart", "🔥"), ("markdown", "0"), ("quick", r#"["On my way","Same"]"#)] {
+        set(&here, name, value);
+    }
+    let theme = here.engine.themes(true).last().unwrap().id.clone();
+    here.engine.set_theme(theme.clone());
+    set(&here, "mode", "hours");
+    // What protects a device, what only it has, and what is about chats stays behind.
+    for (name, value) in [("app-lock", "1"), ("no-capture", "1"), ("get-always", "42"), ("enter", "0"), ("wall/tg:1", "secret"), ("wallpaper", "file:C:/me.jpg")] {
+        set(&here, name, value);
+    }
+    let file = here.engine.settings_file();
+    for word in ["app-lock", "no-capture", "get-always", "enter", "secret", "me.jpg"] {
+        assert!(!file.contains(word), "{word} in {file}");
+    }
+
+    set(&there, "app-lock", "1");
+    set(&there, "wallpaper", "file:/mine.jpg");
+    set(&there, "quick", r#"["Mine","Same"]"#);
+    assert_eq!(there.engine.use_settings_file(file.clone()), "TeleLink now has the settings from the file");
+    let get = |name: &str| there.engine.pref(name.into());
+    for (name, value) in [("text", "115"), ("mode", "hours"), ("night-hours", "22-8"), ("get-photos-groups", "0"), ("heart", "🔥"), ("markdown", "0"), ("theme", &theme), ("app-lock", "1"), ("wallpaper", "file:/mine.jpg")] {
+        assert_eq!(get(name), value, "{name}");
+    }
+    assert_eq!(there.engine.quick_replies(), ["Mine", "Same", "On my way"]);
+    // A second time changes nothing.
+    there.engine.use_settings_file(file);
+    assert_eq!(there.engine.quick_replies().len(), 3);
+}
+
+#[test]
+fn a_settings_file_from_a_stranger_can_not_do_harm() {
+    let r = Rig::new();
+    let get = |name: &str| r.engine.pref(name.into());
+    for bad in ["", "no", "[]", r#"{"settings":{"text":"115"}}"#, r#"{"kind":"TeleLink settings"}"#, &"x".repeat(1 << 20)] {
+        assert!(r.engine.use_settings_file(bad.into()).ends_with("Nothing was changed."), "{}", &bad[..bad.len().min(40)]);
+    }
+    r.engine.set_pref("app-lock".into(), "1".into());
+    let said = r.engine.use_settings_file(
+        json!({"kind": "TeleLink settings", "settings": {
+            "app-lock": "0", "text": "9999", "theme": "sent:none", "wallpaper": "file:/etc/passwd", "update-file": "https://example.org/x.exe", "clock": 24, "font": "inter", "quick": ["", 5]
+        }})
+        .to_string(),
+    );
+    assert_eq!(said, "TeleLink now has the settings from the file, except 6 it does not know");
+    assert_eq!([get("app-lock"), get("text"), get("theme"), get("wallpaper"), get("clock"), get("font")], ["1", "100", "lagoon", "theme", "12", "inter"]);
+    assert!(r.engine.quick_replies().is_empty() && r.engine.update().is_none());
+}

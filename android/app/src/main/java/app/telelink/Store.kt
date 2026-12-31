@@ -916,6 +916,24 @@ class Store(private val app: Application) {
         } else engine?.setSetting(page, row, values)
     }
 
+    /** Not every device has an app for files. */
+    fun pick(go: () -> Unit) { if (runCatching(go).isFailure) problem = "This phone has no app for files." }
+    fun saveSettings(to: android.net.Uri) {
+        val text = engine?.settingsFile() ?: return
+        back.execute {
+            val ok = runCatching { app.contentResolver.openOutputStream(to, "wt")!!.use { it.write(text.toByteArray()) } }.isSuccess
+            main.post { problem = if (ok) "Saved. Open it in TeleLink on your other device: Settings, Settings file" else "The file could not be written there." }
+        }
+    }
+    fun loadSettings(from: android.net.Uri) = back.execute {
+        // Somebody may pick a film by mistake, so only the beginning is read.
+        val start = ByteArray(1 shl 20)
+        val text = runCatching {
+            app.contentResolver.openInputStream(from)!!.use { var n = 0; while (true) { val more = it.read(start, n, start.size - n); if (more <= 0) break; n += more }; String(start, 0, n) }
+        }.getOrNull()
+        main.post { problem = if (text == null) "The file could not be read." else engine?.useSettingsFile(text) }
+    }
+
     /** The terms and the privacy policy were accepted. */
     var agreed by mutableStateOf(prefs.getBoolean("agreed", false)); private set
     fun agree() { agreed = true; prefs.edit { putBoolean("agreed", true) } }
