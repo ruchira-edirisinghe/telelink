@@ -22,7 +22,16 @@ pub(crate) const WAITING: &str = "carried-ai";
 const HEAD: &[u8] = b"TeleLink assistants 1";
 /// How often the password is stirred, so that guessing it takes long. Builds for tests would wait for minutes.
 const ROUNDS: u32 = if cfg!(debug_assertions) { 2_000 } else { 600_000 };
-const SHORTEST: usize = 8;
+const SHORTEST: usize = 12;
+
+/// Whether a password takes long to guess: the file may get into the hands of others.
+fn strong(password: &str) -> bool {
+    let mut kinds: Vec<char> = password.chars().collect();
+    let long = kinds.len() >= SHORTEST;
+    kinds.sort_unstable();
+    kinds.dedup();
+    long && kinds.len() > 4 && !password.chars().all(|c| c.is_ascii_digit())
+}
 
 fn cipher(password: &str, salt: &[u8], rounds: u32) -> XChaCha20Poly1305 {
     let mut key = [0; 32];
@@ -123,13 +132,19 @@ impl Engine {
     /// Says the text of the file if the password will do, and otherwise what is wrong with it.
     pub fn settings_file_with(&self, assistants: String, password: String, again: String) -> Carried {
         let (password, again) = (password.trim(), again.trim());
-        if password.chars().count() < SHORTEST {
-            return Carried { good: false, said: format!("Use at least {SHORTEST} letters or numbers. The longer, the safer.") };
+        if !strong(password) {
+            return Carried { good: false, said: format!("Use at least {SHORTEST} letters and numbers, not only numbers. A few words are easy to remember.") };
         }
         if password != again {
             return Carried { good: false, said: "The two passwords are not the same.".into() };
         }
-        lock_up(password, &assistants).map(|locked| self.file(Some(locked))).ok_or_else(|| "The file could not be locked.".into()).into()
+        let Some(file) = lock_up(password, &assistants).map(|locked| self.file(Some(locked))) else {
+            return Carried { good: false, said: "The file could not be locked.".into() };
+        };
+        if file.len() > LARGEST {
+            return Carried { good: false, said: "The names and guides of your assistants are too long for this file. Shorten the guides, or take the rules over with their own file in Settings, AI assistants.".into() };
+        }
+        Carried { good: true, said: file }
     }
 
     /// Whether AI assistants from a file wait for its password.

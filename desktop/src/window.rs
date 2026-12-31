@@ -962,10 +962,13 @@ impl TeleLink {
     }
 
     pub fn tell(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.problem = Some(text.into());
+        let text = text.into();
+        // Long enough to read it.
+        let ms = 5000.max(text.chars().count() as u64 * 60);
+        self.problem = Some(text);
         self.problem_count += 1;
         let mine = self.problem_count;
-        self.later(5000, cx, move |this, _| {
+        self.later(ms, cx, move |this, _| {
             if this.problem_count == mine {
                 this.problem = None;
             }

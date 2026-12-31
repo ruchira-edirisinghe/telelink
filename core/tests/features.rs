@@ -1314,8 +1314,13 @@ fn a_settings_file_counts_before_the_first_start_too() {
 fn the_assistants_travel_only_behind_a_password() {
     let (here, there) = (Rig::new(), Rig::new());
     let with = |a: &str, b: &str| here.engine.settings_file_with("sk-ant-secret and the rules".into(), a.into(), b.into());
-    assert!(!with("short", "short").good && !with("long enough", "long enoug").good);
-    let file = with("long enough", " long enough").said;
+    for easy in ["short", "123456789012", "aaaaaaaaaaaaaa", "long enoug"] {
+        assert!(!with(easy, easy).good, "{easy}");
+    }
+    assert!(!with("long enough one", "long enough on").good);
+    // What could not be read again is not saved either.
+    assert!(!here.engine.settings_file_with("a".repeat(200_000), "long enough one".into(), "long enough one".into()).good);
+    let file = with("long enough one", " long enough one").said;
     assert!(!file.contains("sk-ant") && !here.engine.settings_file().contains("assistants"));
     let one_more = |r: &Rig| r.engine.settings_page("carry".into()).sections[0].title == "One more step";
 
@@ -1324,10 +1329,10 @@ fn the_assistants_travel_only_behind_a_password() {
     assert!(there.engine.assistants_wait() && one_more(&there));
     // What waits is not passed on, and a wrong password leaves it waiting.
     assert!(!there.engine.settings_file().contains("assistants"));
-    assert_eq!(there.engine.open_assistants("long enoughh".into()), None);
-    assert_eq!(there.engine.open_assistants("long enough ".into()).as_deref(), Some("sk-ant-secret and the rules"));
+    assert_eq!(there.engine.open_assistants("long enough onee".into()), None);
+    assert_eq!(there.engine.open_assistants("long enough one ".into()).as_deref(), Some("sk-ant-secret and the rules"));
     there.engine.forget_assistants();
-    assert!(!there.engine.assistants_wait() && !one_more(&there) && there.engine.open_assistants("long enough".into()).is_none());
+    assert!(!there.engine.assistants_wait() && !one_more(&there) && there.engine.open_assistants("long enough one".into()).is_none());
 
     // Nothing in a damaged file, or one that wants to keep the app busy, opens or crashes.
     let mut v: Value = serde_json::from_str(&file).unwrap();
@@ -1336,6 +1341,6 @@ fn the_assistants_travel_only_behind_a_password() {
     for bad in ["x".into(), "1.".into(), "1.AAAA".into(), format!("4294967295.{body}"), format!("0.{body}"), format!("7.{body}"), format!("{}A", &locked[..locked.len() - 1])] {
         v["assistants"] = bad.into();
         assert!(there.engine.use_settings_file(v.to_string()).good);
-        assert_eq!(there.engine.open_assistants("long enough".into()), None);
+        assert_eq!(there.engine.open_assistants("long enough one".into()), None);
     }
 }

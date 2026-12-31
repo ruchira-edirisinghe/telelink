@@ -671,7 +671,6 @@ struct Carry {
     server: String,
     server_key: String,
     server_rests: bool,
-    while_locked: bool,
     no_helper: bool,
     hidden: Vec<i64>,
     config: Value,
@@ -682,13 +681,20 @@ impl Service {
     pub fn pack(&self) -> String {
         let s = self.live().saved.clone();
         let config = serde_json::to_value(&s.config).unwrap_or_default();
-        serde_json::to_string(&Carry { key: s.key, model: s.model, server: s.server, server_key: s.server_key, server_rests: s.server_rests, while_locked: s.while_locked, no_helper: s.no_helper, hidden: s.hidden, config }).unwrap_or_default()
+        serde_json::to_string(&Carry { key: s.key, model: s.model, server: s.server, server_key: s.server_key, server_rests: s.server_rests, no_helper: s.no_helper, hidden: s.hidden, config }).unwrap_or_default()
     }
 
     /// Takes that over, and says what became of it. The assistants are off then: whoever turns them on should have
-    /// seen where the chats go.
+    /// seen where the chats go. Nothing that protects this device or its chats gets looser by it.
     pub fn unpack(&self, text: &str) -> Result<String, String> {
-        let from: Carry = serde_json::from_str(text).map_err(|_| "The AI assistants in the file could not be read.")?;
+        let mut from: Carry = serde_json::from_str(text).map_err(|_| "The AI assistants in the file could not be read.")?;
+        // A folder of Windows is none on a Mac or on Linux, and the other way round.
+        let mut foreign = 0;
+        if let Some(dirs) = from.config.pointer_mut("/files/protectedDirs").and_then(Value::as_array_mut) {
+            let all = dirs.len();
+            dirs.retain(|d| d.as_str().is_none_or(crate::files::is_folder_name));
+            foreign = all - dirs.len();
+        }
         let mut config = Config::read(&from.config.to_string())?;
         good_key(&from.key)?;
         good_server_key(&from.server_key)?;
@@ -702,6 +708,18 @@ impl Service {
                 config.files.protected_dirs.push(d.clone());
             }
         }
+        for list in [List::Blocked, List::RequireApproval] {
+            for r in s.config.rules.get(list) {
+                // A name may lead to somebody else in the file, the number does not.
+                let r = s.config.id_of(r).map_or_else(|| r.clone(), Ref::Id);
+                if !config.rules.get(list).iter().any(|n| *n == r || config.id_of(n).is_some_and(|id| Ref::Id(id) == r)) {
+                    config.rules.get_mut(list).push(r);
+                }
+            }
+        }
+        if s.config.default_policy == Policy::Block {
+            config.default_policy = Policy::Block;
+        }
         for id in from.hidden {
             if !s.hidden.contains(&id) {
                 s.hidden.push(id);
@@ -709,20 +727,31 @@ impl Service {
         }
         // Only the assistant in the phone app has a use for the key.
         let left = !from.key.is_empty() && !self.setup.phone;
-        if self.setup.phone && !from.key.is_empty() {
+        let new_key = self.setup.phone && !from.key.is_empty() && s.key != from.key;
+        if new_key {
             s.key = from.key;
         }
         if !server.is_empty() && !from.server_key.is_empty() {
             (s.server, s.server_key, s.server_rests) = (server, from.server_key, from.server_rests);
         }
-        (s.model, s.while_locked, s.no_helper, s.config, s.on) = (model(&from.model).into(), from.while_locked, from.no_helper, config, false);
+        (s.model, s.no_helper, s.config, s.on) = (model(&from.model).into(), from.no_helper, config, false);
+        let to = s.server.clone();
         self.keep(&mut l);
-        let mut said = "The AI assistants are taken over. They are off until you turn them on in Settings, AI assistants.".to_owned();
+        let mut said = "The AI assistants are taken over, with the names and rules from the file instead of those here. They are off until you turn them on in Settings, AI assistants.".to_owned();
+        if !to.is_empty() {
+            said += &format!(" What they read then goes to {to}, so turn them on only if you know that server.");
+        }
+        if new_key {
+            said += " The Claude key is the one from the file now.";
+        }
         if away {
             said += " Away replies are off too, or people would get two.";
         }
         if left {
             said += concat!(" The Claude key is only for the phone, so it is not on this ", pc!(), ".");
+        }
+        if foreign > 0 {
+            said += concat!(" Protected folders that can't be on this ", pc!(), " are left out.");
         }
         Ok(said)
     }
