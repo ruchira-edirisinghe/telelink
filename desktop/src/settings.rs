@@ -40,6 +40,38 @@ impl TeleLink {
         cx.notify();
     }
 
+    pub fn save_settings(&mut self, e: &Engine, window: &mut Window, cx: &mut Context<Self>) {
+        let text = e.settings_file();
+        let asked = cx.prompt_for_new_path(&crate::files::downloads(), Some("TeleLink settings.json"));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(to))) = asked.await else { return };
+            let said = std::fs::write(&to, text).map_or_else(|e| format!("It could not be saved: {e}"), |()| "Saved. Open it in TeleLink on your other device: Settings, Settings file".into());
+            let _ = this.update(cx, |this, cx| this.tell(said, cx));
+        })
+        .detach();
+    }
+
+    pub fn load_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let asked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Use these settings".into()) });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(all))) = asked.await else { return };
+            let Some(from) = all.into_iter().next() else { return };
+            // Somebody may pick a film by mistake, so only the beginning is read.
+            let mut text = Vec::new();
+            let read = std::fs::File::open(&from).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, 1 << 20), &mut text));
+            let _ = this.update_in(cx, |this, window, cx| {
+                let said = match (&this.engine, read) {
+                    (Some(e), Ok(_)) => e.use_settings_file(String::from_utf8_lossy(&text).into_owned()),
+                    (_, Err(e)) => format!("The file could not be read: {e}"),
+                    _ => return,
+                };
+                this.paint(window, cx);
+                this.tell(said, cx);
+            });
+        })
+        .detach();
+    }
+
     /// The rows of one part of a page, with its title and note.
     pub fn boxed(&self, page: &str, s: &Section, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let rows: Vec<AnyElement> = s.rows.iter().map(|r| self.setting_row(page, r, cx)).collect();

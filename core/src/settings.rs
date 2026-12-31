@@ -832,6 +832,12 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
             all.push(section("", "Once a day TeleLink asks GitHub for the newest version. Nothing about you or your chats is sent.", vec![toggle("pref/updates", "Tell me about new versions", "", on("updates"))]));
             all
         }),
+        "carry" => ("Settings file", vec![
+            section("", "The file has how TeleLink looks and behaves, and your quick replies. It has no chats, contacts, keys or passwords. To get it to your phone or computer, send it to yourself in Saved messages. App lock, and what only a phone or only a computer has, stay as they are.", vec![
+                action("settings-save", "Save my settings to a file", "", "download-simple", "", false),
+                action("settings-load", "Use the settings from a file", "", "file", "", false),
+            ]),
+        ]),
         "help" => ("Help and about", vec![
             section("", "To report a message, hold it and choose Report. To report a person, group or channel, open its profile.", vec![
                 link("open:https://telegram.org/faq", "Questions about Telegram", "", "question"),
@@ -881,6 +887,7 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
             ]),
             section("", "", s.premium().then(|| tinted(7, link("premium", "Telegram Premium", "Emoji status, name colour, no ads", "star"))).into_iter().chain([
                 tinted(1, link("updates", "Updates", crate::updates::known(prefs).map_or(format!("Version {}", crate::updates::MINE), |u| format!("Version {} is here", u.version)), "download-simple")),
+                tinted(5, link("carry", "Settings file", "The same settings on your other devices", "file")),
                 tinted(6, link("help", "Help and about", "", "question")),
                 tinted(8, action("log-out", "Log out", "", "sign-out", "Log out of this device? Your chats stay in Telegram's cloud. Secret chats are lost.", true)),
             ]).collect()),
@@ -1010,6 +1017,24 @@ const SCOPE_NAMES: [(&str, &str, &str); 3] = [("people", "Private chats", "user"
 const FONTS: [(&str, &str); 6] = [("onest", "Onest"), ("inter", "Inter"), ("nunito", "Nunito"), ("lora", "Lora"), ("atkinson", "Easy to read"), ("system", "System")];
 const SIZES: [(&str, &str); 5] = [("85", "Small"), ("100", "Normal"), ("115", "Large"), ("130", "Larger"), ("150", "Largest")];
 const REACTIONS: [(&str, &str); 6] = [("❤", "❤"), ("👍", "👍"), ("🔥", "🔥"), ("🎉", "🎉"), ("😁", "😁"), ("😢", "😢")];
+
+/// The settings that make sense on every device, each with the values it can have. App lock and what else protects a
+/// device are left out: a file must not turn them off.
+pub fn carried() -> BTreeMap<String, Vec<String>> {
+    const PAGES: [&str; 7] = ["look", "look-more", "chats", "notifications", "catch-up", "downloads", "updates"];
+    const OWN: [&str; 4] = ["enter", "background", "stay", "icon"];
+    // Some settings only show while another one is on.
+    let all = Prefs::from([("mode".into(), "hours".into()), ("catch-up".into(), "1".into())]);
+    PAGES.iter().flat_map(|p| page(p, &State::default(), &Cache::new(), &all).sections).flat_map(|s| s.rows).filter_map(|r| {
+        let name = r.id.strip_prefix("pref/").filter(|n| !OWN.contains(n))?;
+        let values = match r.kind {
+            RowKind::Toggle { .. } => vec!["0".into(), "1".into()],
+            RowKind::Choice { options, .. } => options.into_iter().map(|o| o.value).collect(),
+            _ => return None,
+        };
+        Some((name.to_owned(), values))
+    }).collect()
+}
 
 pub fn quick(p: &Prefs) -> Vec<String> {
     serde_json::from_str(&pref(p, "quick")).unwrap_or_default()

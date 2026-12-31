@@ -412,6 +412,11 @@ impl TeleLink {
     pub fn set_setting(&mut self, page: &str, id: &str, values: Vec<String>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         cx.notify();
         let Some(e) = self.engine.clone() else { return true };
+        match id {
+            "settings-save" => self.save_settings(&e, window, cx),
+            "settings-load" => self.load_settings(window, cx),
+            _ => {}
+        }
         if !is_ours(id) {
             e.set_setting(page.into(), id.into(), values);
             return true;
