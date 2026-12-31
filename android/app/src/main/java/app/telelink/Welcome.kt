@@ -240,7 +240,7 @@ fun Papers(by: String) {
             append(".")
         }
     }
-    BasicText(text, Modifier.padding(horizontal = 10.dp), TextStyle(color = look.muted, fontSize = 14.sp, lineHeight = 20.sp, fontFamily = type, textAlign = TextAlign.Center))
+    BasicText(text, Modifier.padding(horizontal = 10.dp), TextStyle(color = look.muted, fontSize = (14 * LocalTextScale.current).sp, lineHeight = (20 * LocalTextScale.current).sp, fontFamily = type, textAlign = TextAlign.Center))
 }
 
 @Composable

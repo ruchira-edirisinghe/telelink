@@ -1042,7 +1042,7 @@ impl TeleLink {
             )
             .when(mine, |d| {
                 let speed = if self.player.speed == 1.5 { "1.5x".into() } else { format!("{}x", self.player.speed as u32) };
-                d.child(self.tap(("speed", m.id as u64), "Playback speed").px(px(9.)).py(px(4.)).rounded_full().bg(alpha(quiet, 0.25)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(speed).on_click(cx.listener(|this, _, _, cx| {
+                d.child(self.tap(("speed", m.id as u64), "Playback speed").px(px(9.)).py(px(4.)).rounded_full().bg(alpha(quiet, 0.25)).text_size(self.t(13.)).font_weight(FontWeight::SEMIBOLD).child(speed).on_click(cx.listener(|this, _, _, cx| {
                     this.player.faster();
                     if let Some(e) = &this.engine {
                         e.set_pref("speed".into(), this.player.speed.to_string());
@@ -1264,7 +1264,7 @@ impl TeleLink {
                     d.px(px(12.)).text_color(p.muted).child("Message")
                 } else {
                     let this = cx.entity().downgrade();
-                    d.child(Textarea::new(&self.draft).appearance(false).on_paste(move |item, window, cx| this.update(cx, |this, cx| this.paste(item, window, cx)).unwrap_or(false)))
+                    d.child(Textarea::new(&self.draft).appearance(false).text_size(self.t(15.)).line_height(self.t(21.)).on_paste(move |item, window, cx| this.update(cx, |this, cx| this.paste(item, window, cx)).unwrap_or(false)))
                 }))
                 // One button at most next to the smiley, so there is room to write. In a group "/" is typed.
                 .when(slash && matches!(self.draft.read(cx).value().as_ref(), "" | "/"), |d| {
@@ -1759,7 +1759,7 @@ impl TeleLink {
                 .flex_col()
                 .items_center()
                 .gap(px(5.))
-                .text_size(px(12.))
+                .text_size(self.snug(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .child(icon(picture, p.accent, 21.))
                 .child(text)
@@ -1930,7 +1930,7 @@ impl TeleLink {
                                 .rounded_full()
                                 .bg(if on { p.accent } else { p.card })
                                 .text_color(if on { p.on_accent } else { p.text })
-                                .text_size(px(13.))
+                                .text_size(self.t(13.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(name)
                                 .on_click(cx.listener(move |this, _, _, cx| {

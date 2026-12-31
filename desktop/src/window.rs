@@ -1329,6 +1329,11 @@ impl TeleLink {
         px(size * self.scale)
     }
 
+    /// The same where there is little room, such as under the pictures of the bar at the bottom.
+    pub fn snug(&self, size: f32) -> Pixels {
+        px(size * self.scale.min(1.2))
+    }
+
     /// Something to press, with a name for people who cannot see it.
     pub fn tap(&self, id: impl Into<ElementId>, label: impl Into<SharedString>) -> Tap {
         let motion = self.motion;
@@ -1436,7 +1441,7 @@ impl TeleLink {
             .items_center()
             .gap(px(6.))
             .children(picture.map(|n| icon(n, self.p.muted, 17.)))
-            .child(div().flex_1().min_w_0().child(Input::new(state).appearance(false)))
+            .child(div().flex_1().min_w_0().child(Input::new(state).appearance(false).text_size(self.t(15.)).line_height(self.t(21.))))
             .children(picture.and_then(|_| self.eraser(state, cx)))
     }
 
@@ -1618,7 +1623,7 @@ impl TeleLink {
                             .min_w_0()
                             .child(div().text_size(px(if sub.is_some() { 22. } else if catching || stored { 26. } else { 30. })).line_height(px(38.)).font_weight(FontWeight::BOLD).truncate().child(title))
                             .when_some(note, |d, (name, text)| {
-                                d.child(div().flex().items_center().gap(px(6.)).text_size(px(13.)).text_color(p.muted).child(icon(name, p.muted, 15.)).child(text))
+                                d.child(div().flex().items_center().gap(px(6.)).text_size(self.t(13.)).text_color(p.muted).child(icon(name, p.muted, 15.)).child(text))
                             }),
                     )
                     .child(picture),
@@ -1713,7 +1718,7 @@ impl TeleLink {
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .text_size(px(13.))
+                        .text_size(self.t(13.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .map(|d| if on { d.bg(p.accent).text_color(p.on_accent) } else { d.hover(|s| s.bg(alpha(p.muted, 0.16))) })
                         .children(dot.filter(|_| !on).map(|c| div().size(px(8.)).rounded_full().bg(c)))
@@ -1754,7 +1759,7 @@ impl TeleLink {
                     .items_center()
                     .justify_center()
                     .gap(px(2.))
-                    .text_size(px(11.))
+                    .text_size(self.snug(11.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(ink)
                     .map(|d| if on { d.bg(alpha(p.accent, 0.16)) } else { d.hover(|s| s.bg(alpha(p.muted, 0.12))) })
@@ -1790,7 +1795,7 @@ impl TeleLink {
                 .flex_none()
                 .items_center()
                 .gap(px(4.))
-                .child(div().max_w(px(80.)).truncate().px(px(8.)).py(px(1.)).rounded_full().bg(alpha(ink, 0.15)).text_color(ink).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(first.name.clone()))
+                .child(div().max_w(px(80.)).truncate().px(px(8.)).py(px(1.)).rounded_full().bg(alpha(ink, 0.15)).text_color(ink).text_size(self.t(12.)).font_weight(FontWeight::SEMIBOLD).child(first.name.clone()))
                 .children(tags.iter().skip(1).take(4).map(|t| div().size(px(8.)).rounded_full().bg(tag_ink(&self.p, t.color)))),
         )
     }
@@ -1980,7 +1985,7 @@ impl TeleLink {
                     .bg(p.on_mine)
                     .hover(|s| s.opacity(0.85))
                     .text_color(p.mine)
-                    .text_size(px(14.))
+                    .text_size(self.t(14.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Catch up")
                     .on_click(cx.listener(move |this, _, window, cx| {

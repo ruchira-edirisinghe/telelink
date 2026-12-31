@@ -398,7 +398,7 @@ impl TeleLink {
                 .flex_col()
                 .items_center()
                 .gap(px(3.))
-                .text_size(px(12.))
+                .text_size(self.snug(12.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(ink)
                 .child(icon(picture, ink, 21.))

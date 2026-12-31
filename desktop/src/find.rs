@@ -204,7 +204,7 @@ impl TeleLink {
             .gap(px(6.))
             .pl(px(8.))
             .child(icon("magnifying-glass", p.muted, 18.))
-            .child(div().flex_1().min_w_0().child(Input::new(&self.finder).appearance(false)))
+            .child(div().flex_1().min_w_0().child(Input::new(&self.finder).appearance(false).text_size(self.t(15.)).line_height(self.t(21.))))
             .child(self.round("find-close", "x", "Close the search", 36.).on_click(cx.listener(|this, _, _, cx| {
                 this.stop_finding();
                 cx.notify();
