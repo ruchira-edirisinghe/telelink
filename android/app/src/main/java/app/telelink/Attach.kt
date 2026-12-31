@@ -51,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -204,9 +205,10 @@ private fun Tile(context: Context, s: Shot, number: Int, modifier: Modifier, pic
 
 /** What the camera sees, as long as it may be used. */
 @Composable
-private fun Lens(context: Context, modifier: Modifier, tap: () -> Unit) = Box(modifier.background(Color.Black).clickable(role = Role.Button, onClickLabel = "Take a photo", onClick = tap)) {
-    val may = remember { allowed(context, Manifest.permission.CAMERA) }
-    if (may) Camera(false, null)
+private fun Lens(context: Context, modifier: Modifier, tap: () -> Unit) = Box(modifier.clipToBounds().background(Color.Black).clickable(role = Role.Button, onClickLabel = "Take a photo", onClick = tap)) {
+    var may by remember { mutableStateOf(allowed(context, Manifest.permission.CAMERA)) }
+    // Without the live picture a photo can still be taken.
+    if (may) Camera(false, null) { may = false }
     Box(Modifier.align(if (may) Alignment.TopEnd else Alignment.Center).padding(10.dp)) { Icon(R.drawable.ic_camera, "Camera", Color.White, if (may) 26.dp else 34.dp) }
 }
 
