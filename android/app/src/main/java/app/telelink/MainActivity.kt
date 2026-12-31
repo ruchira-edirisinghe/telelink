@@ -234,12 +234,12 @@ fun TeleLink(store: Store, answer: Boolean, answered: () -> Unit) {
         AnimatedVisibility(talk != null, enter = fadeIn() + slideInVertically { it / 6 }, exit = fadeOut() + slideOutVertically { it / 6 }) {
             var last by remember { mutableStateOf(talk) }
             if (talk != null) last = talk
-            last?.let { CallScreen(it) { talk = null } }
+            last?.let { CallScreen(it, problem = { p -> store.problem = p }) { talk = null } }
         }
         BackHandler(talk != null) { talk = null }
         store.live?.let { c ->
             if (c.stage is CallStage.Incoming) Ringing(c, { store.calling.end() }, accept)
-            else CallScreen(Talk(c.userId, c.name, c.avatar, false, c.video, c.userId), store.calling, c.emoji) { store.calling.end() }
+            else CallScreen(Talk(c.userId, c.name, c.avatar, false, c.video, c.userId), store.calling, c.emoji, { store.problem = it }) { store.calling.end() }
         }
         Problem(store)
     }

@@ -3,6 +3,7 @@ package app.telelink
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
+import android.util.Log
 import android.view.WindowManager
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
@@ -96,6 +97,7 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -111,7 +113,7 @@ private class Flying(val id: Int, val icon: Int, val color: Color, val x: Float,
 
 /** The call screen. Without `live` it is only a preview, where just this phone's own camera works. */
 @Composable
-fun CallScreen(talk: Talk, live: CallEngine? = null, emoji: List<String> = emptyList(), end: () -> Unit) {
+fun CallScreen(talk: Talk, live: CallEngine? = null, emoji: List<String> = emptyList(), problem: (String) -> Unit, end: () -> Unit) {
     val context = LocalContext.current
     val behind = rememberLayerBackdrop()
     var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
@@ -178,7 +180,12 @@ fun CallScreen(talk: Talk, live: CallEngine? = null, emoji: List<String> = empty
                         }
                     }
                 }
-                if (camera && granted) SelfView(maxWidth.value, maxHeight.value, front, bars, with(LocalDensity.current) { below.toDp().value }, live) { front = !front }
+                if (camera && granted) SelfView(maxWidth.value, maxHeight.value, front, bars, with(LocalDensity.current) { below.toDp().value }, live, {
+                    show(false)
+                    // The next try takes the other camera.
+                    front = !front
+                    problem("The camera could not be started. The call goes on without it.")
+                }) { front = !front }
                 Column(
                     Modifier.align(Alignment.BottomCenter).onSizeChanged { below = it.height }.navigationBarsPadding().padding(14.dp).fillMaxWidth(),
                     Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally,
@@ -326,7 +333,7 @@ private fun Fly(f: Flying, width: Float, height: Float, done: () -> Unit) {
 
 /** Your own picture. It can be thrown to any corner and lands in the one it was heading for. */
 @Composable
-private fun SelfView(width: Float, height: Float, front: Boolean, bars: Boolean, below: Float, live: CallEngine?, flip: () -> Unit) {
+private fun SelfView(width: Float, height: Float, front: Boolean, bars: Boolean, below: Float, live: CallEngine?, lost: () -> Unit, flip: () -> Unit) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val w = 112f
@@ -364,7 +371,7 @@ private fun SelfView(width: Float, height: Float, front: Boolean, bars: Boolean,
                 }
             },
     ) {
-        Camera(front, live)
+        Camera(front, live, lost)
         Box(
             Modifier.align(Alignment.BottomEnd).padding(4.dp).size(48.dp).clickable(role = Role.Button, onClick = flip)
                 .semantics { contentDescription = "Switch camera" },
@@ -373,8 +380,9 @@ private fun SelfView(width: Float, height: Float, front: Boolean, bars: Boolean,
     }
 }
 
+/** What a camera sees. `lost` is told when it can't be started. */
 @Composable
-internal fun Camera(front: Boolean, live: CallEngine?) {
+internal fun Camera(front: Boolean, live: CallEngine?, lost: () -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val view = remember {
@@ -395,12 +403,20 @@ internal fun Camera(front: Boolean, live: CallEngine?) {
         }
     }
     LaunchedEffect(front) {
-        val p = ProcessCameraProvider.awaitInstance(context)
-        provider = p
-        val want = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
-        val use = if (p.hasCamera(want)) want else p.availableCameraInfos.firstOrNull()?.cameraSelector ?: return@LaunchedEffect
-        p.unbindAll()
-        if (live != null) p.bindToLifecycle(owner, use, preview, frames) else p.bindToLifecycle(owner, use, preview)
+        try {
+            val p = ProcessCameraProvider.awaitInstance(context)
+            provider = p
+            val want = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+            val use = if (p.hasCamera(want)) want else p.availableCameraInfos.firstOrNull()?.cameraSelector ?: return@LaunchedEffect lost()
+            p.unbindAll()
+            if (live != null) p.bindToLifecycle(owner, use, preview, frames) else p.bindToLifecycle(owner, use, preview)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // A new Android can have cameras that CameraX does not know yet.
+            Log.w("TeleLink", "The camera could not be started", e)
+            lost()
+        }
     }
     DisposableEffect(Unit) { onDispose { provider?.unbindAll(); thread.shutdown() } }
     AndroidView({ view }, Modifier.fillMaxSize())

@@ -26,6 +26,7 @@
 - There is more room to tap and write a message; "/" has a button only in chats with bots, and on the phone the paperclip is in the field
 - On the phone, a message you swiped to answer could stay at the side
 - After the connection was lost, photos and stickers could show a wrong picture
+- On phones with Android 17, TeleLink could close by itself when the camera was turned on in a call
 - On a Mac, closing the window was reported as a crash
 - The button for a new version only opened a browser, where the download often did not finish or could not be started
 - What you had begun to write in the open chat was lost when you closed the window
