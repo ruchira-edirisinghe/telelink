@@ -278,7 +278,7 @@ private fun Problem(store: Store) {
     store.problem?.let { text = it }
     LaunchedEffect(store.problem) {
         if (store.problem == null) return@LaunchedEffect
-        delay(5000)
+        delay(maxOf(5000L, store.problem.orEmpty().length * 60L)) // long enough to read it
         store.problem = null
     }
     AnimatedVisibility(store.problem != null, enter = slideInVertically(spring(.62f, Spring.StiffnessMediumLow)) { -it / 5 } + fadeIn(), exit = slideOutVertically { -it / 5 } + fadeOut()) { Box(Modifier.fillMaxSize().statusBarsPadding().padding(14.dp), Alignment.TopCenter) {

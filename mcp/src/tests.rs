@@ -1,5 +1,6 @@
 //! The whole way of a request, with a made-up account in place of Telegram.
 
+use crate::config::{Policy, Ref};
 use crate::link::{Client, Host, respond};
 use crate::sample::Sample;
 use crate::service::{Note, Service, Setup, Telegram};
@@ -443,6 +444,31 @@ fn assistants_go_over_to_another_device() {
     back.s.unpack(&none.to_string()).unwrap();
     let kept = back.s.live().saved.clone();
     assert_eq!((kept.key.as_str(), kept.server.is_empty()), (key, false));
+
+    // What is guarded on this device stays guarded, also when a name leads to somebody else in the file.
+    let guarded = Rig::new("carry-to-a-guarded-pc");
+    guarded.set("ai-names", &["11", "12"]);
+    {
+        let mut l = guarded.s.live();
+        let names: Vec<String> = l.saved.config.chats.keys().cloned().collect();
+        let of = |id: i64| Ref::Name(names.iter().find(|n| l.saved.config.chats[*n].id == id).unwrap().clone());
+        let (blocked, asks) = (of(11), of(12));
+        l.saved.config.rules.blocked = vec![blocked];
+        l.saved.config.rules.require_approval = vec![asks, Ref::Id(77)];
+        l.saved.config.default_policy = Policy::Block;
+        l.saved.while_locked = false;
+    }
+    let mut free: Value = serde_json::from_str(&out).unwrap();
+    free["while_locked"] = true.into();
+    free["config"]["rules"] = json!({"autoSend": [11, 12, 77], "requireApproval": [77]});
+    let elsewhere = if cfg!(windows) { "/private" } else { r"C:\Private" };
+    free["config"]["files"] = json!({"protectedDirs": [elsewhere, "~/keys"]});
+    let said = guarded.s.unpack(&free.to_string()).unwrap();
+    let now = guarded.s.live().saved.clone();
+    assert_eq!((now.config.rules.blocked, now.config.rules.require_approval), (vec![Ref::Id(11)], vec![Ref::Id(77), Ref::Id(12)]));
+    assert!(now.config.default_policy == Policy::Block && !now.while_locked);
+    assert_eq!(now.config.files.protected_dirs, ["~/keys"]);
+    assert!(said.contains("https://claude.example.org") && said.contains("folders"), "{said}");
 
     let before = pc.s.live().saved.clone();
     for (name, bad) in [("server", json!("http://example.org")), ("server_key", json!("sk-ant-api03-abcdefghijklmnop")), ("key", json!("sk-ant-admin01-abcdefghijklmnop")), ("config", json!([]))] {
