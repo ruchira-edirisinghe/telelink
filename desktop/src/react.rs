@@ -174,7 +174,7 @@ impl TeleLink {
                 .rounded_full()
                 .bg(alpha(if on { p.accent } else { p.muted }, if on { 0.22 } else { 0.12 }))
                 .text_color(if on { p.accent } else { p.text })
-                .text_size(px(13.))
+                .text_size(self.t(13.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(name)
                 .on_click(cx.listener(move |this, _, _, cx| {

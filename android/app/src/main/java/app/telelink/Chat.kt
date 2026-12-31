@@ -663,16 +663,18 @@ private fun MarkSheet(store: Store, m: MessageRow?, quotes: Boolean, close: () -
         val (ink, light) = with(look) { android.graphics.Color.argb(1f, text.red, text.green, text.blue) to android.graphics.Color.argb(.3f, accent.red, accent.green, accent.blue) }
         val face = androidx.compose.ui.platform.LocalFontFamilyResolver.current.resolve(type).value as? android.graphics.Typeface
         val tall = with(androidx.compose.ui.platform.LocalDensity.current) { 300.dp.roundToPx() }
+        val big = 17 * LocalTextScale.current
         SheetTitle("Select text")
         Txt("Hold a word, then drag the handles.", Modifier.padding(horizontal = 6.dp), 14, color = look.muted)
         androidx.compose.ui.viewinterop.AndroidView(
-            { context -> Markable(context).apply { setTextIsSelectable(true); textSize = 17f; setLineSpacing(0f, 1.15f); maxHeight = tall } },
+            { context -> Markable(context).apply { setTextIsSelectable(true); setLineSpacing(0f, 1.15f); maxHeight = tall } },
             Modifier.padding(vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(look.muted.copy(alpha = .13f)).padding(16.dp, 12.dp),
         ) { view ->
             view.told = { from, to -> part = maxOf(from, 0) to maxOf(to, 0) }
             view.setTextColor(ink)
             view.highlightColor = light
             view.typeface = face
+            view.textSize = big
             if (view.text.toString() != it.text) view.text = it.text
         }
         val (from, to) = part

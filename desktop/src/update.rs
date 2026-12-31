@@ -273,7 +273,7 @@ impl TeleLink {
             .rounded_full()
             .map(|d| if busy.is_some() { d.bg(crate::style::alpha(p.accent, 0.18)) } else { d.bg(p.own()).hover(|s| s.opacity(0.85)).text_color(p.on_mine) })
             .children(busy.map(|n| div().absolute().left_0().top_0().bottom_0().w(relative(f32::from(n) / 100.)).bg(crate::style::alpha(p.accent, 0.3))))
-            .text_size(px(14.))
+            .text_size(self.t(14.))
             .font_weight(FontWeight::SEMIBOLD)
             .child(div().relative().child(says))
             .on_click(cx.listener(|this, _, _, cx| {

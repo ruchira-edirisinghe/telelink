@@ -148,7 +148,7 @@ impl TeleLink {
                 .items_center()
                 .justify_center()
                 .gap(px(7.))
-                .text_size(px(13.))
+                .text_size(self.t(13.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(if on { p.on_accent } else { p.muted })
                 .when(on, |d| d.bg(p.accent))
@@ -439,7 +439,7 @@ impl TeleLink {
                             .flex_1()
                             .min_w_0()
                             .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(s.title.clone()))
-                            .child(div().text_size(px(13.)).text_color(p.muted).child(stickers_in(s.count))),
+                            .child(div().text_size(self.t(13.)).text_color(p.muted).child(stickers_in(s.count))),
                     )
                     .children(s.stickers.iter().take(3).map(|s| {
                         let reel = if s.format == "webp" { None } else { self.reel(s, 42., false, p.text) };
@@ -604,7 +604,7 @@ impl TeleLink {
                 .rounded_full()
                 .bg(alpha(if on { p.accent } else { p.muted }, if on { 0.22 } else { 0.12 }))
                 .text_color(if on { p.accent } else { p.text })
-                .text_size(px(13.))
+                .text_size(self.t(13.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(name)
                 .on_click(cx.listener(move |this, _, _, cx| {

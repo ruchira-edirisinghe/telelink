@@ -450,7 +450,7 @@ impl TeleLink {
 
     pub fn form_field(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(f) = self.fields.get(i) else { return div().into_any_element() };
-        div().flex_none().mx(px(6.)).my(px(3.)).h(px(44.)).px(px(12.)).rounded(px(16.)).bg(alpha(self.p.muted, 0.14)).flex().items_center().gap(px(6.)).child(div().flex_1().min_w_0().child(Input::new(f).appearance(false))).children(self.eraser(f, cx)).into_any_element()
+        div().flex_none().mx(px(6.)).my(px(3.)).h(px(44.)).px(px(12.)).rounded(px(16.)).bg(alpha(self.p.muted, 0.14)).flex().items_center().gap(px(6.)).child(div().flex_1().min_w_0().child(Input::new(f).appearance(false).text_size(self.t(15.)).line_height(self.t(21.)))).children(self.eraser(f, cx)).into_any_element()
     }
 
     /// The words under files. Usually it is the message field itself, so nothing gets lost on the way there and back.
@@ -458,7 +458,7 @@ impl TeleLink {
         if !self.lent() {
             return self.form_field(0, cx);
         }
-        div().flex_none().mx(px(6.)).my(px(3.)).min_h(px(44.)).px(px(12.)).py(px(6.)).rounded(px(16.)).bg(alpha(self.p.muted, 0.14)).flex().items_center().child(div().flex_1().min_w_0().child(Textarea::new(&self.draft).appearance(false))).into_any_element()
+        div().flex_none().mx(px(6.)).my(px(3.)).min_h(px(44.)).px(px(12.)).py(px(6.)).rounded(px(16.)).bg(alpha(self.p.muted, 0.14)).flex().items_center().child(div().flex_1().min_w_0().child(Textarea::new(&self.draft).appearance(false).text_size(self.t(15.)).line_height(self.t(21.)))).into_any_element()
     }
 
     fn go_button(&self, text: impl Into<SharedString>, cx: &mut Context<Self>) -> AnyElement {
@@ -919,7 +919,7 @@ impl TeleLink {
                                     .justify_center()
                                     .gap(px(7.))
                                     .child(icon("file-fill", p.accent, 32.))
-                                    .child(div().w_full().text_center().truncate().text_size(px(12.)).child(name))
+                                    .child(div().w_full().text_center().truncate().text_size(self.snug(12.)).child(name))
                                     .into_any_element()
                             }
                         }))
@@ -1198,7 +1198,7 @@ impl TeleLink {
                         .flex_col()
                         .items_center()
                         .gap(px(6.))
-                        .text_size(px(12.))
+                        .text_size(self.snug(12.))
                         .font_weight(FontWeight::MEDIUM)
                         .child(div().size(px(46.)).rounded_full().bg(alpha(p.accent, 0.16)).flex().items_center().justify_center().child(icon(picture, p.accent, 21.)))
                         .child(name)

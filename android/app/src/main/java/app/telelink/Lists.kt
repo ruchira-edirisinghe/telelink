@@ -158,7 +158,7 @@ fun Field(
         if (icon != null) Icon(icon, null, look.muted, 20.dp)
         BasicTextField(
             value, change, Modifier.weight(1f).semantics { contentDescription = hint },
-            textStyle = TextStyle(color = look.text, fontSize = 16.sp, lineHeight = 21.sp, fontFamily = type),
+            textStyle = TextStyle(color = look.text, fontSize = (16 * LocalTextScale.current).sp, lineHeight = (21 * LocalTextScale.current).sp, fontFamily = type),
             singleLine = lines == 1, maxLines = lines, keyboardOptions = keyboard, visualTransformation = hide,
             cursorBrush = SolidColor(look.accent),
         ) { inner ->
@@ -184,7 +184,7 @@ fun Field(
         if (icon != null) Icon(icon, null, look.muted, 20.dp)
         BasicTextField(
             value, change, Modifier.weight(1f).semantics { contentDescription = hint },
-            textStyle = TextStyle(color = look.text, fontSize = 16.sp, lineHeight = 21.sp, fontFamily = type),
+            textStyle = TextStyle(color = look.text, fontSize = (16 * LocalTextScale.current).sp, lineHeight = (21 * LocalTextScale.current).sp, fontFamily = type),
             singleLine = lines == 1, maxLines = lines, keyboardOptions = keyboard, keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { send() }),
             cursorBrush = SolidColor(look.accent),
         ) { inner ->

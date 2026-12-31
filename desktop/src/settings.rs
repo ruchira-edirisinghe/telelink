@@ -619,7 +619,7 @@ impl TeleLink {
                         .when(on, |d| d.child(self.chosen(&p))),
                 ),
             )
-            .child(div().text_size(px(13.)).when(on, |d| d.font_weight(FontWeight::BOLD)).child(t.name.clone()))
+            .child(div().text_size(self.t(13.)).when(on, |d| d.font_weight(FontWeight::BOLD)).child(t.name.clone()))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(e) = &this.engine {
                     e.set_theme(id.clone());
@@ -709,7 +709,7 @@ impl TeleLink {
                     })
                     .when(!name.is_empty(), |d| {
                         d.child(
-                            div().absolute().bottom(px(6.)).left_0().right_0().flex().justify_center().child(div().px(px(8.)).py(px(3.)).rounded_full().bg(p.solid).text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).child(name)),
+                            div().absolute().bottom(px(6.)).left_0().right_0().flex().justify_center().child(div().px(px(8.)).py(px(3.)).rounded_full().bg(p.solid).text_size(self.snug(11.)).font_weight(FontWeight::SEMIBOLD).child(name)),
                         )
                     })
                     .when(on, |d| d.child(self.chosen(&p)))
