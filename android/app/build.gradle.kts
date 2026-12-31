@@ -17,8 +17,8 @@ android {
         applicationId = "app.telelink"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.2.1"
+        versionCode = 9
+        versionName = "0.2.2"
         // Google Play brings its own updates and does not allow an app to install others.
         val forPlay = gradle.startParameter.taskNames.any { it.contains("bundle", ignoreCase = true) }
         manifestPlaceholders["newVersions"] = "android.permission." + if (forPlay) "INTERNET" else "REQUEST_INSTALL_PACKAGES"
