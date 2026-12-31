@@ -219,16 +219,20 @@ mod system {
 #[cfg(target_os = "macos")]
 mod system {
     use crate::alert;
+    use block2::RcBlock;
+    use futures::StreamExt;
+    use futures::channel::mpsc::{UnboundedReceiver, unbounded};
     use gpui_kit::{App, AsyncApp, Window};
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyObject, NSObject};
+    use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
     use objc2::{AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
     use objc2_app_kit::{
         NSApplication, NSEventMask, NSEventModifierFlags, NSEventType, NSImage, NSMenu, NSMenuItem, NSSquareStatusItemLength, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
-        NSWindowStyleMask,
+        NSWindow, NSWindowDidExitFullScreenNotification, NSWindowStyleMask,
     };
-    use objc2_foundation::{NSData, NSSize, ns_string};
+    use objc2_foundation::{NSData, NSNotification, NSNotificationCenter, NSSize, ns_string};
     use std::cell::RefCell;
+    use std::ptr::NonNull;
     use std::time::Duration;
 
     thread_local! {
@@ -337,19 +341,36 @@ mod system {
         ICON.set(Some((item, hand)));
     }
 
+    /// Hears when the window has left full screen. Its style says so when the way out only begins, and macOS shows a
+    /// window again that is hidden before the end of it.
+    fn left(w: &NSWindow) -> (UnboundedReceiver<()>, Retained<ProtocolObject<dyn NSObjectProtocol>>) {
+        let (tell, hear) = unbounded();
+        let done = RcBlock::new(move |_: NonNull<NSNotification>| {
+            let _ = tell.unbounded_send(());
+        });
+        // SAFETY: the window is one, and without a queue the block runs here, on the thread of the windows.
+        let seen = unsafe { NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(Some(NSWindowDidExitFullScreenNotification), Some(w), None, &done) };
+        (hear, seen)
+    }
+
     /// Everything in the window goes on, and it comes back as it was.
     pub fn hide(window: &mut Window, cx: &mut App) {
         let Some(w) = alert::handle(window) else { return };
+        let mut full = None;
         if window.is_fullscreen() {
+            full = Some(left(&w));
             window.toggle_fullscreen();
         }
         cx.spawn(async move |cx| {
             // One that fills the screen leaves it first. Its place there would stay behind, black.
-            for _ in 0..30 {
-                if !w.styleMask().contains(NSWindowStyleMask::FullScreen) {
-                    break;
+            if let Some((mut left, seen)) = full {
+                let long = cx.background_executor().timer(Duration::from_secs(5));
+                futures::future::select(left.next(), long).await;
+                // SAFETY: it is what the same center gave.
+                unsafe { NSNotificationCenter::defaultCenter().removeObserver((*seen).as_ref()) };
+                if w.styleMask().contains(NSWindowStyleMask::FullScreen) {
+                    return;
                 }
-                cx.background_executor().timer(Duration::from_millis(100)).await;
             }
             w.orderOut(None);
         })
