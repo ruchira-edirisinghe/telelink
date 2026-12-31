@@ -6,6 +6,7 @@
 - Mark a part of a message with the mouse and copy it
 - A right click on an open picture copies it, saves it or shows it in its folder
 - The window can be made as narrow as a single chat
+- Close the window on a computer and TeleLink goes on: messages and calls keep coming. A switch in Settings, Notifications makes it end with its window instead
 - Notifications on the phone show the picture of the person or the group, also those of calls
 - The paperclip opens your gallery and your files right in TeleLink, on the phone with the camera in it. Several can be chosen at once
 - What you were writing becomes the caption when you add a photo, video or file. If you change your mind, it is back in the message field

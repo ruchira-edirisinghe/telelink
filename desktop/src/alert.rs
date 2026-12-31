@@ -40,7 +40,7 @@ pub fn show(title: String, text: String, silent: bool) {
 pub fn already_open() -> bool {
     use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
     use windows_sys::Win32::System::Threading::CreateMutexW;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow};
+    use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     // SAFETY: every pointer is to a string that ends with zero and lives through its call.
     // The mutex is never closed on purpose: it marks this copy as running until it ends.
@@ -51,12 +51,21 @@ pub fn already_open() -> bool {
         }
         let window = FindWindowW(wide("Zed::Window").as_ptr(), wide("TeleLink").as_ptr());
         if !window.is_null() {
-            if IsIconic(window) != 0 {
-                ShowWindow(window, SW_RESTORE);
-            }
-            SetForegroundWindow(window);
+            bring(window as isize);
         }
         true
+    }
+}
+
+/// Puts a window in front of the others, also one that is hidden or small.
+#[cfg(windows)]
+pub fn bring(window: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow};
+    let window = window as windows_sys::Win32::Foundation::HWND;
+    // SAFETY: a number that is no window any more does nothing.
+    unsafe {
+        ShowWindow(window, if IsIconic(window) != 0 { SW_RESTORE } else { SW_SHOW });
+        SetForegroundWindow(window);
     }
 }
 

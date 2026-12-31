@@ -283,10 +283,7 @@ impl TeleLink {
         Self::watch_updates(cx);
         // What was typed but not sent is kept, also when the program ends.
         let me = cx.entity().downgrade();
-        window.on_window_should_close(cx, move |_, cx| {
-            let _ = me.update(cx, |this, cx| this.leave_chat(cx));
-            true
-        });
+        window.on_window_should_close(cx, move |window, cx| me.update(cx, |this, cx| this.closing(window, cx)).unwrap_or(true));
         cx.on_app_quit(|this, cx| {
             this.leave_chat(cx);
             async {}
@@ -876,6 +873,25 @@ impl TeleLink {
         };
     }
 
+    /// Somebody closes the window. Says whether it may go, which ends TeleLink.
+    fn closing(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(e) = self.engine.clone().filter(|_| self.stays()) else {
+            self.leave_chat(cx);
+            return true;
+        };
+        if e.pref("stay-told".into()) != "1" {
+            e.set_pref("stay-told".into(), "1".into());
+            crate::alert::show("TeleLink is still running".into(), format!("Messages and calls keep coming. {}. You can change this in Settings, Notifications.", crate::stay::HOW), true);
+        }
+        crate::stay::hide(window, cx);
+        false
+    }
+
+    /// Whether TeleLink goes on without its window. Before the login there is nothing to go on with.
+    fn stays(&self) -> bool {
+        self.choices.welcomed && self.choices.agreed && self.engine.as_ref().is_some_and(|e| e.login() == Login::Ready) && self.on("stay")
+    }
+
     /// The dark look, as chosen: always, never, as the computer has it, or in the evening.
     pub fn looks_dark(&self, window: &Window) -> bool {
         let system = matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
@@ -885,6 +901,7 @@ impl TeleLink {
     /// Looks and habits from the settings.
     pub fn paint(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dark = self.looks_dark(window);
+        crate::stay::keep(self.stays(), cx);
         H24.store(self.pref("clock") == "24", Ordering::Relaxed);
         self.style = Style { plain: self.pref("bubbles") == "0", big: self.on("big-emoji"), share: self.on("share"), art: self.on("art"), play: self.on("autoplay") };
         // Before the chats everything stands on night pictures.
@@ -2211,6 +2228,12 @@ impl Render for TeleLink {
             None => self.login(cx),
         };
         let launch = self.launching(window, cx);
+        // On Linux its button would end the window without asking.
+        let bar = TitleBar::new().bg(transparent_black()).border_color(transparent_black()).on_close_window(cx.listener(|this, _, window, cx| {
+            if this.closing(window, cx) {
+                window.remove_window();
+            }
+        }));
         div()
             .size_full()
             .relative()
@@ -2218,7 +2241,7 @@ impl Render for TeleLink {
             .text_size(self.t(15.))
             .text_color(p.text)
             .child(behind)
-            .child(div().size_full().relative().flex().flex_col().child(TitleBar::new().bg(transparent_black()).border_color(transparent_black())).child(body))
+            .child(div().size_full().relative().flex().flex_col().child(bar).child(body))
             // Nothing of the chats may be drawn behind the lock, open pictures and menus included.
             .child(self.no_part(cx))
             .when(!locked, |d| d.child(self.parts.over()))

@@ -41,6 +41,7 @@ mod react;
 mod settings;
 mod sheet;
 mod sound;
+mod stay;
 mod store;
 mod style;
 mod update;
@@ -126,6 +127,14 @@ fn menu(cx: &mut App) {
     ]);
 }
 
+/// Closing the window does not end TeleLink, so there is a key that does.
+#[cfg(not(target_os = "macos"))]
+fn keys(cx: &mut App) {
+    actions!(telelink, [Quit]);
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.bind_keys([KeyBinding::new("ctrl-q", Quit, None)]);
+}
+
 fn main() {
     guard::harden();
     // Started by an AI assistant, to talk to the TeleLink that is open.
@@ -143,6 +152,8 @@ fn main() {
         cx.text_system().add_fonts(Files::iter().filter(|f| f.starts_with("fonts/")).filter_map(|f| Files::get(&f)).map(|f| f.data).collect()).ok();
         #[cfg(target_os = "macos")]
         menu(cx);
+        #[cfg(not(target_os = "macos"))]
+        keys(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
@@ -158,8 +169,16 @@ fn main() {
             window_min_size: Some(size(px(part::LEAST), px(560.))),
             ..TitleBar::window_options()
         };
-        gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| window::TeleLink::new(window, cx))).detach_and_log_err(cx);
+        let opened = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| window::TeleLink::new(window, cx)));
+        cx.spawn(async move |cx| {
+            let (window, _) = opened.await?;
+            cx.update(|cx| stay::begin(window.into(), cx));
+            anyhow::Ok(())
+        })
+        .detach_and_log_err(cx);
         cx.activate(true);
     });
+    #[cfg(windows)]
+    stay::leave();
     guard::leave();
 }
