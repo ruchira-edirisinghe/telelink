@@ -416,6 +416,44 @@ fn settings_go_over_to_telegram_mcp_and_back() {
 }
 
 #[test]
+fn assistants_go_over_to_another_device() {
+    let phone = Rig::new("carry-on-a-phone");
+    let key = "sk-ant-api03-abcdefghijklmnop-WXYZ";
+    phone.set("ai-key", &[key]);
+    phone.set("ai-server", &["https://claude.example.org/teamclaude/ask", "tc-0123456789-WXYZ"]);
+    phone.set("ai-hidden", &["12"]);
+    phone.set("ai-names", &["11"]);
+    let out = phone.s.pack();
+
+    let pc = Rig::new("carry-to-a-pc");
+    pc.set("ai-hidden", &["11"]);
+    let said = pc.s.unpack(&out).unwrap();
+    let new = pc.s.live().saved.clone();
+    // The key is only for the phone, and whoever turns them on should have looked first.
+    assert!(said.contains("only for the phone") && new.key.is_empty() && !pc.s.is_on());
+    assert_eq!((new.server.as_str(), new.server_key.as_str(), new.hidden), ("https://claude.example.org", "tc-0123456789-WXYZ", vec![11, 12]));
+    assert_eq!(new.config.chats, phone.s.live().saved.config.chats);
+
+    // A computer without a key does not take the phone's away.
+    let back = Rig::new("carry-back-on-a-phone");
+    back.s.unpack(&out).unwrap();
+    assert_eq!(back.s.live().saved.key, key);
+    let mut none: Value = serde_json::from_str(&pc.s.pack()).unwrap();
+    none["server"] = "".into();
+    back.s.unpack(&none.to_string()).unwrap();
+    let kept = back.s.live().saved.clone();
+    assert_eq!((kept.key.as_str(), kept.server.is_empty()), (key, false));
+
+    let before = pc.s.live().saved.clone();
+    for (name, bad) in [("server", json!("http://example.org")), ("server_key", json!("sk-ant-api03-abcdefghijklmnop")), ("key", json!("sk-ant-admin01-abcdefghijklmnop")), ("config", json!([]))] {
+        let mut v: Value = serde_json::from_str(&out).unwrap();
+        v[name] = bad;
+        assert!(pc.s.unpack(&v.to_string()).is_err(), "{name}");
+    }
+    assert!(pc.s.unpack("no").is_err() && pc.s.live().saved == before);
+}
+
+#[test]
 fn every_page_opens_and_every_link_leads_somewhere() {
     let r = Rig::new("pages");
     r.set("ai-names", &["11", "12"]);

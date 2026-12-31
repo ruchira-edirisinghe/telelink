@@ -40,8 +40,7 @@ impl TeleLink {
         cx.notify();
     }
 
-    pub fn save_settings(&mut self, e: &Engine, window: &mut Window, cx: &mut Context<Self>) {
-        let text = e.settings_file();
+    pub fn save_settings(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         let asked = cx.prompt_for_new_path(&crate::files::downloads(), Some("TeleLink settings.json"));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(to))) = asked.await else { return };

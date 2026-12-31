@@ -7974,6 +7974,7 @@ dependencies = [
  "chacha20poly1305",
  "flate2",
  "libloading",
+ "pbkdf2",
  "rusty_vp9",
  "serde",
  "serde_json",

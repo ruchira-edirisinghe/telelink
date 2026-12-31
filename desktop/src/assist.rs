@@ -413,8 +413,20 @@ impl TeleLink {
         cx.notify();
         let Some(e) = self.engine.clone() else { return true };
         match id {
-            "settings-save" => self.save_settings(&e, window, cx),
+            "settings-save" => self.save_settings(e.settings_file(), window, cx),
             "settings-load" => self.load_settings(window, cx),
+            "settings-save-ai" => {
+                let part = self.assist.service.as_ref().map(|s| s.pack()).unwrap_or_default();
+                let [password, again] = [0, 1].map(|i| values.get(i).cloned().unwrap_or_default());
+                let done = e.settings_file_with(part, password, again);
+                if !done.good {
+                    self.tell(done.said, cx);
+                    return false;
+                }
+                self.save_settings(done.said, window, cx);
+            }
+            "settings-open-ai" => return self.open_assistants(&e, values.first().cloned().unwrap_or_default(), cx),
+            "settings-drop-ai" => e.forget_assistants(),
             _ => {}
         }
         if !is_ours(id) {
@@ -443,6 +455,19 @@ impl TeleLink {
             }
         }
         true
+    }
+
+    /// The assistants from a settings file. Says whether the password was right.
+    fn open_assistants(&mut self, e: &Engine, password: String, cx: &mut Context<Self>) -> bool {
+        let Some(s) = self.assist.service.clone() else { return true };
+        let done = e.open_assistants(password).ok_or("This is not the password of that file.".to_owned()).and_then(|part| s.unpack(&part));
+        let good = done.is_ok();
+        if good {
+            e.forget_assistants();
+            self.assist_switched();
+        }
+        self.tell(done.unwrap_or_else(|why| why), cx);
+        good
     }
 
     fn take_rules(&mut self, text: Result<String, String>, cx: &mut Context<Self>) {

@@ -910,16 +910,43 @@ class Store(private val app: Application) {
     fun closePage() { pages.removeLastOrNull() }
     fun set(page: String, row: String, values: List<String>) {
         if (ofHelper(page)) return setHelper(row, values)
+        when (row) {
+            "settings-save-ai" -> return lockAssistants(values)
+            "settings-open-ai" -> return openAssistants(values.firstOrNull().orEmpty())
+            "settings-drop-ai" -> { engine?.forgetAssistants(); return }
+        }
         // Without a screen lock on the phone there would be nothing to ask for.
         if (row == "app-lock" && values.firstOrNull() == "1" && !app.getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure) {
             problem = "Set a PIN, pattern or password on this phone first."
         } else engine?.setSetting(page, row, values)
     }
 
+    // A password takes a moment on purpose, so both do it beside the screen.
+    private fun lockAssistants(passwords: List<String>) {
+        val (e, h) = (engine ?: return) to (helper ?: return)
+        back.execute {
+            val done = e.settingsFileWith(h.pack(), passwords.getOrElse(0) { "" }, passwords.getOrElse(1) { "" })
+            main.post { if (done.good) toSave = done.said else problem = done.said }
+        }
+    }
+    private fun openAssistants(password: String) {
+        val (e, h) = (engine ?: return) to (helper ?: return)
+        back.execute {
+            val part = e.openAssistants(password)
+            main.post {
+                val done = part?.let { h.unpack(it) }
+                if (done?.good == true) { e.forgetAssistants(); connectHelper(); changed() }
+                problem = done?.said ?: "This is not the password of that file."
+            }
+        }
+    }
     /** Not every device has an app for files. */
     fun pick(go: () -> Unit) { if (runCatching(go).isFailure) problem = "This phone has no app for files." }
-    fun saveSettings(to: android.net.Uri) {
-        val text = engine?.settingsFile() ?: return
+    /** A settings file with the assistants in it, ready to be put where the user says. */
+    var toSave by mutableStateOf<String?>(null)
+    fun saveSettings(to: android.net.Uri, locked: Boolean = false) {
+        val text = (if (locked) toSave else engine?.settingsFile()) ?: return run { problem = "That did not work. Try it once more." }
+        toSave = null
         back.execute {
             val ok = runCatching { app.contentResolver.openOutputStream(to, "wt")!!.use { it.write(text.toByteArray()) } }.isSuccess
             main.post { problem = if (ok) "Saved. Open it in TeleLink on your other device: Settings, Settings file" else "The file could not be written there." }

@@ -5,7 +5,8 @@ use crate::away::{DAYS, MOST, Schedule, local};
 use crate::config::{Config, Entry, FOOTER, List, Policy, Ref, bad_desk, bad_footer, bad_name, bare_name};
 use crate::service::{Service, desk_session};
 use crate::text::{cut, field, minutes, one_line};
-use serde_json::json;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use telelink_core::{Field, Page, Pick, Row, RowKind, Section};
 
 /// What the window has to do after a change.
@@ -482,14 +483,7 @@ impl Service {
             "ai-locked" => s.while_locked = on,
             "ai-key" => {
                 let key = v(0);
-                if !key.is_empty() && (key.len() < 20 || !key.starts_with("sk-ant-") || key.starts_with("sk-ant-admin") || !key.chars().all(|c| c.is_ascii_graphic())) {
-                    return Err(match key {
-                        k if k.starts_with("sk-ant-admin") => "This is an admin key, which can't write answers. Make one under API keys instead.",
-                        k if k.starts_with("sk-ant-") => "This key is not complete. Copy it again.",
-                        k if k.starts_with("sk-") || k.starts_with("AIza") => "This is a key for another AI. The assistant here is Claude, whose keys begin with sk-ant-.",
-                        _ => "This does not look like a key for Claude. It begins with sk-ant-.",
-                    }.into());
-                }
+                good_key(key)?;
                 s.key = key.into();
             }
             "ai-server" => {
@@ -500,12 +494,7 @@ impl Service {
                     if key.is_empty() && to != s.server {
                         return Err("Enter the key for this server too.".into());
                     }
-                    if key.starts_with("sk-ant-") {
-                        return Err("This is a key from Anthropic. Only put it in at \"Claude API key\", and never give it to another server.".into());
-                    }
-                    if !key.is_empty() && (key.len() < 8 || !key.chars().all(|c| c.is_ascii_graphic())) {
-                        return Err("This key is not complete. Copy it again.".into());
-                    }
+                    good_server_key(key)?;
                     if !key.is_empty() {
                         s.server_key = key.into();
                     }
@@ -671,6 +660,96 @@ impl Service {
         self.keep(&mut l);
         Ok(out)
     }
+}
+
+/// What the assistants know, for another device: how they are connected, and their rules. No chats and no history.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Carry {
+    key: String,
+    model: String,
+    server: String,
+    server_key: String,
+    server_rests: bool,
+    while_locked: bool,
+    no_helper: bool,
+    hidden: Vec<i64>,
+    config: Value,
+}
+
+impl Service {
+    /// It holds keys, so it only leaves this device locked.
+    pub fn pack(&self) -> String {
+        let s = self.live().saved.clone();
+        let config = serde_json::to_value(&s.config).unwrap_or_default();
+        serde_json::to_string(&Carry { key: s.key, model: s.model, server: s.server, server_key: s.server_key, server_rests: s.server_rests, while_locked: s.while_locked, no_helper: s.no_helper, hidden: s.hidden, config }).unwrap_or_default()
+    }
+
+    /// Takes that over, and says what became of it. The assistants are off then: whoever turns them on should have
+    /// seen where the chats go.
+    pub fn unpack(&self, text: &str) -> Result<String, String> {
+        let from: Carry = serde_json::from_str(text).map_err(|_| "The AI assistants in the file could not be read.")?;
+        let mut config = Config::read(&from.config.to_string())?;
+        good_key(&from.key)?;
+        good_server_key(&from.server_key)?;
+        let server = if from.server.is_empty() { String::new() } else { crate::own::address(&from.server)? };
+        let away = std::mem::replace(&mut config.away.enabled, false);
+        let mut l = self.live();
+        let s = &mut l.saved;
+        // What is guarded here stays guarded.
+        for d in &s.config.files.protected_dirs {
+            if !config.files.protected_dirs.contains(d) {
+                config.files.protected_dirs.push(d.clone());
+            }
+        }
+        for id in from.hidden {
+            if !s.hidden.contains(&id) {
+                s.hidden.push(id);
+            }
+        }
+        // Only the assistant in the phone app has a use for the key.
+        let left = !from.key.is_empty() && !self.setup.phone;
+        if self.setup.phone && !from.key.is_empty() {
+            s.key = from.key;
+        }
+        if !server.is_empty() && !from.server_key.is_empty() {
+            (s.server, s.server_key, s.server_rests) = (server, from.server_key, from.server_rests);
+        }
+        (s.model, s.while_locked, s.no_helper, s.config, s.on) = (model(&from.model).into(), from.while_locked, from.no_helper, config, false);
+        self.keep(&mut l);
+        let mut said = "The AI assistants are taken over. They are off until you turn them on in Settings, AI assistants.".to_owned();
+        if away {
+            said += " Away replies are off too, or people would get two.";
+        }
+        if left {
+            said += concat!(" The Claude key is only for the phone, so it is not on this ", pc!(), ".");
+        }
+        Ok(said)
+    }
+}
+
+/// An API key for Claude, or none.
+fn good_key(key: &str) -> Result<(), String> {
+    if !key.is_empty() && (key.len() < 20 || !key.starts_with("sk-ant-") || key.starts_with("sk-ant-admin") || !key.chars().all(|c| c.is_ascii_graphic())) {
+        return Err(match key {
+            k if k.starts_with("sk-ant-admin") => "This is an admin key, which can't write answers. Make one under API keys instead.",
+            k if k.starts_with("sk-ant-") => "This key is not complete. Copy it again.",
+            k if k.starts_with("sk-") || k.starts_with("AIza") => "This is a key for another AI. The assistant here is Claude, whose keys begin with sk-ant-.",
+            _ => "This does not look like a key for Claude. It begins with sk-ant-.",
+        }.into());
+    }
+    Ok(())
+}
+
+/// A key for the user's own server, or none.
+fn good_server_key(key: &str) -> Result<(), String> {
+    if key.starts_with("sk-ant-") {
+        return Err("This is a key from Anthropic. Only put it in at \"Claude API key\", and never give it to another server.".into());
+    }
+    if !key.is_empty() && (key.len() < 8 || !key.chars().all(|c| c.is_ascii_graphic())) {
+        return Err("This key is not complete. Copy it again.".into());
+    }
+    Ok(())
 }
 
 /// What the user has to know about it. Anthropic's side: code.claude.com/docs/en/legal-and-compliance.
