@@ -83,6 +83,7 @@ private val scenes = listOf(
     Scene(R.drawable.scene_hello, "Your chats, in calm water", "All of your Telegram, in an app that is quick, simple and looks the way you like."),
     Scene(R.drawable.scene_together, "Close, however far", "Messages, voice and video calls, photos and files. One tap from any chat."),
     Scene(R.drawable.scene_private, "Yours alone", "Chats are encrypted on this phone. No ads of our own, no tracking, no password unless you want one."),
+    Scene(R.drawable.scene_together, "Used TeleLink before?", "Bring your theme, text size and other settings along. On your other device, open Settings, Settings file, and save them to a file."),
 )
 
 /** A picture over the whole screen. It moves less than the finger, so it seems to lie deeper. */
@@ -105,6 +106,8 @@ fun Onboarding(store: Store) {
     val scope = rememberCoroutineScope()
     val last = pager.currentPage == scenes.size - 1
     val base = look.base
+    // Some file managers call it a text and some nothing at all, so every file can be picked.
+    val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) store.loadSettings(it) }
     Box(Modifier.fillMaxSize().background(base)) {
         // Nothing else opens before the terms and the privacy policy are accepted.
         HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, userScrollEnabled = store.agreed) { i ->
@@ -131,15 +134,16 @@ fun Onboarding(store: Store) {
                     Box(Modifier.height(7.dp).width(w).clip(CircleShape).background(Color.White.copy(alpha = if (i == pager.currentPage) 1f else .35f)))
                 }
             }
-            Pill(if (!store.agreed) "Agree and continue" else if (last) "Get started" else "Next", Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+            Pill(if (!store.agreed) "Agree and continue" else if (last) "Use my settings file" else "Next", Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
                 store.agree()
-                if (last || store.welcomed) store.welcomed() else scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
+                if (store.welcomed) store.welcomed() else if (last) store.pick { file.launch(arrayOf("*/*")) } else scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
             }
             // Telegram asks every independent app to say this up front.
             if (!store.agreed) Column(Modifier.padding(20.dp, 12.dp, 20.dp, 14.dp), Arrangement.spacedBy(5.dp), Alignment.CenterHorizontally) {
                 Papers("continuing")
                 Txt("An independent app that uses the Telegram API. It is not made by Telegram.", size = 13, color = look.muted, align = TextAlign.Center)
-            } else androidx.compose.foundation.layout.Spacer(Modifier.height(30.dp))
+            } else if (last) Box(Modifier.padding(vertical = 6.dp)) { Quiet("Skip, I'm new here", Color.White) { store.welcomed() } }
+            else androidx.compose.foundation.layout.Spacer(Modifier.height(30.dp))
         }
     }
 }

@@ -10,10 +10,11 @@ use std::time::{Duration, Instant};
 use telelink_core::*;
 
 /// Picture, title and sentence of the pages before the login. The pictures fill the window.
-const PAGES: [(&str, &str, &str); 3] = [
+const PAGES: [(&str, &str, &str); 4] = [
     ("hello", "Your chats, in calm water", "All of your Telegram, in an app that is quick, simple and looks the way you like."),
     ("together", "Close, however far", "Messages, voice and video calls, photos and files. One click from any chat."),
     ("private", "Yours alone", concat!("Chats are encrypted on this ", pc!(), ". No ads of our own, no tracking, no password unless you want one.")),
+    ("together", "Used TeleLink before?", "Bring your theme, text size and other settings along. On your other device, open Settings, Settings file, and save them to a file."),
 ];
 
 /// The launch screen stays at least this long, and at most until nobody would wait any more.
@@ -214,7 +215,7 @@ impl TeleLink {
         self.tap(id, text).px(px(16.)).py(px(9.)).rounded_full().hover(|s| s.bg(alpha(self.p.accent, 0.12))).text_color(self.p.accent).font_weight(FontWeight::SEMIBOLD).child(text)
     }
 
-    fn welcomed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn welcomed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.choices.welcomed = true;
         self.choices.save();
         self.paint(window, cx);
@@ -257,6 +258,7 @@ impl TeleLink {
         let step = if agreed { self.step.min(PAGES.len() - 1) } else { 0 };
         let last = step + 1 == PAGES.len();
         let (_, title, text) = PAGES[step];
+        let next = if !agreed { "Agree and continue" } else if last { "Use my settings file" } else { "Next" };
         let words = div()
             .relative()
             .flex()
@@ -289,7 +291,7 @@ impl TeleLink {
             .child(arrive(self.motion, ("page", step), 0.05, words))
             .child(div().py(px(18.)).flex().gap(px(7.)).children((0..PAGES.len()).map(|i| div().h(px(6.)).w(px(if i == step { 26. } else { 6. })).rounded_full().bg(if i == step { rgb(0xFFFFFF) } else { rgba(0xFFFFFF55) }))))
             .child(
-                self.tap("next", if !agreed { "Agree and continue" } else if last { "Get started" } else { "Next" })
+                self.tap("next", next)
                     .w(px(340.))
                     .h(px(52.))
                     .rounded(px(18.))
@@ -301,10 +303,10 @@ impl TeleLink {
                     .text_size(self.t(17.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .hover(|s| s.opacity(0.9))
-                    .child(if !agreed { "Agree and continue" } else if last { "Get started" } else { "Next" })
+                    .child(next)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if last {
-                            return this.welcomed(window, cx);
+                            return this.load_settings(window, cx);
                         }
                         if !agreed {
                             this.choices.agreed = true;
@@ -319,6 +321,8 @@ impl TeleLink {
                     if !agreed {
                         // Telegram asks every independent app to say this up front.
                         d.child(self.papers("continuing")).child(div().text_center().text_size(self.t(13.)).text_color(self.p.muted).child("An independent app that uses the Telegram API. It is not made by Telegram."))
+                    } else if last {
+                        d.child(self.quiet("fresh", "Skip, I'm new here").text_color(white()).on_click(cx.listener(|this, _, window, cx| this.welcomed(window, cx))))
                     } else if step > 0 {
                         d.child(self.quiet("before", "Back").text_color(white()).on_click(cx.listener(|this, _, _, cx| {
                             this.step = this.step.saturating_sub(1);

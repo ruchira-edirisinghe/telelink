@@ -1251,7 +1251,7 @@ fn a_settings_file_brings_the_same_settings_to_another_device() {
     set(&there, "app-lock", "1");
     set(&there, "wallpaper", "file:/mine.jpg");
     set(&there, "quick", r#"["Mine","Same"]"#);
-    assert_eq!(there.engine.use_settings_file(file.clone()), "TeleLink now has the settings from the file");
+    assert_eq!(there.engine.use_settings_file(file.clone()), Carried { good: true, said: "TeleLink now has the settings from the file".into() });
     let get = |name: &str| there.engine.pref(name.into());
     for (name, value) in [("text", "115"), ("mode", "hours"), ("night-hours", "22-8"), ("get-photos-groups", "0"), ("heart", "🔥"), ("markdown", "0"), ("theme", &theme), ("app-lock", "1"), ("wallpaper", "file:/mine.jpg")] {
         assert_eq!(get(name), value, "{name}");
@@ -1267,16 +1267,45 @@ fn a_settings_file_from_a_stranger_can_not_do_harm() {
     let r = Rig::new();
     let get = |name: &str| r.engine.pref(name.into());
     for bad in ["", "no", "[]", r#"{"settings":{"text":"115"}}"#, r#"{"kind":"TeleLink settings"}"#, &"x".repeat(1 << 20)] {
-        assert!(r.engine.use_settings_file(bad.into()).ends_with("Nothing was changed."), "{}", &bad[..bad.len().min(40)]);
+        let done = r.engine.use_settings_file(bad.into());
+        assert!(!done.good && done.said.ends_with("Nothing was changed."), "{}", &bad[..bad.len().min(40)]);
     }
     r.engine.set_pref("app-lock".into(), "1".into());
     let said = r.engine.use_settings_file(
         json!({"kind": "TeleLink settings", "settings": {
-            "app-lock": "0", "text": "9999", "theme": "sent:none", "wallpaper": "file:/etc/passwd", "update-file": "https://example.org/x.exe", "clock": 24, "font": "inter", "quick": ["", 5]
+            "app-lock": "0", "text": "9999", "theme": "none", "wallpaper": "file:/etc/passwd", "update-file": "https://example.org/x.exe", "clock": 24, "font": "inter", "quick": ["", 5]
         }})
         .to_string(),
     );
-    assert_eq!(said, "TeleLink now has the settings from the file, except 6 it does not know");
+    assert_eq!(said.said, "TeleLink now has the settings from the file, except 6 it does not know");
     assert_eq!([get("app-lock"), get("text"), get("theme"), get("wallpaper"), get("clock"), get("font")], ["1", "100", "lagoon", "theme", "12", "inter"]);
     assert!(r.engine.quick_replies().is_empty() && r.engine.update().is_none());
+}
+
+#[test]
+fn a_settings_file_counts_before_the_first_start_too() {
+    let here = Rig::new();
+    here.engine.set_pref("text".into(), "115".into());
+    here.engine.set_pref("theme-wanted".into(), "sent:\u{1F3E0}".into());
+    let file = here.engine.settings_file();
+
+    let folder = std::env::temp_dir().join(format!("telelink-carry-{}", std::process::id()));
+    let c = Config { data_dir: folder.to_string_lossy().into_owned(), ..config(false) };
+    assert!(!use_settings_file_first(c.data_dir.clone(), c.key.clone(), "a film".into()).good);
+    assert!(use_settings_file_first(c.data_dir.clone(), c.key.clone(), file).good);
+    // It is kept as unreadable as all settings.
+    assert!(std::fs::read_dir(&folder).unwrap().flatten().all(|f| !String::from_utf8_lossy(&std::fs::read(f.path()).unwrap()).contains("115")));
+
+    let (push, updates) = channel();
+    let engine = Engine::with(c, Arc::<Log>::default(), Some(Box::new(Fake(Sent::default(), Mutex::new(updates)))));
+    assert_eq!([engine.pref("text".into()), engine.pref("theme".into())], ["115", "lagoon"]);
+    // Telegram's own theme waits until Telegram has sent it.
+    push.send(json!({"@type": "updateEmojiChatThemes", "@client_id": 1, "chat_themes": [{"@type": "emojiChatTheme", "name": "\u{1F3E0}"}]})).unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    while engine.pref("theme".into()) != "sent:\u{1F3E0}" && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(engine.pref("theme".into()), "sent:\u{1F3E0}");
+    drop(engine);
+    let _ = std::fs::remove_dir_all(folder);
 }
