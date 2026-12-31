@@ -93,21 +93,22 @@ impl AssetSource for Files {
 /// The bar at the top of a Mac's screen, with the keys people expect there.
 #[cfg(target_os = "macos")]
 fn menu(cx: &mut App) {
-    actions!(telelink, [Hide, HideOthers, ShowAll, Minimize, CloseWindow, Quit]);
+    actions!(telelink, [Hide, HideOthers, ShowAll, Minimize, CloseWindow, OpenWindow, Quit]);
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.on_action(|_: &Quit, cx| cx.quit());
     // Later, because the window that has the key is borrowed right now.
-    fn front(cx: &mut App, what: fn(&mut Window)) {
+    fn front(cx: &mut App, what: fn(&mut Window, &mut App)) {
         cx.defer(move |cx| {
             if let Some(w) = cx.active_window() {
-                let _ = w.update(cx, |_, window, _| what(window));
+                let _ = w.update(cx, |_, window, cx| what(window, cx));
             }
         });
     }
-    cx.on_action(|_: &Minimize, cx| front(cx, |w| w.minimize_window()));
-    cx.on_action(|_: &CloseWindow, cx| front(cx, |w| w.remove_window()));
+    cx.on_action(|_: &Minimize, cx| front(cx, |w, _| w.minimize_window()));
+    cx.on_action(|_: &CloseWindow, cx| front(cx, stay::close));
+    cx.on_action(|_: &OpenWindow, cx| stay::show(cx));
     cx.bind_keys([
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("alt-cmd-h", HideOthers, None),
@@ -123,7 +124,7 @@ fn menu(cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action("Quit TeleLink", Quit),
         ]),
-        Menu::new("Window").items([MenuItem::action("Minimise", Minimize), MenuItem::action("Close", CloseWindow)]),
+        Menu::new("Window").items([MenuItem::action("Minimise", Minimize), MenuItem::action("Close", CloseWindow), MenuItem::separator(), MenuItem::action("Open TeleLink", OpenWindow)]),
     ]);
 }
 
@@ -147,7 +148,11 @@ fn main() {
         return;
     }
     store::sweep_outbox();
-    gpui_kit::application().with_assets(Files).run(|cx| {
+    let app = gpui_kit::application().with_assets(Files);
+    // A click on the icon in the Dock while the window is closed.
+    #[cfg(target_os = "macos")]
+    app.on_reopen(stay::show);
+    app.run(|cx| {
         gpui_kit::init(cx);
         cx.text_system().add_fonts(Files::iter().filter(|f| f.starts_with("fonts/")).filter_map(|f| Files::get(&f)).map(|f| f.data).collect()).ok();
         #[cfg(target_os = "macos")]
