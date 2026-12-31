@@ -142,7 +142,7 @@ pub fn keep_on_top(window: &Window, on: bool) {
 }
 
 #[cfg(target_os = "macos")]
-fn handle(window: &Window) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+pub fn handle(window: &Window) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         // SAFETY: the view belongs to the window that was just borrowed, and this is the main thread.

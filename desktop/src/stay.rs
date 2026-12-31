@@ -43,6 +43,8 @@ pub const HOW: &str = if cfg!(windows) {
 
 #[cfg(windows)]
 pub use system::leave;
+#[cfg(target_os = "macos")]
+pub use system::close;
 
 /// An icon next to the clock. The window is hidden, so it is not in the taskbar either.
 #[cfg(windows)]
@@ -210,20 +212,160 @@ mod system {
     }
 }
 
-/// To be filled in: the menu bar and the Dock.
+/// An icon in the menu bar. The one in the Dock brings the window back as well, see main.rs.
 #[cfg(target_os = "macos")]
 mod system {
-    use gpui_kit::{App, Window};
+    use crate::alert;
+    use gpui_kit::{App, AsyncApp, Window};
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyObject, NSObject};
+    use objc2::{AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+    use objc2_app_kit::{
+        NSApplication, NSEventMask, NSEventModifierFlags, NSEventType, NSImage, NSMenu, NSMenuItem, NSSquareStatusItemLength, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
+        NSWindowStyleMask,
+    };
+    use objc2_foundation::{NSData, NSSize, ns_string};
+    use std::cell::RefCell;
+    use std::time::Duration;
 
-    pub fn icon(_: bool, _: &mut App) {}
+    thread_local! {
+        /// The icon, and what its clicks go to. The icon does not keep that alive.
+        static ICON: RefCell<Option<(Retained<NSStatusItem>, Retained<Hand>)>> = const { RefCell::new(None) };
+    }
 
-    pub fn hide(window: &mut Window, _: &mut App) {
-        window.minimize_window();
+    define_class!(
+        // SAFETY: NSObject asks nothing of those that build on it, and this one has no Drop.
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "TeleLinkBar"]
+        #[ivars = AsyncApp]
+        struct Hand;
+
+        impl Hand {
+            /// A click opens the window. The other button, or control with the first one, opens the menu.
+            #[unsafe(method(pressed:))]
+            fn pressed(&self, _: Option<&AnyObject>) {
+                let event = NSApplication::sharedApplication(self.mtm()).currentEvent();
+                let other = event.is_some_and(|e| e.r#type() == NSEventType::RightMouseUp || e.modifierFlags().contains(NSEventModifierFlags::Control));
+                if !other {
+                    return self.with(super::show);
+                }
+                let Some(item) = ICON.with_borrow(|i| i.as_ref().map(|i| i.0.clone())) else { return };
+                // With a menu of its own the icon would open it at every click.
+                item.setMenu(Some(&self.menu()));
+                if let Some(b) = item.button(self.mtm()) {
+                    // SAFETY: any sender will do.
+                    unsafe { b.performClick(None) };
+                }
+                item.setMenu(None);
+            }
+
+            #[unsafe(method(open:))]
+            fn open(&self, _: Option<&AnyObject>) {
+                self.with(super::show);
+            }
+
+            #[unsafe(method(quit:))]
+            fn quit(&self, _: Option<&AnyObject>) {
+                self.with(|cx| cx.quit());
+            }
+        }
+    );
+
+    impl Hand {
+        fn new(cx: &App, mtm: MainThreadMarker) -> Retained<Self> {
+            let this = Self::alloc(mtm).set_ivars(cx.to_async());
+            // SAFETY: the usual way to begin an NSObject.
+            unsafe { msg_send![super(this), init] }
+        }
+
+        fn with(&self, what: fn(&mut App)) {
+            self.ivars().clone().update(what);
+        }
+
+        fn menu(&self) -> Retained<NSMenu> {
+            let menu = NSMenu::new(self.mtm());
+            for (title, what) in [(ns_string!("Open TeleLink"), sel!(open:)), (ns_string!("Quit TeleLink"), sel!(quit:))] {
+                // SAFETY: both are methods of this object, which lives as long as TeleLink runs.
+                unsafe {
+                    let line = NSMenuItem::initWithTitle_action_keyEquivalent(self.mtm().alloc(), title, Some(what), ns_string!(""));
+                    line.setTarget(Some(self));
+                    menu.addItem(&line);
+                }
+            }
+            menu
+        }
+    }
+
+    pub fn icon(on: bool, cx: &mut App) {
+        let bar = NSStatusBar::systemStatusBar();
+        if !on {
+            if let Some((item, _)) = ICON.take() {
+                bar.removeStatusItem(&item);
+            }
+            return;
+        }
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let item = bar.statusItemWithLength(NSSquareStatusItemLength);
+        let hand = Hand::new(cx, mtm);
+        if let Some(b) = item.button(mtm) {
+            let picture = crate::Files::get("icons/chat-circle-fill.svg").and_then(|f| NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&f.data)));
+            match picture {
+                Some(p) => {
+                    p.setSize(NSSize::new(18., 18.));
+                    // The system then gives it the colour of the other icons there.
+                    p.setTemplate(true);
+                    p.setAccessibilityDescription(Some(ns_string!("TeleLink")));
+                    b.setImage(Some(&p));
+                }
+                None => {
+                    item.setLength(NSVariableStatusItemLength);
+                    b.setTitle(ns_string!("TeleLink"));
+                }
+            }
+            b.setToolTip(Some(ns_string!("TeleLink")));
+            // SAFETY: it is a method of this object, which lives as long as TeleLink runs.
+            unsafe {
+                b.setTarget(Some(&hand));
+                b.setAction(Some(sel!(pressed:)));
+            }
+            b.sendActionOn(NSEventMask::LeftMouseUp | NSEventMask::RightMouseUp);
+        }
+        ICON.set(Some((item, hand)));
+    }
+
+    /// Everything in the window goes on, and it comes back as it was.
+    pub fn hide(window: &mut Window, cx: &mut App) {
+        let Some(w) = alert::handle(window) else { return };
+        if window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
+        cx.spawn(async move |cx| {
+            // One that fills the screen leaves it first. Its place there would stay behind, black.
+            for _ in 0..30 {
+                if !w.styleMask().contains(NSWindowStyleMask::FullScreen) {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_millis(100)).await;
+            }
+            w.orderOut(None);
+        })
+        .detach();
     }
 
     pub fn show(window: &mut Window, cx: &mut App) {
-        window.activate_window();
         cx.activate(true);
+        if let Some(w) = alert::handle(window).filter(|w| w.isMiniaturized()) {
+            cx.spawn(async move |_| w.deminiaturize(None)).detach();
+        }
+        window.activate_window();
+    }
+
+    /// The same as a click on the red button. Later, because the window asks TeleLink whether it may close.
+    pub fn close(window: &mut Window, cx: &mut App) {
+        if let Some(w) = alert::handle(window) {
+            cx.spawn(async move |_| w.performClose(None)).detach();
+        }
     }
 }
 
