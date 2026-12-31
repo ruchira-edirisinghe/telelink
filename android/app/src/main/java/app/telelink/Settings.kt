@@ -268,7 +268,13 @@ private fun SettingLine(store: Store, page: String, r: Setting, ask: (Pair<Strin
         }
         is RowKind.Action -> Line(icon(r.icon), r.title, r.detail, k.danger, r.tint.toInt(), who, store) { if (k.confirm.isEmpty()) store.set(page, r.id, emptyList()) else ask(page to r) }
         is RowKind.Info -> Line(icon(r.icon), r.title, r.detail, face = who, store = store)
-        else -> Line(icon(r.icon), r.title, r.detail, face = who, store = store) { ask(page to r) }
+        else -> {
+            if (r.id == "settings-save-ai") {
+                val go = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { if (it != null) store.saveSettings(it, true) else store.toSave = null }
+                androidx.compose.runtime.LaunchedEffect(store.toSave) { if (store.toSave != null) store.pick { go.launch("TeleLink settings.json") } }
+            }
+            Line(icon(r.icon), r.title, r.detail, face = who, store = store) { ask(page to r) }
+        }
     }
 }
 

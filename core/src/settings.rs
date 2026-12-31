@@ -832,12 +832,22 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
             all.push(section("", "Once a day TeleLink asks GitHub for the newest version. Nothing about you or your chats is sent.", vec![toggle("pref/updates", "Tell me about new versions", "", on("updates"))]));
             all
         }),
-        "carry" => ("Settings file", vec![
-            section("", "The file has how TeleLink looks and behaves, and your quick replies. It has no chats, contacts, keys or passwords. To get it to your phone or computer, send it to yourself in Saved messages. App lock, and what only a phone or only a computer has, stay as they are.", vec![
+        "carry" => ("Settings file", {
+            let mut all = vec![section("", "The file has how TeleLink looks and behaves, and your quick replies. It has no chats, contacts, keys or passwords. To get it to your phone or computer, send it to yourself in Saved messages. App lock, and what only a phone or only a computer has, stay as they are.", vec![
                 action("settings-save", "Save my settings to a file", "", "download-simple", "", false),
                 action("settings-load", "Use the settings from a file", "", "file", "", false),
             ]),
-        ]),
+            section("With the AI assistants", "The same file with your Claude key, your own server and its key, and the rules, names and guides of the assistants. That part is locked with a password you make up now. Without it nobody can read it, and TeleLink can't bring it back.", vec![
+                form("settings-save-ai", "Save the AI assistants too", "Locked with a password", "robot", "Save", &[("Password for this file", "", true), ("The same once more", "", true)]),
+            ])];
+            if !prefs.get(crate::engine::carry::WAITING).is_none_or(String::is_empty) {
+                all.insert(0, section("One more step", "The file you used has AI assistants in it.", vec![
+                    form("settings-open-ai", "Take over the AI assistants", "With the password of the file", "robot", "Take over", &[("Password of the file", "", true)]),
+                    action("settings-drop-ai", "Leave them out", "", "x", "", false),
+                ]));
+            }
+            all
+        }),
         "help" => ("Help and about", vec![
             section("", "To report a message, hold it and choose Report. To report a person, group or channel, open its profile.", vec![
                 link("open:https://telegram.org/faq", "Questions about Telegram", "", "question"),

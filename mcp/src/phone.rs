@@ -43,6 +43,13 @@ pub enum Changed {
     Wrong { why: String },
 }
 
+/// What became of the assistants from a settings file.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Brought {
+    pub good: bool,
+    pub said: String,
+}
+
 #[derive(uniffi::Object)]
 pub struct Helper {
     service: Arc<Service>,
@@ -152,6 +159,18 @@ impl Helper {
             Ok(_) => Changed::Done,
             Err(why) => Changed::Wrong { why },
         }
+    }
+
+    /// How it is connected and its rules, for another device. It holds keys, so it only leaves this one locked.
+    pub fn pack(&self) -> String {
+        self.service.pack()
+    }
+
+    /// Takes that over. It is off then.
+    pub fn unpack(&self, text: String) -> Brought {
+        let done = self.service.unpack(&text);
+        self.inside.wake();
+        Brought { good: done.is_ok(), said: done.unwrap_or_else(|e| e) }
     }
 
     /// What waits for the user's yes.
