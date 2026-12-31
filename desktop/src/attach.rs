@@ -228,6 +228,14 @@ impl TeleLink {
         self.flag = whole;
     }
 
+    /// On to the last look at what was chosen, also with enter.
+    pub fn shelf_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let all = std::mem::take(&mut self.x.shelf.chosen);
+        if !all.is_empty() {
+            self.take(all, window, cx);
+        }
+    }
+
     /// The circle that chooses one of several.
     fn circle(&self, path: &Path, on_picture: bool, cx: &mut Context<Self>) -> Tap {
         let p = self.p;
@@ -413,10 +421,7 @@ impl TeleLink {
             .flex_col()
             .gap(px(8.))
             .when(n > 0, |d| {
-                d.child(self.pill("shelf-next", if n == 1 { "Next, 1 chosen".into() } else { format!("Next, {n} chosen") }).on_click(cx.listener(|this, _, window, cx| {
-                    let all = std::mem::take(&mut this.x.shelf.chosen);
-                    this.take(all, window, cx);
-                })))
+                d.child(self.pill("shelf-next", if n == 1 { "Next, 1 chosen".into() } else { format!("Next, {n} chosen") }).on_click(cx.listener(|this, _, window, cx| this.shelf_next(window, cx))))
             })
             .child(
                 div()
