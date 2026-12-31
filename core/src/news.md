@@ -13,7 +13,7 @@
 - Answer just a part of a message: mark it and choose **Quote and reply**
 - Select a part of a message on the phone: hold the message and choose **Select text**
 - Mention people in the caption of a photo, video or file: type @ and choose
-- Have the same settings on your phone and your computer: save them to a file on one and use it on the other, in Settings, **Settings file**
+- Have the same settings on your phone and your computer: save them to a file on one and use it on the other, in Settings, **Settings file**. A new TeleLink asks for it when it first starts
 - Assistants can use a TeamClaude server of your own: on the phone instead of an API key, on a computer without another program
 - Drag files over a chat on a computer and it shows where to drop them: as files, or as photos and videos
 - Edit a photo before you send it: crop, turn, mirror, draw, write on it, and change its light and colours

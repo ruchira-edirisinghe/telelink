@@ -1,5 +1,5 @@
 mod bots;
-mod carry;
+pub mod carry;
 pub(crate) mod doing;
 mod lively;
 mod media;
@@ -974,7 +974,7 @@ impl Engine {
         if let Some(dark) = look::fixed(&id).filter(|d| *d != self.inner.dark.load(Ordering::Relaxed)) {
             self.inner.keep_pref("mode".into(), if dark { "dark" } else { "light" }.into());
         }
-        self.inner.keep_pref("theme".into(), id);
+        self.inner.keep_prefs(Prefs::from([("theme".into(), id), (carry::WANTED.into(), String::new())]));
         self.set_pref(wallpaper::slot(""), "theme".into());
     }
 
@@ -1983,6 +1983,7 @@ impl Inner {
             "updateEmojiChatThemes" => {
                 self.absorb(v, WALLPAPER);
                 lock(&self.state).themes = v["chat_themes"].as_array().cloned().unwrap_or_default();
+                self.wanted_theme();
                 Some(Change::Wallpapers)
             }
             "updateNotificationGroup" => return self.on_notifications(v),

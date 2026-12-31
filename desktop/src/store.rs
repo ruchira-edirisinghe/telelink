@@ -39,6 +39,14 @@ pub fn keep_api(api: &ApiKey) -> Result<()> {
     Ok(())
 }
 
+/// Before the first start, when nothing runs yet that could take the settings.
+pub fn use_settings(text: String) -> telelink_core::Carried {
+    match key() {
+        Ok(key) => telelink_core::use_settings_file_first(telegram(), key, text),
+        Err(e) => telelink_core::Carried { good: false, said: format!("The settings could not be saved: {e}") },
+    }
+}
+
 pub fn forget_api() {
     telelink_core::forget_api(telegram());
 }

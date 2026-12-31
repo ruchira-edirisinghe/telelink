@@ -60,13 +60,17 @@ impl TeleLink {
             let mut text = Vec::new();
             let read = std::fs::File::open(&from).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, 1 << 20), &mut text));
             let _ = this.update_in(cx, |this, window, cx| {
-                let said = match (&this.engine, read) {
-                    (Some(e), Ok(_)) => e.use_settings_file(String::from_utf8_lossy(&text).into_owned()),
-                    (_, Err(e)) => format!("The file could not be read: {e}"),
-                    _ => return,
+                let text = String::from_utf8_lossy(&text).into_owned();
+                let done = match (&this.engine, read) {
+                    (_, Err(e)) => Carried { good: false, said: format!("The file could not be read: {e}") },
+                    (Some(e), _) => e.use_settings_file(text),
+                    (None, _) => crate::store::use_settings(text),
                 };
+                if done.good && !this.choices.welcomed {
+                    this.welcomed(window, cx);
+                }
                 this.paint(window, cx);
-                this.tell(said, cx);
+                this.tell(done.said, cx);
             });
         })
         .detach();

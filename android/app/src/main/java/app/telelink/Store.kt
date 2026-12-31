@@ -931,7 +931,12 @@ class Store(private val app: Application) {
         val text = runCatching {
             app.contentResolver.openInputStream(from)!!.use { var n = 0; while (true) { val more = it.read(start, n, start.size - n); if (more <= 0) break; n += more }; String(start, 0, n) }
         }.getOrNull()
-        main.post { problem = if (text == null) "The file could not be read." else engine?.useSettingsFile(text) }
+        main.post {
+            // Before the first start nothing runs yet that could take them.
+            val done = text?.let { engine?.useSettingsFile(it) ?: uniffi.telelink_core.useSettingsFileFirst(folder, DatabaseKey.get(app), it) }
+            if (done?.good == true && !welcomed) welcomed()
+            problem = done?.said ?: "The file could not be read."
+        }
     }
 
     /** The terms and the privacy policy were accepted. */
