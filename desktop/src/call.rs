@@ -69,8 +69,8 @@ struct CallWindow(Entity<TeleLink>);
 impl Render for CallWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let screen = self.0.update(cx, |app, cx| app.call_screen(window, cx));
-        let toast = self.0.read(cx).toast();
-        div().size_full().relative().bg(rgb(0x101A1C)).font_family("Onest").children(screen).children(toast)
+        let (toast, font) = (self.0.read(cx).toast(), self.0.read(cx).font);
+        div().size_full().relative().bg(rgb(0x101A1C)).font_family(font).children(screen).children(toast)
     }
 }
 
