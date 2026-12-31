@@ -143,9 +143,12 @@ mod system {
             // The first icon in the program, which build.rs puts there. It is shared, so it is never thrown away.
             let size = GetSystemMetrics(SM_CXSMICON);
             n.hIcon = LoadImageW(GetModuleHandleW(std::ptr::null()), 1 as _, IMAGE_ICON, size, size, LR_SHARED) as _;
-            for (to, from) in n.szTip.iter_mut().zip(wide("TeleLink")) {
+            // On 32 bit the fields lie unevenly, so the text is put together outside.
+            let mut tip = n.szTip;
+            for (to, from) in tip.iter_mut().zip(wide("TeleLink")) {
                 *to = from;
             }
+            n.szTip = tip;
             Shell_NotifyIconW(NIM_ADD, &n);
             n.Anonymous.uVersion = NOTIFYICON_VERSION_4;
             Shell_NotifyIconW(NIM_SETVERSION, &n);
