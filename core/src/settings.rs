@@ -175,7 +175,7 @@ pub fn default(name: &str) -> &'static str {
         "catch-always" | "catch-never" => "",
         // On a phone the Enter key makes a new line, as in every other app there.
         "enter" if cfg!(target_os = "android") => "0",
-        "enter" | "motion" | "autoplay" | "glass" | "markdown" | "background" | "previews" | "stickers" | "spam-tags" | "art" | "effects" | "updates" => "1",
+        "enter" | "motion" | "autoplay" | "glass" | "markdown" | "background" | "previews" | "stickers" | "spam-tags" | "art" | "effects" | "updates" | "stay" => "1",
         _ => "0",
     }
 }
@@ -639,8 +639,12 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
             let scopes = SCOPES.iter().map(|(id, title, _)| toggle(&format!("scope/{id}/on"), title, "", int(&get(&format!("scope/{id}"))["mute_for"]) == 0)).collect();
             ("Notifications", vec![
                 section("Tell me about new messages in", "To quiet one chat, hold it and choose Mute.", scopes),
-                section("This device", "Stay connected keeps messages and calls coming in without Google services.", vec![
-                    toggle("pref/background", "Stay connected in the background", "", on("background")),
+                section("This device", HERE, vec![
+                    if cfg!(target_os = "android") {
+                        toggle("pref/background", "Stay connected in the background", "", on("background"))
+                    } else {
+                        toggle("pref/stay", "Keep running when closed", "Messages and calls keep coming", on("stay"))
+                    },
                     toggle("pref/previews", "Show the text of messages", "Off shows only that there is one", on("previews")),
                     choice("pref/quiet", "Quiet hours", "moon", &[("0", "Off"), ("22-7", "10 PM to 7 AM"), ("23-8", "11 PM to 8 AM"), ("0-9", "Midnight to 9 AM"), ("9-17", "9 AM to 5 PM")], p("quiet")),
                 ]),
@@ -922,15 +926,26 @@ fn file_kinds(v: &Value) -> Vec<(&'static str, i64)> {
     all
 }
 
+/// What the first switch under "This device" does. On a computer: how TeleLink ends when closing its window does not.
+const HERE: &str = if cfg!(target_os = "android") {
+    "Stay connected keeps messages and calls coming in without Google services."
+} else if cfg!(windows) {
+    "To quit TeleLink, right-click its icon next to the clock."
+} else if cfg!(target_os = "macos") {
+    "To quit TeleLink, press Cmd+Q."
+} else {
+    "To quit TeleLink, press Ctrl+Q."
+};
+
 /// Words people look for that are not in the titles.
-const ALSO: [(&str, &str); 23] = [
+const ALSO: [(&str, &str); 24] = [
     ("updates", "update version new upgrade check download"),
     ("pref/mode", "night theme black white"), ("pref/font", "typeface letters"), ("pref/text", "bigger smaller zoom letters"),
     ("look", "theme themes color colour colours"), ("wallpaper", "wallpaper picture photo doodle"), ("pref/motion", "battery power slow effects transitions"),
     ("pref/glass", "blur transparent liquid"), ("pref/autoplay", "battery power video"), ("app-lock", "password passcode fingerprint face pin security biometric hello"),
     ("password", "two factor 2fa verification cloud password security"), ("devices", "sessions computers log out"), ("blocked", "block unblock"),
     ("visible", "last seen online phone number profile photo hide forward invite"), ("clear-cache", "cache delete storage space clean"),
-    ("downloads", "auto download media photos videos files wifi mobile data"), ("proxy", "vpn mtproto socks blocked"), ("notifications", "mute sound alerts ring"),
+    ("downloads", "auto download media photos videos files wifi mobile data"), ("proxy", "vpn mtproto socks blocked"), ("notifications", "mute sound alerts ring"), ("pref/stay", "background quit exit tray taskbar window minimise"),
     ("log-out", "sign out leave"), ("api", "api id hash developer"), ("about", "version licence open source terms"), ("pref/translate", "language"), ("folders", "tabs sort"),
 ];
 

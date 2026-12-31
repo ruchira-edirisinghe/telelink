@@ -59,6 +59,8 @@ RestartApplications=no
 AppMutex=app.telelink.running
 
 [Messages]
+SetupAppRunningError=TeleLink is still running.%n%nRight-click its icon next to the clock and choose Quit TeleLink. Then click OK to go on, or Cancel to leave Setup.
+UninstallAppRunningError=TeleLink is still running.%n%nRight-click its icon next to the clock and choose Quit TeleLink. Then click OK to go on, or Cancel to keep it.
 WelcomeLabel1=Welcome to TeleLink
 WelcomeLabel2=An independent app for your Telegram account, free and open source. It is not made by Telegram.
 WizardLicense=Free software
