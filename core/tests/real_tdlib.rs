@@ -15,11 +15,21 @@ impl Listener for Quiet {
 }
 
 /// One test for all of it: they share the TDLib of this process, and the last one closes every account in it.
+/// It has to stay the only test in this file, because it ends the process, and any other would be left out silently.
 #[test]
 #[ignore = "needs a built TDLib"]
 fn tdlib_starts_and_ends() {
     a_choice_of_addresses_ends_with_the_program();
     two_accounts_start_side_by_side();
+    println!("TDLib started and ended, everything passed");
+    // As the app ends: the usual way out would take TDLib apart while its threads still work, and that can crash.
+    #[cfg(unix)]
+    _exit(0)
+}
+
+#[cfg(unix)]
+unsafe extern "C" {
+    safe fn _exit(code: std::ffi::c_int) -> !;
 }
 
 fn two_accounts_start_side_by_side() {
