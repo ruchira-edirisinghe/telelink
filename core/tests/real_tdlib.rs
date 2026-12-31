@@ -14,8 +14,14 @@ impl Listener for Quiet {
     }
 }
 
+/// One test for all of it: they share the TDLib of this process, and the last one closes every account in it.
 #[test]
 #[ignore = "needs a built TDLib"]
+fn tdlib_starts_and_ends() {
+    a_choice_of_addresses_ends_with_the_program();
+    two_accounts_start_side_by_side();
+}
+
 fn two_accounts_start_side_by_side() {
     let folder = std::env::temp_dir().join(format!("telelink-test-{}", std::process::id()));
     let open = |account| Engine::new(
@@ -62,8 +68,6 @@ fn two_accounts_start_side_by_side() {
 }
 
 /// TDLib remembers this choice. A program that ended in the middle of an outage left it on for ever.
-#[test]
-#[ignore = "needs a built TDLib"]
 fn a_choice_of_addresses_ends_with_the_program() {
     struct Told(std::sync::mpsc::Sender<String>);
     impl Answer for Told {
