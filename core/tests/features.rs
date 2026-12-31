@@ -671,7 +671,7 @@ fn a_theme_brings_its_background() {
     let t = e.theme(false);
     assert!(t.telegram && !t.colors.dark && t.wallpaper.colors[0] == 0x8DC0EB);
     let names: Vec<_> = e.themes(false).into_iter().map(|t| t.name).collect();
-    assert!(names[..3] == ["Telegram", "Telegram Blue", "Classic"] && names.contains(&"⛄".to_owned()) && names.contains(&"Lagoon".to_owned()));
+    assert!(names[..3] == ["Telegram", "Telegram Blue", "Classic"] && names.contains(&"⛄".to_owned()) && names.contains(&"TeleLink".to_owned()));
 }
 
 #[test]

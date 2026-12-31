@@ -13,7 +13,7 @@ TO = ROOT / "fastlane/metadata/android/en-US/images"
 
 
 def banner():
-    # The colours of the Lagoon theme, from the top left to the bottom right corner.
+    # The colours of the TeleLink theme, from the top left to the bottom right corner.
     a, b, c = (143, 211, 201), (208, 226, 224), (246, 220, 178)
     small = Image.new("RGB", (64, 32))
     for x in range(64):
