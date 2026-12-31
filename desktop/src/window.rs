@@ -325,6 +325,13 @@ impl TeleLink {
         .detach();
         cx.subscribe_in(&draft, window, |this, _, e: &InputEvent, window, cx| match e {
             InputEvent::PressEnter { secondary, shift } => {
+                // The field is behind the paperclip's panel then. What is in it must not be sent without the files.
+                if matches!(this.sheet, Some(Sheet::Attach)) {
+                    if *secondary || (!shift && this.on("enter")) {
+                        this.shelf_next(window, cx);
+                    }
+                    return;
+                }
                 if !shift && this.hint_key("enter", window, cx) {
                     return;
                 }
