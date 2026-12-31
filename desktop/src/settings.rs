@@ -41,9 +41,14 @@ impl TeleLink {
     }
 
     pub fn save_settings(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.x.settings_window, true) {
+            return;
+        }
         let asked = cx.prompt_for_new_path(&crate::files::downloads(), Some("TeleLink settings.json"));
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(to))) = asked.await else { return };
+            let asked = asked.await;
+            let _ = this.update(cx, |this, _| this.x.settings_window = false);
+            let Ok(Ok(Some(to))) = asked else { return };
             let said = std::fs::write(&to, text).map_or_else(|e| format!("It could not be saved: {e}"), |()| "Saved. Open it in TeleLink on your other device: Settings, Settings file".into());
             let _ = this.update(cx, |this, cx| this.tell(said, cx));
         })
@@ -51,9 +56,14 @@ impl TeleLink {
     }
 
     pub fn load_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.x.settings_window, true) {
+            return;
+        }
         let asked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Use these settings".into()) });
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(all))) = asked.await else { return };
+            let asked = asked.await;
+            let _ = this.update(cx, |this, _| this.x.settings_window = false);
+            let Ok(Ok(Some(all))) = asked else { return };
             let Some(from) = all.into_iter().next() else { return };
             // Somebody may pick a film by mistake, so only the beginning is read.
             let mut text = Vec::new();

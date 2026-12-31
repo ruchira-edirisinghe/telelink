@@ -26,6 +26,8 @@ pub struct Extras {
     /// The switches of a sheet.
     pub flags: [bool; 5],
     pub vanish: i32,
+    /// The window for saving or choosing a settings file is open. Another click opens no second one.
+    pub settings_window: bool,
     /// The word the hints are for, and the chosen one of them.
     pub word: String,
     pub hint: usize,
