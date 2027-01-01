@@ -1370,10 +1370,7 @@ impl TeleLink {
         if chat.can_send {
             rows.push(self.deed("reply", "arrow-bend-up-left", "Reply", false, cx, {
                 let row = row.clone();
-                move |this, window, cx| {
-                    (this.reply, this.edit, this.quote) = (Some(row.clone()), None, None);
-                    this.draft.update(cx, |d, cx| d.focus(window, cx));
-                }
+                move |this, window, cx| this.answer_to(&row, None, window, cx)
             }));
         }
         if m.outgoing && !m.once && matches!(m.body, Body::Text | Body::Emoji | Body::Photo | Body::Video | Body::Gif | Body::File | Body::Audio | Body::Voice) {
@@ -1398,10 +1395,7 @@ impl TeleLink {
                 let units = |at: usize| m.text.get(..at).map_or(0, |t| t.encode_utf16().count() as u32);
                 if chat.can_send && !secret && let Some(q) = telelink_core::quote(m, units(place.start), units(place.end)) {
                     let row = row.clone();
-                    rows.push(self.deed("quote", "arrow-bend-up-left", "Quote and reply", false, cx, move |this, window, cx| {
-                        (this.reply, this.edit, this.quote) = (Some(row.clone()), None, Some(q.clone()));
-                        this.draft.update(cx, |d, cx| d.focus(window, cx));
-                    }));
+                    rows.push(self.deed("quote", "arrow-bend-up-left", "Quote and reply", false, cx, move |this, window, cx| this.answer_to(&row, Some(q.clone()), window, cx)));
                 }
                 rows.push(self.deed("copy-marked", "copy", "Copy selected text", false, cx, move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(part.clone()))));
             }

@@ -651,7 +651,7 @@ impl TeleLink {
             );
         }
         let row = m.clone();
-        let heart = m.clone();
+        let twice = m.clone();
         let body = inside
             .id(("message", m.id as u64))
             .max_w(px(500.))
@@ -675,9 +675,15 @@ impl TeleLink {
                 MouseButton::Right,
                 cx.listener(move |this, e: &MouseDownEvent, _, cx| this.message_menu_at(&row, e.position, cx)),
             )
-            .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
-                if e.click_count() == 2 {
-                    this.react(&heart, &this.pref("heart"), false, cx);
+            .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+                // The second click may also mark words.
+                if e.click_count() != 2 || this.x.picked.is_some() {
+                    return;
+                }
+                if this.pref("double-click") == "react" {
+                    this.react(&twice, &this.pref("heart"), false, cx);
+                } else if this.engine.as_ref().and_then(|e| e.chat(twice.chat_id)).is_some_and(|c| c.can_send) {
+                    this.answer_to(&twice, None, window, cx);
                 }
             }));
         // The tail points at whoever wrote it.

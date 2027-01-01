@@ -1062,6 +1062,14 @@ impl TeleLink {
         (self.edit, self.reply, self.quote) = (None, None, None);
     }
 
+    /// Starts an answer to this message, or to a part of it. A change that was begun is dropped.
+    pub fn answer_to(&mut self, m: &MessageRow, quote: Option<Quote>, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_editing(window, cx);
+        (self.reply, self.quote) = (Some(m.clone()), quote);
+        self.draft.update(cx, |d, cx| d.focus(window, cx));
+        cx.notify();
+    }
+
     /// Puts this into the message field, with the cursor behind it.
     pub fn write(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         self.draft.update(cx, |d, cx| {
