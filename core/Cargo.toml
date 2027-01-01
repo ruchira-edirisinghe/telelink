@@ -15,7 +15,7 @@ base64 = "0.23"
 chacha20poly1305 = "0.10"
 flate2 = "1"
 pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
-libloading = "0.8"
+libloading = "0.9"
 tiny-skia = "0.12"
 rusty_vp9 = "0.4"
 sha2 = "0.11"
