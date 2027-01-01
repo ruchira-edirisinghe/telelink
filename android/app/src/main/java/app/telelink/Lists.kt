@@ -218,7 +218,8 @@ fun ChatsScreen(store: Store) {
     }, head = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Field(query, "Search chats", Modifier.fillMaxWidth().resting(CircleShape), R.drawable.ic_magnifying_glass) { query = it }
         if (query.isBlank() && store.filter != Filter.CatchUp && store.filter != Filter.Archived) Filters(store)
-    } }, gap = 0.dp) {
+    } }, gap = if (query.isBlank()) 0.dp else 8.dp) {
+        // All chats lie on one sheet, but everything that was found stands by itself.
         if (query.isNotBlank()) { results(f, query, store) { menu = it }; return@Page }
         if (store.filter == Filter.Archived) item {
             Row(Modifier.fillMaxWidth().clip(Card).clickable { store.show(Filter.All) }.padding(12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
