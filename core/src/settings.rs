@@ -170,6 +170,7 @@ pub fn default(name: &str) -> &'static str {
         "get-always" | "get-never" => "",
         "translate" => "en",
         "heart" => "❤",
+        "double-click" => "reply",
         // People, groups and bots ask for attention; channels and muted chats only if the user wants that.
         "catch-up" | "catch-people" | "catch-groups" | "catch-bots" => "1",
         "catch-always" | "catch-never" => "",
@@ -391,6 +392,7 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
     let get = |name: &str| cache.get(name).unwrap_or(&none);
     let p = |name: &str| pref(prefs, name);
     let on = |name: &str| pref(prefs, name) == "1";
+    let phone = cfg!(target_os = "android");
     let loading = needs(id).iter().any(|(name, _)| name != SLOW && !cache.contains_key(name));
     let (title, sections) = match id {
         "profile" => {
@@ -451,13 +453,16 @@ pub fn page(id: &str, s: &State, cache: &Cache, prefs: &Prefs) -> Page {
                 link("catch-up", "Catch-up card", "What is new, in one place", "envelope-simple-open"),
                 link("starred", "Starred messages", "What you marked to find again", "star"),
             ]),
-            section("Writing", "", vec![
+            section("Writing", "", [
                 toggle("pref/enter", "Enter sends the message", "", on("enter")),
                 toggle("pref/markdown", "Style as I type", "**bold**, __italic__ and `code`", on("markdown")),
                 toggle("pref/stickers", "Suggest stickers for emoji", "", on("stickers")),
-                choice("pref/heart", "Quick reaction", "heart", &HEARTS, p("heart")),
-                link("quick", "Quick replies", "Short texts you send often", "lightning"),
-            ]),
+            ].into_iter()
+                // On a phone two taps always react, and a swipe replies.
+                .chain((!phone).then(|| choice("pref/double-click", "Double click a message", "arrow-bend-up-left", &[("reply", "Reply"), ("react", "React")], p("double-click"))))
+                .chain((phone || p("double-click") == "react").then(|| choice("pref/heart", "Quick reaction", "heart", &HEARTS, p("heart"))))
+                .chain([link("quick", "Quick replies", "Short texts you send often", "lightning")])
+                .collect()),
             section("", "", vec![
                 link("stickers", "Stickers and reactions", "", "sticker"),
                 choice("pref/translate", "Translate messages to", "translate", &[("en", "English"), ("si", "Sinhala"), ("ta", "Tamil"), ("hi", "Hindi"), ("es", "Spanish"), ("fr", "French"), ("de", "German"), ("ar", "Arabic"), ("ja", "Japanese")], p("translate")),
@@ -955,7 +960,7 @@ const HERE: &str = if cfg!(target_os = "android") {
 };
 
 /// Words people look for that are not in the titles.
-const ALSO: [(&str, &str); 24] = [
+const ALSO: [(&str, &str); 25] = [
     ("updates", "update version new upgrade check download"),
     ("pref/mode", "night theme black white"), ("pref/font", "typeface letters"), ("pref/text", "bigger smaller zoom letters"),
     ("look", "theme themes color colour colours"), ("wallpaper", "wallpaper picture photo doodle"), ("pref/motion", "battery power slow effects transitions"),
@@ -964,6 +969,7 @@ const ALSO: [(&str, &str); 24] = [
     ("visible", "last seen online phone number profile photo hide forward invite"), ("clear-cache", "cache delete storage space clean"),
     ("downloads", "auto download media photos videos files wifi mobile data"), ("proxy", "vpn mtproto socks blocked"), ("notifications", "mute sound alerts ring"), ("pref/stay", "background quit exit tray taskbar window minimise"),
     ("log-out", "sign out leave"), ("api", "api id hash developer"), ("about", "version licence open source terms"), ("pref/translate", "language"), ("folders", "tabs sort"),
+    ("pref/double-click", "quick reaction heart answer mouse"),
 ];
 
 /// Every setting that can be reached from the first page, with the way to it.
@@ -1032,9 +1038,9 @@ const REACTIONS: [(&str, &str); 6] = [("❤", "❤"), ("👍", "👍"), ("🔥",
 /// device are left out: a file must not turn them off.
 pub fn carried() -> BTreeMap<String, Vec<String>> {
     const PAGES: [&str; 7] = ["look", "look-more", "chats", "notifications", "catch-up", "downloads", "updates"];
-    const OWN: [&str; 4] = ["enter", "background", "stay", "icon"];
+    const OWN: [&str; 5] = ["enter", "background", "stay", "icon", "double-click"];
     // Some settings only show while another one is on.
-    let all = Prefs::from([("mode".into(), "hours".into()), ("catch-up".into(), "1".into())]);
+    let all = Prefs::from([("mode".into(), "hours".into()), ("catch-up".into(), "1".into()), ("double-click".into(), "react".into())]);
     PAGES.iter().flat_map(|p| page(p, &State::default(), &Cache::new(), &all).sections).flat_map(|s| s.rows).filter_map(|r| {
         let name = r.id.strip_prefix("pref/").filter(|n| !OWN.contains(n))?;
         let values = match r.kind {
@@ -1293,6 +1299,20 @@ mod tests {
         let at = |mode: &str, system, hour| super::dark(&[("mode".to_owned(), mode.to_owned())].into(), system, hour);
         assert!(at("system", true, 12) && !at("system", false, 23));
         assert!(at("hours", false, 19) && at("hours", false, 3) && !at("hours", true, 7) && !at("hours", true, 18));
+    }
+
+    #[test]
+    fn a_double_click_answers_or_reacts() {
+        let shown = |p: &Prefs| -> Vec<String> { page("chats", &State::default(), &Cache::new(), p).sections.into_iter().flat_map(|s| s.rows).map(|r| r.id).collect() };
+        let has = |p: &Prefs, id: &str| shown(p).iter().any(|r| r == id);
+        let mut p = Prefs::new();
+        assert_eq!(pref(&p, "double-click"), "reply");
+        assert!(has(&p, "pref/double-click") && !has(&p, "pref/heart"), "the heart does nothing then");
+        p.insert("double-click".into(), "react".into());
+        assert!(has(&p, "pref/double-click") && has(&p, "pref/heart"));
+        assert!(search("reaction", &State::default(), &Prefs::new()).iter().any(|h| h.row == "pref/double-click"));
+        let all = carried();
+        assert!(all.contains_key("heart") && !all.contains_key("double-click"), "the phone has the heart, but no double click: {all:?}");
     }
 
     #[test]
